@@ -132,7 +132,10 @@ async def veille_now():
 
 @app.get("/api/veille")
 async def veille_get(limit: int = 200):
-    return dict(status=veille.status(), journal=veille.journal(max(1, min(limit, 2000))))
+    rows = veille.journal(max(1, min(limit, 2000)))
+    for r in rows:      # recherche supprimée depuis : la ligne reste, sans lien
+        r["exists"] = bool(r.get("id")) and (CELLS_DIR / f"{r['id']}.json").exists()
+    return dict(status=veille.status(), journal=rows)
 
 
 class CalibParams(BaseModel):

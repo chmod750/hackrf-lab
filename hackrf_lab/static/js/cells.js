@@ -576,7 +576,8 @@ const Veille = {
       }
       const signs = r.flagged.map((c) => `${c.f_mhz.toFixed(1)} ${cellsEsc(c.operator)} <span class="lv-${c.verdict}">${c.verdict}</span> <span class="hint">(${c.signs.map(cellsEsc).join(", ")})</span>`)
         .concat(r.global_findings.map((g) => `<span class="lv-${g.level}">${g.level}</span> <span class="hint">${cellsEsc(g.code)}</span>`)).join("<br>");
-      h += `<tr class="vl-row" data-id="${cellsEsc(r.id)}" title="Ouvrir cette recherche"><td>${tm(r.t)}${r.stopped ? ' <span class="hint">(interrompue)</span>' : ""}</td><td>${lv(r.verdict)}</td>
+      const gone = r.exists === false;
+      h += `<tr${gone ? ' title="Recherche supprimée depuis"' : ` class="vl-row" data-id="${cellsEsc(r.id)}" title="Ouvrir cette recherche"`}><td>${tm(r.t)}${r.stopped ? ' <span class="hint">(interrompue)</span>' : ""}${gone ? ' <span class="hint">(recherche supprimée)</span>' : ""}</td><td>${lv(r.verdict)}</td>
         <td class="num">${r.n_cells ?? "—"}</td><td>${signs || "—"}</td><td>${cl(r.appeared) || "—"}</td><td>${cl(r.gone) || "—"}</td></tr>`;
     }
     $("#vl-journal").innerHTML = h + `</tbody></table><p class="hint">Clic sur une ligne : ouvre la recherche. Une cellule qui apparaît puis disparaît d'un tour à l'autre mérite un coup d'œil (une vraie peut aussi être trop faible pour être vue à chaque tour).</p>`;

@@ -82,3 +82,17 @@ def test_taille_antenne_et_decoupage(client, make_capture):
     assert r["samples"] == 80_000 and r["antenna"] == "nouvelle"
     assert r["markers"] == [{"t": 0.03, "label": "b"}]   # repère décalé, celui hors plage retiré
     assert len(client.get("/api/captures").json()) == 2  # l'original est conservé
+
+
+def test_journal_de_veille_recherche_supprimee(client, tmp_path, monkeypatch):
+    """Une ligne du journal dont la recherche a été supprimée est marquée, sans lien (plus de 404)."""
+    import json
+    monkeypatch.setattr(server, "CELLS_DIR", tmp_path)
+    monkeypatch.setattr(server.veille, "path", tmp_path / "veille.jsonl")
+    (tmp_path / "20261201-100000.json").write_text("{}")
+    with open(tmp_path / "veille.jsonl", "w") as f:
+        for i, rid in enumerate(("20261201-100000", "20261201-110000")):
+            f.write(json.dumps(dict(t=1.0 + i, id=rid, status="fait", n_cells=3, verdict="info", flagged=[],
+                                    global_findings=[], appeared=[], gone=[])) + "\n")
+    rows = {r["id"]: r["exists"] for r in client.get("/api/veille").json()["journal"]}
+    assert rows == {"20261201-100000": True, "20261201-110000": False}

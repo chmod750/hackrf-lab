@@ -264,7 +264,7 @@ La clé reste sur la machine locale : elle n'est ni transmise à l'assistant Cla
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # une seule fois
-.venv/bin/python -m pytest                      # 170 tests, environ 2 min 30, sans HackRF
+.venv/bin/python -m pytest                      # 171 tests, environ 2 min 30, sans HackRF
 ```
 
 Les tests (dossier `tests/`) utilisent des signaux synthétiques et une clé Zigbee de test, sans HackRF. Plusieurs reproduisent des anomalies corrigées afin d'éviter toute régression. Ils couvrent :
