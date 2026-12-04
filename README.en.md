@@ -66,7 +66,7 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
 ## Interface guide
 
-> Screenshots taken on 29 Nov 2026. The Live tab shows real reception (Wi-Fi and Bluetooth at 2.4 GHz). The Captures tab shows the synthetic demos shipped with the project, a real LoRaWAN burst and a real Delta Dore capture.
+> Screenshots taken on 29 Nov 2026 and, for the Cell towers tab, on 5 Dec 2026. The Live tab shows real reception (Wi-Fi and Bluetooth at 2.4 GHz). The Captures tab shows the synthetic demos shipped with the project, a real LoRaWAN burst and a real Delta Dore capture. The Cell towers tab shows a fictitious search: real results would reveal the reception site.
 
 **Layout.** At the top: the five tabs and, on the right, a HackRF status indicator ("HackRF inactif" = idle, "Réception en cours" = receiving, "Balayage en cours" = sweeping). On the left: the tab's settings panel, which can be widened by dragging its edge or collapsed with **‹**. On the right: charts and results. Hovering over a chart displays the value under the pointer.
 
@@ -93,6 +93,10 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
 **Search.** Tick the bands (700, 800, 900, 1800, 2100, 2600 MHz, and 3.5 GHz for 5G), set the antenna setup in use (📡, top right), then start **▶ Chercher** (search). The tool captures each band in 20 MHz slices (12 MHz for 5G) to detect cells, then takes a capture centred on each carrier to read its messages. The VGA gain adjusts automatically. A full search takes 4 to 5 minutes (1 to 1.5 minutes of it for 5G). Searches are saved; the **Comparer avec** (compare with) list compares two searches cell by cell (antenna A / B, location).
 
+**Overview.** At the top of the results, the 🪪 **Vue d'ensemble** (overview) card gathers all cells, 2G, 4G and 5G, in one table: operator, radio identifier (BSIC or PCI), area (LAC or TAC), cell identity, SNR, clock offset and watch verdict. The following sections (2G beacons, 5G, 4G table) give the details.
+
+![Watch and overview of a search (fictitious data: a 5G test station is flagged)](docs/img/cells-overview.webp)
+
 **Information read for each 4G cell** (broadcast by the tower to every phone):
 - **synchronisation** (PSS/SSS): physical identifier **PCI**;
 - **MIB**: carrier bandwidth (1.4 to 20 MHz), number of antennas (1, 2 or 4);
@@ -102,13 +106,15 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
 **2G.** In the 900 and 1800 MHz bands, **GSM beacons** (2G) are detected then read from a 2 s capture: synchronisation (BSIC, frame number), system information SI1 to SI4 (**operator**, **LAC** area, cell identity, neighbours, reselection parameters, access restrictions) and paging (counted).
 
-**5G.** In 5G (3.5 GHz, n78), the whole band is captured in 12 MHz slices and its **synchronisation blocks** (SSB) are read: physical identity (**PCI**), transmitted beams, period and **MIB** (frame number, CORESET#0 configuration, cell barred or not). For each cell whose MIB is read, a 0.36 s capture centred on its CORESET#0 is then used to read the **5G SIB1**. Its repetitions (about every 20 ms) are added up until a valid message is obtained, which makes it readable even below the noise. It gives the **operator** (PLMN), the area (**TAC**), the cell identity (**NCI**), the carrier extent, the TDD frame, the SSB power, the access threshold and the announced SIBs. **SIB2 to 5** are then read in their broadcast window, with a second capture (1.4 s at most) if that window falls after the first one: reselection priorities, other 5G carriers and announced 4G carriers. The **clock** of each cell is measured on its SSBs. If the SIB1 remains unreadable, the operator is inferred from the frequency block Arcep assigned to it (SFR 3490–3570, Bouygues Telecom 3570–3640, Free 3640–3710, Orange 3710–3800 MHz). When several synchronised cells overlap with none dominating, only the presence of the signal is reported. The power sweep ("occupied blocks") is shown for information only: at night a lightly loaded cell may not show up there while its SSBs remain readable.
+**Information read for each 5G cell** (3.5 GHz, n78; the whole band is captured in 12 MHz slices):
+- **synchronisation blocks** (SSB): physical identity **PCI**, transmitted beams, period, and the station's **clock** (frequency measured on its SSBs);
+- **MIB**: frame number, CORESET#0 configuration (where to look for the SIB1), cell barred or not;
+- **5G SIB1**, read from a 0.36 s capture centred on the CORESET#0; its repetitions (about every 20 ms) are added up until a valid message is obtained, which makes it readable even below the noise: **operator** (PLMN), **TAC** area, cell identity (**NCI**), carrier extent, TDD frame, SSB power, access threshold, announced SIBs;
+- **SIB2 to 5**, read in their broadcast window, with a second capture (1.4 s at most) if that window falls after the first one: reselection priorities, other 5G carriers, announced 4G carriers.
+
+If the SIB1 remains unreadable, the operator is inferred from the frequency block Arcep assigned to it (SFR 3490–3570, Bouygues Telecom 3570–3640, Free 3640–3710, Orange 3710–3800 MHz). When several synchronised cells overlap with none dominating, only the presence of the signal is reported. The power sweep ("occupied blocks") is shown for information only: at night a lightly loaded cell may not show up there while its SSBs remain readable.
 
 ![5G section: SIB1, SIB2 to 5 and clock of each cell (fictitious data)](docs/img/cells-5g.webp)
-
-**Overview.** At the top of the results, the 🪪 **Vue d'ensemble** (overview) card gathers all cells, 2G, 4G and 5G, in one table: operator, radio identifier (BSIC or PCI), area (LAC or TAC), cell identity, SNR, clock offset and watch verdict. The following sections (2G beacons, 5G, 4G table) give the details.
-
-![Watch and overview of a search (fictitious data: a 5G test station is flagged)](docs/img/cells-overview.webp)
 
 The 4G table is sorted by frequency; the 🔍 button displays a cell's details (decoded messages, transmitter clock, centre subcarrier, software signature, paging).
 
@@ -274,7 +280,7 @@ The tests (`tests/` folder) use synthetic signals and a test Zigbee key, with no
 - sweep: surveys (hackrf_sweep format, artifacts);
 - decoders: OOK/FSK, packet comparison and voting between repetitions (synthetic X3D frames), Zigbee (channels, frequency offset, inverted spectrum, Thread) and its decryption, ADS-B, LoRa (identification, full decoding, weak bursts);
 - LTE: convolutional and turbo codes, rate matching, cell search, MIB and SIB1 with 1, 2 or 4 antennas, DCI 1A and 1C, 1.4 to 20 MHz carriers, aliases, SIB content, targeted search;
-- watch (vigie) and periodic watch (veille): synthetic fake cell, offset clock, ghosts, centre spur, srsRAN signature, paging, cloned cell, isolated area, GSM beacons (detection, clock, full decoding of a synthetic beacon, rules), watch log;
+- watch (vigie) and periodic watch (veille): synthetic fake cell, offset clock, ghosts, centre spur, srsRAN signature, paging, cloned cell, isolated area, GSM beacons (detection, clock, full decoding of a synthetic beacon, rules), watch log (including a round whose search was deleted), 5G NSA indicator compared per band;
 - 5G: polar (PBCH, DCI) and LDPC codes, reading synthetic SSBs (PCI, beams, MIB, inter-symbol phase rotation, noise at −3 dB), synthetic SIB1 (24 or 48 RB CORESET#0, 1 or 2 symbols, combined repetitions), synthetic SIB2 and SIB5 read in their window, LDPC with several code blocks, 5G pass of the search up to the operator read, 5G clock (4G drift, median of the 5G cells, cross-check), 5G watch rules (contents, clock, reference);
 - web API and WebSocket.
 
@@ -306,7 +312,8 @@ hackrf_lab/
                   convolutional code + Viterbi, turbo code (max-log-MAP), rate matching, SFBC diversity
   lte_rrc.py      bands, operators, MIB and SIB1 message parsing (ASN.1 UPER), other SIB content (pycrate)
   lte_tx.py       synthetic LTE transmitter, for tests only (nothing is transmitted)
-  cells.py        cell-tower search band by band (captures, gain, second pass for SIB1 and other SIBs, announced carriers and targeted search, aliases)
+  cells.py        cell-tower search: 4G band by band (captures, gain, SIB1 and other SIBs, announced carriers and targeted search, aliases),
+                  2G beacons, 5G pass (SSB, SIB1 to 5); cell clocks
   vigie.py        indicators of a fake cell tower (reference = older searches)
   gsm.py          GSM (2G) beacons: FCCH detection
   gsm_rx.py       GSM beacons: GMSK, SCH (BSIC, frame), system information SI1–4, paging, frequency lists

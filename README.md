@@ -64,7 +64,7 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 
 ## Guide de l'interface
 
-> Captures d'écran du 29/11/2026. L'onglet Live présente une réception réelle (Wi-Fi et Bluetooth à 2,4 GHz). L'onglet Captures présente les démonstrations synthétiques fournies avec le projet, une salve LoRaWAN réelle et une capture Delta Dore réelle.
+> Captures d'écran du 29/11/2026 et, pour l'onglet Antennes relais, du 05/12/2026. L'onglet Live présente une réception réelle (Wi-Fi et Bluetooth à 2,4 GHz). L'onglet Captures présente les démonstrations synthétiques fournies avec le projet, une salve LoRaWAN réelle et une capture Delta Dore réelle. L'onglet Antennes relais présente une recherche fictive : de vrais résultats localiseraient le lieu de réception.
 
 **Disposition.** En haut : les cinq onglets et, à droite, un indicateur d'état du HackRF (« HackRF inactif », « Réception en cours », « Balayage en cours »). À gauche : le panneau de réglages de l'onglet, que l'on peut élargir en faisant glisser son bord ou replier avec **‹**. À droite : les graphiques et les résultats. Le survol d'un graphique affiche la valeur pointée.
 
@@ -91,6 +91,10 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 
 **Recherche.** Cocher les bandes (700, 800, 900, 1800, 2100, 2600 MHz, et 3,5 GHz pour la 5G), indiquer le montage d'antenne utilisé (📡, en haut à droite), puis lancer **▶ Chercher**. L'outil capture chaque bande par tranches de 20 MHz (12 MHz en 5G) pour y détecter les cellules, puis effectue une capture centrée sur chaque porteuse afin de lire ses messages. Le gain VGA s'ajuste automatiquement. Une recherche complète dure 4 à 5 minutes (dont 1 min à 1 min 30 pour la 5G). Les recherches sont enregistrées ; la liste **Comparer avec** permet de comparer deux recherches cellule par cellule (antenne A / B, emplacement).
 
+**Vue d'ensemble.** En tête des résultats, la carte 🪪 **Vue d'ensemble** réunit toutes les cellules, 2G, 4G et 5G, dans un même tableau : opérateur, identifiant radio (BSIC ou PCI), zone (LAC ou TAC), identité de la cellule, RSB, écart d'horloge et verdict de la vigie. Les sections suivantes (balises 2G, 5G, tableau 4G) en donnent le détail.
+
+![Vigie et vue d'ensemble d'une recherche (données fictives : une station 5G de test y est signalée)](docs/img/cells-overview.webp)
+
 **Informations lues pour chaque cellule 4G** (diffusées par l'antenne à tous les téléphones) :
 - **synchronisation** (PSS/SSS) : identifiant physique **PCI** ;
 - **MIB** : largeur de la porteuse (1,4 à 20 MHz), nombre d'antennes (1, 2 ou 4) ;
@@ -100,13 +104,15 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 
 **2G.** Dans les bandes 900 et 1800 MHz, les **balises GSM** (2G) sont repérées puis lues sur une capture de 2 s : synchronisation (BSIC, numéro de trame), messages système SI1 à SI4 (**opérateur**, zone **LAC**, identité de cellule, voisines, paramètres de resélection, restrictions d'accès) et appels de recherche (comptés).
 
-**5G.** En 5G (3,5 GHz, n78), toute la bande est capturée par tranches de 12 MHz et les **blocs de synchronisation** (SSB) y sont lus : identifiant physique (**PCI**), faisceaux émis, période et **MIB** (numéro de trame, configuration du CORESET#0, cellule interdite ou non). Pour chaque cellule dont le MIB est lu, une capture de 0,36 s centrée sur son CORESET#0 permet ensuite de lire le **SIB1 5G**. Ses répétitions (environ toutes les 20 ms) sont additionnées jusqu'à obtenir un message valide, ce qui le rend lisible même sous le bruit. On y lit l'**opérateur** (PLMN), la zone (**TAC**), l'identité de la cellule (**NCI**), l'étendue de la porteuse, la trame TDD, la puissance des SSB, le seuil d'accès et les SIB annoncés. Les **SIB2 à 5** sont ensuite lus dans leur fenêtre de diffusion, avec une seconde capture (1,4 s au plus) si cette fenêtre tombe après la première : priorités de resélection, autres porteuses 5G et porteuses 4G annoncées. L'**horloge** de chaque cellule est mesurée sur ses SSB. Si le SIB1 reste illisible, l'opérateur est déduit du bloc de fréquences que l'Arcep lui a attribué (SFR 3490–3570, Bouygues Telecom 3570–3640, Free 3640–3710, Orange 3710–3800 MHz). Quand plusieurs cellules synchronisées se superposent sans qu'aucune ne domine, seule la présence du signal est indiquée. Le balayage de puissance (« blocs occupés ») est affiché à titre indicatif : la nuit, une cellule peu chargée n'y apparaît pas forcément alors que ses SSB restent lisibles.
+**Informations lues pour chaque cellule 5G** (3,5 GHz, n78 ; toute la bande est capturée par tranches de 12 MHz) :
+- **blocs de synchronisation** (SSB) : identifiant physique **PCI**, faisceaux émis, période, et **horloge** de la station (fréquence mesurée sur ses SSB) ;
+- **MIB** : numéro de trame, configuration du CORESET#0 (où chercher le SIB1), cellule interdite ou non ;
+- **SIB1 5G**, lu sur une capture de 0,36 s centrée sur le CORESET#0 ; ses répétitions (environ toutes les 20 ms) sont additionnées jusqu'à obtenir un message valide, ce qui le rend lisible même sous le bruit : **opérateur** (PLMN), zone **TAC**, identité de la cellule (**NCI**), étendue de la porteuse, trame TDD, puissance des SSB, seuil d'accès, SIB annoncés ;
+- **SIB2 à 5**, lus dans leur fenêtre de diffusion, avec une seconde capture (1,4 s au plus) si cette fenêtre tombe après la première : priorités de resélection, autres porteuses 5G, porteuses 4G annoncées.
+
+Si le SIB1 reste illisible, l'opérateur est déduit du bloc de fréquences que l'Arcep lui a attribué (SFR 3490–3570, Bouygues Telecom 3570–3640, Free 3640–3710, Orange 3710–3800 MHz). Quand plusieurs cellules synchronisées se superposent sans qu'aucune ne domine, seule la présence du signal est indiquée. Le balayage de puissance (« blocs occupés ») est affiché à titre indicatif : la nuit, une cellule peu chargée n'y apparaît pas forcément alors que ses SSB restent lisibles.
 
 ![Section 5G : SIB1, SIB2 à 5 et horloge de chaque cellule (données fictives)](docs/img/cells-5g.webp)
-
-**Vue d'ensemble.** En tête des résultats, la carte 🪪 **Vue d'ensemble** réunit toutes les cellules, 2G, 4G et 5G, dans un même tableau : opérateur, identifiant radio (BSIC ou PCI), zone (LAC ou TAC), identité de la cellule, RSB, écart d'horloge et verdict de la vigie. Les sections suivantes (balises 2G, 5G, tableau 4G) en donnent le détail.
-
-![Vigie et vue d'ensemble d'une recherche (données fictives : une station 5G de test y est signalée)](docs/img/cells-overview.webp)
 
 Le tableau 4G est trié par fréquence ; le bouton 🔍 affiche le détail d'une cellule (messages décodés, horloge de l'émetteur, sous-porteuse centrale, signature logicielle, paging).
 
@@ -272,7 +278,7 @@ Les tests (dossier `tests/`) utilisent des signaux synthétiques et une clé Zig
 - balayage : inventaire (format hackrf_sweep, artefacts) ;
 - décodeurs : OOK/FSK, comparaison de paquets et vote entre répétitions (trames X3D synthétiques), Zigbee (canaux, écart de fréquence, spectre inversé, Thread) et son déchiffrement, ADS-B, LoRa (identification, décodage complet, salves faibles) ;
 - LTE : codes convolutif et turbo, adaptation de débit, recherche de cellules, MIB et SIB1 avec 1, 2 ou 4 antennes, DCI 1A et 1C, porteuses de 1,4 à 20 MHz, repliements, contenu des SIB, recherche ciblée ;
-- vigie et veille : fausse cellule synthétique, horloge décalée, fantômes, raie centrale, signature srsRAN, paging, copie de cellule, zone isolée, balises GSM (détection, horloge, décodage complet d'une balise synthétique, règles), journal de la veille ;
+- vigie et veille : fausse cellule synthétique, horloge décalée, fantômes, raie centrale, signature srsRAN, paging, copie de cellule, zone isolée, balises GSM (détection, horloge, décodage complet d'une balise synthétique, règles), journal de la veille (y compris un tour dont la recherche a été supprimée), indicateur 5G NSA comparé par bande ;
 - 5G : codes polaire (PBCH, DCI) et LDPC, lecture des SSB synthétiques (PCI, faisceaux, MIB, rotation de phase entre symboles, bruit à −3 dB), SIB1 synthétique (CORESET#0 de 24 ou 48 RB, 1 ou 2 symboles, répétitions combinées), SIB2 et SIB5 synthétiques lus dans leur fenêtre, LDPC en plusieurs blocs de code, passe 5G de la recherche jusqu'à l'opérateur lu, horloge 5G (dérive 4G, médiane des cellules 5G, contre-vérification), règles de vigie 5G (contenu, horloge, référence) ;
 - API web et WebSocket.
 
@@ -304,7 +310,8 @@ hackrf_lab/
                   code convolutif + Viterbi, turbo-code (max-log-MAP), adaptation de débit, diversité SFBC
   lte_rrc.py      bandes, opérateurs, lecture des messages MIB et SIB1 (ASN.1 UPER), contenu des autres SIB (pycrate)
   lte_tx.py       émetteur LTE synthétique, pour les tests seulement (rien n'est émis)
-  cells.py        recherche des antennes relais par bande (captures, gain, 2e passe SIB1 et autres SIB, porteuses annoncées et recherche ciblée, repliements)
+  cells.py        recherche des antennes relais : 4G par bande (captures, gain, SIB1 et autres SIB, porteuses annoncées et recherche ciblée, repliements),
+                  balises 2G, passe 5G (SSB, SIB1 à 5) ; horloge des cellules
   vigie.py        indices de fausse antenne relais (référence = recherches plus anciennes)
   gsm.py          balises GSM (2G) : détection du FCCH
   gsm_rx.py       balises GSM : GMSK, SCH (BSIC, trame), messages système SI1–4, paging, listes de fréquences
