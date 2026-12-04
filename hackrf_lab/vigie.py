@@ -190,6 +190,105 @@ def nr_findings(ssb):
     return out
 
 
+def nr_clock_findings(ssb):
+    """Horloge des cellules 5G (cells.nr_clock) : une station de base tient ±0,05 ppm (GPS)."""
+    out = []
+    for e in ssb:
+        for c in e.get("cells") or []:
+            dev = c.get("clock_dev_ppm")
+            if dev is None:
+                continue
+            thr = c.get("clock_thr_ppm") or C.NR_CLOCK_SUSPECT_PPM
+            if abs(dev) <= thr:
+                continue
+            ref = "la dérive du HackRF mesurée sur les cellules 4G" if c.get("clock_ref") == "4G" else "les autres cellules 5G"
+            tail = f"{dev:+.3f} ppm ({c.get('clock_dev_hz') or 0:+.0f} Hz)".replace(".", ",")
+            w = f"Cellule 5G à {_mhz(e['ss_ref_mhz'])} MHz (PCI {c['pci']})"
+            chk = c.get("clock_check")
+            if chk == "confirmée":
+                seuil = f"{thr:.2f}".replace(".", ",")
+                out.append(_finding("fort", "nr_horloge", f"{w} : horloge décalée de {tail} par rapport à {ref}, "
+                                    f"retrouvé sur une 2e capture (seuil {seuil} ppm) : une station de base tient "
+                                    "±0,05 ppm (GPS) ; une station 5G logicielle sans GPS dérive ainsi."))
+            elif chk == "non confirmée":
+                out.append(_finding("faible", "nr_horloge", f"{w} : horloge décalée de {tail} à la 1re mesure, pas "
+                                    "retrouvé sur la 2e capture (mesure perturbée ?)."))
+            else:
+                out.append(_finding("moyen", "nr_horloge", f"{w} : horloge décalée de {tail} par rapport à {ref} "
+                                    "(au-delà des ±0,05 ppm d'une station de base ; pas de 2e mesure)."))
+    return out
+
+
+def _nr_cells(result):
+    """(fréquence SSB, PCI, opérateur, cellule) de chaque cellule 5G identifiée d'une recherche."""
+    return [(e["ss_ref_mhz"], c["pci"], e.get("operator"), c) for e in result.get("nr_ssb") or []
+            for c in e.get("cells") or []]
+
+
+def _nr_ident(c):
+    p = ((c.get("sib1") or {}).get("plmn") or [{}])[0]
+    return p.get("tac"), p.get("nci")
+
+
+def nr_history_findings(result, hist):
+    """5G comparée aux recherches précédentes qui ont exploré la bande n78 : cellule nouvelle, zone (TAC) jamais vue
+    pour l'opérateur, identité (NCI) changée pour une fréquence et un PCI connus, réglages des SIB2 changés ;
+    configuration minimale par rapport aux autres cellules 5G de l'opérateur."""
+    out = []
+    checked = [r for r in hist if r.get("nr_ssb") is not None]
+    for r in checked:
+        C.nr_operators(r)
+    cur = _nr_cells(result)
+    old = [t for r in checked for t in _nr_cells(r)]
+    seen = {(f, pci) for f, pci, _, _ in old}
+    tacs = {}
+    for f, pci, op, c in old:
+        tac, _ = _nr_ident(c)
+        if op and tac is not None:
+            tacs.setdefault(op, set()).add(tac)
+    last = {}
+    for f, pci, op, c in old:                      # plus récentes en dernier : la dernière valeur connue gagne
+        last[(f, pci)] = c
+    peers = old + cur
+    for f, pci, op, c in cur:
+        w = f"Cellule 5G à {_mhz(f)} MHz (PCI {pci})"
+        strong = (c.get("snr_db") or -99) >= STRONG_DB
+        if len(checked) >= 2 and (f, pci) not in seen:
+            out.append(_finding("moyen" if strong else "faible", "nr_nouvelle",
+                                f"{w} jamais vue dans les {len(checked)} recherches 5G précédentes"
+                                + (", et reçue fort." if strong else " (faible : sans doute lointaine ou nouvelle).")))
+        tac, nci = _nr_ident(c)
+        if op and tac is not None and len(tacs.get(op, ())) >= 1 and tac not in tacs[op]:
+            out.append(_finding("moyen" if strong else "faible", "nr_tac",
+                                f"{w} : zone (TAC) jamais vue pour {op} en 5G ; une fausse antenne annonce une nouvelle "
+                                "zone pour forcer les téléphones à se réenregistrer (et révéler leur identité)."))
+        prev = last.get((f, pci))
+        if prev is not None:
+            ptac, pnci = _nr_ident(prev)
+            if nci is not None and pnci is not None and nci != pnci:
+                out.append(_finding("moyen", "nr_nci", f"{w} : identité de cellule (NCI) différente de celle vue "
+                                    "jusqu'ici pour cette fréquence et ce PCI (copie de cellule, ou reconfiguration)."))
+            a, b = (c.get("nr_si") or {}).get("sib2") or {}, (prev.get("nr_si") or {}).get("sib2") or {}
+            lab = {"priority": "priorité", "q_rxlevmin_dbm": "seuil d'accès"}
+            ch = [k for k in lab if a.get(k) is not None and b.get(k) is not None and a[k] != b[k]]
+            if ch:
+                out.append(_finding("faible", "nr_sib2_change", f"{w} : SIB2 changé depuis la dernière recherche ("
+                                    + ", ".join(f"{lab[k]} {b[k]} → {a[k]}" for k in ch) + ")."))
+        # configuration minimale : rien d'autre que le SIB1, ou aucune porteuse 4G, quand les autres cellules
+        # 5G de l'opérateur en annoncent (une station logicielle se contente souvent du minimum)
+        sib1 = c.get("sib1") or {}
+        if op and sib1.get("plmn"):
+            others = [o for f2, p2, op2, o in peers if op2 == op and o is not c and (o.get("sib1") or {}).get("plmn")]
+            if "sibs" in sib1 and not sib1["sibs"] and any((o.get("sib1") or {}).get("sibs") for o in others):
+                out.append(_finding("faible", "nr_minimale", f"{w} : le SIB1 n'annonce aucun autre SIB, alors que les "
+                                    f"autres cellules 5G de {op} en annoncent (configuration minimale)."))
+            si = c.get("nr_si") or {}
+            if "sib5" in si and not si["sib5"] and any((o.get("nr_si") or {}).get("sib5") for o in others):
+                out.append(_finding("faible", "nr_sans_4g", f"{w} : aucune porteuse 4G annoncée (SIB5), alors que les "
+                                    f"autres cellules 5G de {op} en annoncent."))
+    return out
+
+
 def check_cell(c, ref: Reference, history: Reference, n_hist_searches: int, ref_paging=None):
     """Signes pour une cellule. ref : référence complète (historique + reste de la recherche, sans
     cette cellule) ; history : recherches plus anciennes seulement (pour « nouvelle cellule »)."""
@@ -554,6 +653,8 @@ def analyse(result, history_results):
             glob.append(_finding("info", "gsm_aucune", "Aucune balise GSM dans les bandes vérifiées ("
                                  + ", ".join(gsm.get("bands", [])) + ")."))
     glob += nr_findings(result.get("nr_ssb") or [])
+    glob += nr_clock_findings(result.get("nr_ssb") or [])
+    glob += nr_history_findings(result, hist)
     n_flag = {lv: sum(1 for x in cells_out if x["verdict"] == lv) for lv in LEVELS}
     worst = verdict([dict(level=x["verdict"]) for x in cells_out] + glob)
     span = [r.get("created", 0) for r in hist]

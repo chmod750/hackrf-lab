@@ -305,14 +305,31 @@ def pdcch_try(sym, slot_nr, first, geo, pci, A, list_size=1):
 
 # ------------------------------------------------------------------ PDSCH
 
-def pdsch_llr(sym, slot_nr, geo, pci, dci, dmrs_pos, ssb_rbs=()):
-    """Symboles du créneau → LLR du PDSCH (désembrouillées), paramètres du bloc de transport."""
+def sliv(v):
+    """startSymbolAndLength (TS 38.214 § 5.1.2.1) → (S, L)."""
+    for L in range(1, 15):
+        for S in range(0, 15 - L):
+            if (14 * (L - 1) + S if L - 1 <= 7 else 14 * (14 - L + 1) + (14 - 1 - S)) == v:
+                return S, L
+    return None
+
+
+def pdsch_llr(sym, slot_nr, geo, pci, dci, dmrs_pos, ssb_rbs=(), tdra_list=None, crb0=0):
+    """Symboles du créneau → LLR du PDSCH (désembrouillées), paramètres du bloc de transport.
+    tdra_list : allocations en temps du SIB1 (pdsch-ConfigCommon, [(S, L, type)]) pour les autres SI ; sinon table A.
+    crb0 : RB commun du début du CORESET#0. La séquence des DMRS part du CORESET#0 pour le SIB1 (espace de type 0),
+    du RB commun 0 (point A) pour les autres messages système (TS 38.211 § 7.4.1.1.2)."""
     n_rb = geo["n_rb"]
     s_l = riv_decode(dci["riv"], n_rb)
     if s_l is None or dci["mcs"] > 28:
         return None
     rb0, nrb = s_l
-    S, L, typ = tdra(dci["tdra"], dmrs_pos)
+    if tdra_list:
+        if dci["tdra"] >= len(tdra_list):
+            return None
+        S, L, typ = tdra_list[dci["tdra"]]
+    else:
+        S, L, typ = tdra(dci["tdra"], dmrs_pos)
     dm = dmrs_symbols(S, L, typ, dmrs_pos)
     if not dm:
         return None
@@ -324,8 +341,8 @@ def pdsch_llr(sym, slot_nr, geo, pci, dci, dmrs_pos, ssb_rbs=()):
     kd = (12 * prb_sorted[:, None] + np.arange(0, 12, 2)).reshape(-1)
     hs, nvs = {}, []
     for l in dm:
-        r = gold_qpsk(dmrs_cinit(slot_nr, l, pci), 6 * n_rb)
-        h = sym[l][kd] * np.conj(r[kd // 2]) / beta
+        r = gold_qpsk(dmrs_cinit(slot_nr, l, pci), 6 * (n_rb + crb0))
+        h = sym[l][kd] * np.conj(r[kd // 2 + 6 * crb0]) / beta
         # lissage sur 3 DMRS voisins dans chaque groupe de RB contigus, puis interpolation
         sm = np.convolve(h, np.ones(3) / 3, mode="same")
         sm[0], sm[-1] = h[:2].mean(), h[-2:].mean()
@@ -431,9 +448,111 @@ def parse_sib1(data: bytes) -> dict | None:
     out["sibs"] = sorted({int(str(m.get("type", "")).replace("sibType", "")) for x in si
                           for m in x.get("sib-MappingInfo") or [] if str(m.get("type", "")).startswith("sibType")
                           and str(m.get("type"))[7:].isdigit()})
+    if si:
+        out["si_window_slots"] = int(str((s.get("si-SchedulingInfo") or {}).get("si-WindowLength", "s0"))[1:] or 0)
+        out["si_messages"] = [dict(n=i + 1, period_rf=int(str(x.get("si-Periodicity", "rf0"))[2:] or 0),
+                                   broadcasting=str(x.get("si-BroadcastStatus", "broadcasting")) == "broadcasting",
+                                   sibs=sorted(int(str(m.get("type"))[7:]) for m in x.get("sib-MappingInfo") or []
+                                               if str(m.get("type", "")).startswith("sibType") and str(m.get("type"))[7:].isdigit()))
+                              for i, x in enumerate(si)]
+    bwp = (scc.get("downlinkConfigCommon") or {}).get("initialDownlinkBWP") or {}
+    pc = bwp.get("pdcch-ConfigCommon")
+    pc = pc[1] if isinstance(pc, tuple) and pc[0] == "setup" else {}
+    ss_id = pc.get("searchSpaceOtherSystemInformation")
+    if ss_id is not None:
+        if ss_id == 0:
+            out["si_search_space"] = 0
+        else:
+            for sp in pc.get("commonSearchSpaceList") or []:
+                if sp.get("searchSpaceId") == ss_id:
+                    per, off = sp.get("monitoringSlotPeriodicityAndOffset") or ("sl1", 0)
+                    bm, n = sp.get("monitoringSymbolsWithinSlot") or (1 << 13, 14)
+                    out["si_search_space"] = dict(id=ss_id, coreset=sp.get("controlResourceSetId", 0),
+                                                  period=int(per[2:]), offset=int(off or 0), duration=sp.get("duration", 1),
+                                                  symbols=[i for i in range(n) if (bm >> (n - 1 - i)) & 1])
+    pd = bwp.get("pdsch-ConfigCommon")
+    pd = pd[1] if isinstance(pd, tuple) and pd[0] == "setup" else {}
+    tl = []
+    for t in pd.get("pdsch-TimeDomainAllocationList") or []:
+        sl = sliv(t.get("startSymbolAndLength", -1))
+        if sl is None or t.get("k0", 0) != 0:
+            tl = []
+            break
+        tl.append((sl[0], sl[1], "A" if str(t.get("mappingType")) == "typeA" else "B"))
+    if tl:
+        out["pdsch_tdra"] = tl
     out["ims_emergency"] = "ims-EmergencySupport" in s
     if "uac-BarringInfo" in s:
         out["access_barring"] = True
+    return out
+
+
+def nr_arfcn_mhz(n):
+    """NR-ARFCN → fréquence (MHz), TS 38.104 § 5.4.2.1."""
+    if n is None:
+        return None
+    if n < 600000:
+        return round(n * 0.005, 3)
+    if n < 2016667:
+        return round(3000 + 0.015 * (n - 600000), 3)
+    return round(24250.08 + 0.06 * (n - 2016667), 3)
+
+
+def _sub(v):
+    return {"oDot2": 0.2, "oDot4": 0.4, "oDot6": 0.6, "oDot8": 0.8}.get(str(v)) if v is not None else None
+
+
+def parse_si(data: bytes) -> dict | None:
+    """Message SI 5G (BCCH-DL-SCH, SystemInformation) → résumé des SIB2 à SIB5 (pycrate). None si illisible."""
+    try:
+        from pycrate_asn1dir import RRCNR
+        from .lte_rrc import earfcn_dl
+    except Exception:
+        return None
+    m = RRCNR.NR_RRC_Definitions.BCCH_DL_SCH_Message
+    try:
+        with _ASN_LOCK:
+            m.from_uper(bytes(data))
+            v = m.get_val()
+        c1 = v["message"][1]
+        if c1[0] != "systemInformation":
+            return dict(message=c1[0])
+        items = c1[1]["criticalExtensions"][1].get("sib-TypeAndInfo") or []
+    except Exception as e:
+        return dict(error=f"{type(e).__name__}: {e}")
+    out = dict(message="SI", present=[])
+    for name, body in items:
+        out["present"].append(name)
+        body = body or {}
+        if name == "sib2":
+            cr = body.get("cellReselectionInfoCommon") or {}
+            sv = body.get("cellReselectionServingFreqInfo") or {}
+            ia = body.get("intraFreqCellReselectionInfo") or {}
+            q = str(cr.get("q-Hyst", "dB0"))[2:]
+            out["sib2"] = dict(priority=sv.get("cellReselectionPriority"), sub_priority=_sub(sv.get("cellReselectionSubPriority")),
+                               q_hyst_db=int(q) if q.isdigit() else None,
+                               thresh_serving_low_db=2 * sv["threshServingLowP"] if "threshServingLowP" in sv else None,
+                               s_nonintra_search_db=2 * sv["s-NonIntraSearchP"] if "s-NonIntraSearchP" in sv else None,
+                               q_rxlevmin_dbm=2 * ia["q-RxLevMin"] if "q-RxLevMin" in ia else None,
+                               s_intra_search_db=2 * ia["s-IntraSearchP"] if "s-IntraSearchP" in ia else None,
+                               t_reselection_s=ia.get("t-ReselectionNR"))
+        elif name == "sib3":
+            out["sib3"] = dict(neighbours=sorted(n.get("physCellId") for n in body.get("intraFreqNeighCellList") or []),
+                               excluded=len(body.get("intraFreqBlackCellList") or body.get("intraFreqExcludedCellList") or []))
+        elif name == "sib4":
+            out["sib4"] = [dict(arfcn=c.get("dl-CarrierFreq"), f_mhz=nr_arfcn_mhz(c.get("dl-CarrierFreq")),
+                                bands=[b.get("freqBandIndicatorNR") for b in c.get("frequencyBandList") or []],
+                                priority=c.get("cellReselectionPriority"), sub_priority=_sub(c.get("cellReselectionSubPriority")),
+                                q_rxlevmin_dbm=2 * c["q-RxLevMin"] if "q-RxLevMin" in c else None)
+                           for c in body.get("interFreqCarrierFreqList") or []]
+        elif name == "sib5":
+            eu = []
+            for c in body.get("carrierFreqListEUTRA") or []:
+                f = earfcn_dl(c.get("carrierFreq")) or {}
+                eu.append(dict(earfcn=c.get("carrierFreq"), f_mhz=f.get("f_mhz"), band=f.get("band"),
+                               priority=c.get("cellReselectionPriority"),
+                               q_rxlevmin_dbm=2 * c["q-RxLevMin"] if "q-RxLevMin" in c else None))
+            out["sib5"] = eu
     return out
 
 
@@ -450,35 +569,59 @@ def carrier_span(ss_ref, k_ssb, sib1):
     return round(lo / 1e6, 2), round(hi / 1e6, 2)
 
 
-def read_sib1(x, fs, fc, ss_ref, cell, ppm, max_tries=40, period_ms=20.0, list_size=1):
-    """SIB1 d'une cellule dont le MIB est lu (nr.scan : cell["mib"] avec t_ms et index du SSB) → dict.
-    ppm : erreur du HackRF utilisée par nr.scan (fréquences apparentes = vraies × (1 + ppm·1e-6))."""
+def _timing(x, fs, fc, ss_ref, cell, ppm):
+    """Repère de temps d'une capture d'après le MIB de la cellule (nr.scan) → dict, ou dict(why=…)."""
     mib = cell.get("mib") or {}
     if "coreset0" not in mib or mib.get("t_ms") is None:
-        return dict(ok=False, why="MIB sans repère de temps")
+        return dict(why="MIB sans repère de temps")
     if mib["coreset0"] >= len(CORESET0):
-        return dict(ok=False, why=f"CORESET#0 {mib['coreset0']} hors du tableau 13-4")
+        return dict(why=f"CORESET#0 {mib['coreset0']} hors du tableau 13-4")
     if mib.get("k_ssb", 0) > 23:
-        return dict(ok=False, why="k_SSB > 23 : pas de SIB1 associé à ce SSB")
+        return dict(why="k_SSB > 23 : pas de SIB1 associé à ce SSB")
     ppm_eff = ppm + (cell.get("cfo_hz") or 0.0) / ss_ref * 1e6
     k = 1 + ppm_eff * 1e-6
     geo = geometry(ss_ref, mib)
     n_sc = 12 * geo["n_rb"]
     if abs(geo["f_center"] * k - fc) + n_sc * SCS / 2 > fs / 2:
-        return dict(ok=False, why="CORESET#0 hors de la capture", geometry=geo)
-    dm = Demod(x, fs, fc, geo["f_center"], n_sc, ppm_eff)
-    t_end = len(x) / fs * k
-    # début de la trame du SSB qui a donné le MIB (temps vrai)
+        return dict(why="CORESET#0 hors de la capture", geo=geo)
     i0 = mib["ssb_index"]
     L0 = SSB_SYMBOLS[i0]
     t_pss = mib["t_ms"] * 1e-3 * k
+    # début (temps vrai) de la trame du SSB qui a donné le MIB
     t_frame = t_pss - ((L0 // 14) * SLOT2 + sym_offset(L0 % 14)) / FS2 - mib["half_frame"] * 5e-3
-    sfn0 = mib["sfn"]
+    return dict(geo=geo, dm=Demod(x, fs, fc, geo["f_center"], n_sc, ppm_eff), t_frame=t_frame, sfn0=mib["sfn"],
+                t_end=len(x) / fs * k, mib=mib)
+
+
+def _ssb_rbs(T, cell, fr, slot, period_ms):
+    """RB occupés par les SSB dans un créneau (le PDSCH les évite) : {symbole: {RB}}."""
+    geo, mib = T["geo"], T["mib"]
+    every = max(1, int(round(period_ms / 10)))
+    out = {}
+    if not ((T["sfn0"] + fr) % every == 0 and slot // 10 == mib["half_frame"]):
+        return out
+    for j in cell.get("ssb_indices") or []:
+        Ls = SSB_SYMBOLS[j]
+        if Ls // 14 == slot % 10:
+            rbs = set(range(geo["ssb_sc0"] // 12, (geo["ssb_sc0"] + 239) // 12 + 1))
+            for l in range(Ls % 14, Ls % 14 + 4):
+                out.setdefault(l, set()).update(rbs)
+    return out
+
+
+def read_sib1(x, fs, fc, ss_ref, cell, ppm, max_tries=40, period_ms=20.0, list_size=1, si=True):
+    """SIB1 d'une cellule dont le MIB est lu (nr.scan : cell["mib"] avec t_ms et index du SSB) → dict ; si si,
+    puis les autres messages système (SIB2 à 5) présents dans la capture (res["si"], voir read_si).
+    ppm : erreur du HackRF utilisée par nr.scan (fréquences apparentes = vraies × (1 + ppm·1e-6))."""
+    T = _timing(x, fs, fc, ss_ref, cell, ppm)
+    if "dm" not in T:
+        return dict(ok=False, why=T["why"], **({"geometry": T["geo"]} if "geo" in T else {}))
+    geo, dm, mib, t_frame, sfn0, t_end = T["geo"], T["dm"], T["mib"], T["t_frame"], T["sfn0"], T["t_end"]
+    i0 = mib["ssb_index"]
     beams = sorted(cell.get("ssb_indices") or [i0], key=lambda i: -max((s["snr_db"] for s in cell.get("ssb", [])
                                                                         if s["index"] == i), default=-99))
     A_dci = dci_size(geo["n_rb"])
     acc, tried, pdcch_seen, res = {}, 0, [], dict(ok=False, geometry=geo, pdcch=0, pdsch=0)
-    ssb_rbs_all = {}
     for i in beams:
         n0, parity, first = occasions(mib["search_space0"], i, geo["n_sym"])
         for fr in range(-200, 200):
@@ -505,17 +648,8 @@ def read_sib1(x, fs, fc, ss_ref, cell, ppm, max_tries=40, period_ms=20.0, list_s
                 pdcch_seen.append(dict(beam=i, slot=slot_nr, al=al, snr_db=snr, **d))
                 if d["si"] != 0:
                     continue
-                # RB du SSB dans ce créneau (le PDSCH les évite)
-                ssb_rbs = {}
-                every = max(1, int(round(period_ms / 10)))
-                ssb_here = fr % every == 0 and slot // 10 == mib["half_frame"]
-                for j in (cell.get("ssb_indices") or []) if ssb_here else []:
-                    Ls = SSB_SYMBOLS[j]
-                    if Ls // 14 == slot % 10:
-                        rbs = set(range(geo["ssb_sc0"] // 12, (geo["ssb_sc0"] + 239) // 12 + 1))
-                        for l in range(Ls % 14, Ls % 14 + 4):
-                            ssb_rbs.setdefault(l, set()).update(rbs)
-                p = pdsch_llr(sym, slot_nr, geo, cell["pci"], d, mib.get("dmrs_typeA_pos", 2), ssb_rbs)
+                p = pdsch_llr(sym, slot_nr, geo, cell["pci"], d, mib.get("dmrs_typeA_pos", 2),
+                              _ssb_rbs(T, cell, fr, slot, period_ms))
                 if p is None:
                     continue
                 res["pdsch"] += 1
@@ -529,8 +663,130 @@ def read_sib1(x, fs, fc, ss_ref, cell, ppm, max_tries=40, period_ms=20.0, list_s
                                dci=pdcch_seen[-1], sib1=sib1, carrier_mhz=carrier_span(ss_ref, mib["k_ssb"], sib1))
                     res["combined"] = sum(1 for q in pdcch_seen if q["si"] == 0 and q["beam"] == i)
                     res["pdcch_list"] = pdcch_seen[-8:]
+                    if si and sib1 and sib1.get("si_messages"):
+                        res["si"] = _read_si(T, cell, sib1, period_ms)
                     return res
     res["pdcch_list"] = pdcch_seen[-8:]
     res["why"] = "aucun DCI SI-RNTI" if not pdcch_seen else "PDSCH non décodé (CRC)"
     res["tries"] = tried
     return res
+
+
+SI_MAX_SLOTS = 600          # créneaux essayés au plus pour les autres SI (≈ 25 ms chacun)
+
+
+def si_capture_s(sib1):
+    """Durée de capture qui contient sûrement une fenêtre de chaque message SI (s), d'après le SIB1."""
+    msgs = [m for m in (sib1 or {}).get("si_messages") or [] if m["broadcasting"]]
+    if not msgs:
+        return None
+    w = (sib1.get("si_window_slots") or 0) * 0.5e-3
+    return round(max(m["period_rf"] for m in msgs) * 10e-3 + w + 0.03, 3)
+
+
+def read_si(x, fs, fc, ss_ref, cell, ppm, sib1, period_ms=20.0):
+    """Autres messages système (SIB2 à 5) d'une capture, le SIB1 de la cellule étant déjà lu."""
+    T = _timing(x, fs, fc, ss_ref, cell, ppm)
+    if "dm" not in T:
+        return dict(ok=False, why=T["why"])
+    return _read_si(T, cell, sib1, period_ms)
+
+
+def _read_si(T, cell, sib1, period_ms):
+    """Fenêtres SI (TS 38.331 § 5.2.2.3.2) : message n → x = (n − 1)·w ; début au créneau x mod 20 de la trame
+    où SFN mod T = ⌊x / 20⌋, pendant w créneaux. PDCCH dans l'espace de recherche des SI (CORESET#0), DCI SI-RNTI
+    avec l'indicateur « autre SI », PDSCH (allocations du SIB1, DMRS repérés depuis le point A), répétitions
+    (faisceaux, versions) combinées."""
+    geo, dm, mib = T["geo"], T["dm"], T["mib"]
+    out = dict(ok=False, messages=[], windows=0, pdcch=0)
+    w = sib1.get("si_window_slots") or 0
+    sp = sib1.get("si_search_space")
+    if sp is None:
+        out["why"] = "espace de recherche des SI non annoncé"
+        return out
+    if isinstance(sp, dict) and sp.get("coreset", 0) != 0:
+        out["why"] = "CORESET propre aux SI (non pris en charge)"
+        return out
+    if sib1.get("offset_to_point_a") is None:
+        out["why"] = "point A inconnu"
+        return out
+    crb0 = sib1["offset_to_point_a"] // 2 - geo["offset"]
+    tl = sib1.get("pdsch_tdra")
+    A_dci = dci_size(geo["n_rb"])
+    if isinstance(sp, dict):
+        firsts = sp["symbols"] or [0]
+    else:
+        firsts = sorted({occasions(mib["search_space0"], i, geo["n_sym"])[2] for i in cell.get("ssb_indices") or [0]})
+    budget = SI_MAX_SLOTS
+    n_frames = int(T["t_end"] / 10e-3) + 2
+    fr_lo = int(np.floor(-T["t_frame"] / 10e-3))
+    for m in sib1.get("si_messages") or []:
+        if not m["broadcasting"] or not m["period_rf"]:
+            continue
+        x0 = (m["n"] - 1) * w
+        a, fmod = x0 % 20, x0 // 20
+        got, acc, cnt, inside, why = None, {}, {}, 0, None
+        for fr in range(fr_lo, fr_lo + n_frames):
+            if ((T["sfn0"] + fr) % 1024) % m["period_rf"] != fmod % m["period_rf"]:
+                continue
+            for j in range(w):
+                fslot = fr * 20 + a + j
+                f2, slot = divmod(fslot, 20)
+                t_slot = T["t_frame"] + f2 * 10e-3 + slot * 0.5e-3
+                if t_slot < 0 or t_slot + 0.5e-3 > T["t_end"]:
+                    continue
+                if isinstance(sp, dict):
+                    abs_slot = ((T["sfn0"] + f2) % 1024) * 20 + slot
+                    if (abs_slot - sp["offset"]) % sp["period"] >= sp["duration"]:
+                        continue
+                inside += 1
+                if budget <= 0:
+                    break
+                budget -= 1
+                sym = dm.slot(t_slot, range(14))
+                if sym is None:
+                    continue
+                for first in firsts:
+                    r = pdcch_try(sym, slot, first, geo, pci=cell["pci"], A=A_dci)
+                    if r is None:
+                        continue
+                    d = parse_dci(r[0], geo["n_rb"])
+                    if d["si"] != 1:
+                        continue
+                    out["pdcch"] += 1
+                    p = pdsch_llr(sym, slot, geo, cell["pci"], d, mib.get("dmrs_typeA_pos", 2),
+                                  _ssb_rbs(T, cell, f2, slot, period_ms), tdra_list=tl, crb0=crb0)
+                    if p is None:
+                        why = "allocation du PDSCH non prise en charge"
+                        continue
+                    key = (p["A"], d["mcs"], p["rb"][1], p["symbols"])
+                    bits, acc[key] = nr_ldpc.decode_tb(p["llr"], p["A"], p["R"], p["qm"], rv=d["rv"], acc=acc.get(key))
+                    cnt[key] = cnt.get(key, 0) + 1
+                    if bits is not None:
+                        data = np.packbits(bits).tobytes()
+                        got = dict(n=m["n"], ok=True, sibs=m["sibs"], tbs=p["A"], mcs=d["mcs"], pdsch_snr_db=p["snr_db"],
+                                   combined=cnt[key], hex=data.hex(),
+                                   content=parse_si(data))
+                        break
+                    why = "PDSCH non décodé (CRC)"
+                if got:
+                    break
+            if got:
+                break
+        out["windows"] += 1 if inside else 0
+        if got:
+            out["messages"].append(got)
+        else:
+            out["messages"].append(dict(n=m["n"], ok=False, sibs=m["sibs"],
+                                        why="fenêtre hors de la capture" if not inside else why or "aucun DCI dans la fenêtre"))
+    out["ok"] = any(x.get("ok") for x in out["messages"])
+    if not out["ok"]:
+        out["why"] = out["messages"][0]["why"] if out["messages"] else "aucun message SI annoncé"
+    # contenu fusionné (SIB2 à 5)
+    merged = {}
+    for x in out["messages"]:
+        for k, v in ((x.get("content") or {}).items()):
+            if k.startswith("sib"):
+                merged[k] = v
+    out["sibs"] = merged
+    return out

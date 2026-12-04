@@ -523,12 +523,18 @@ def scan(x, fs, fc, f_lo=None, f_hi=None, ppm=0.0, min_q=0.4, list_size=8):
             c = cells.setdefault(r["pci"], dict(pci=r["pci"], ssb=[], mib=None, snr_db=-99.0, _soft=[]))
             c["ssb"].append(dict(index=r["ssb_index"], t_ms=round(t0 / FS * 1e3, 3), snr_db=r["snr_db"]))
             c["snr_db"] = max(c["snr_db"], r["snr_db"])
-            c["cfo_hz"] = r["cfo_hz"]
+            c.setdefault("_cfo", []).append(r["cfo_hz"])
             if r["mib"] and not c["mib"]:      # repère de temps : début utile du PSS de ce SSB et son numéro
                 c["mib"] = dict(r["mib"], t_ms=round(t0 / FS * 1e3, 6), ssb_index=r["ssb_index"])
             c["_soft"].append((t0, r["ssb_index"], r["llr"]))
         for c in cells.values():
             soft = c.pop("_soft")
+            # écart de fréquence : médiane des SSB de la cellule ; erreur type robuste (horloge, vigie)
+            cf = np.array(c.pop("_cfo"), float)
+            c["cfo_hz"] = round(float(np.median(cf)), 1)
+            c["cfo_n"] = len(cf)
+            c["cfo_err_hz"] = (round(float(1.4826 * np.median(np.abs(cf - np.median(cf))) / np.sqrt(len(cf) - 1)), 1)
+                               if len(cf) >= 3 else None)
             if c["mib"] is None and len(soft) >= 2:
                 # même salve (moins de 5 ms) : même MIB ; embrouillage propre à chaque faisceau retiré avant la somme
                 soft.sort(key=lambda t: t[0])

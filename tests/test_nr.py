@@ -174,3 +174,150 @@ def test_vigie_nr_sib1_rules():
     assert ("nr_autre_bloc", "fort") in codes and ("nr_plmn_test", "fort") in codes
     assert ("nr_porteuse_hors_bloc", "moyen") in codes
     assert vigie.nr_findings(r["nr_ssb"][:1]) == []
+
+
+def _sib1_full(period_rf=8, window=20, ss_offset=2):
+    """SIB1 complet : programmation d'un message SI (SIB2 et SIB5), espace de recherche des SI, allocations."""
+    from pycrate_asn1dir import RRCNR
+    m = RRCNR.NR_RRC_Definitions.BCCH_DL_SCH_Message
+    cands = {"aggregationLevel1": "n0", "aggregationLevel2": "n0", "aggregationLevel4": "n2", "aggregationLevel8": "n0",
+             "aggregationLevel16": "n0"}
+    m.set_val({"message": ("c1", ("systemInformationBlockType1", {
+        "cellSelectionInfo": {"q-RxLevMin": -70},
+        "cellAccessRelatedInfo": {"plmn-IdentityInfoList": [{
+            "plmn-IdentityList": [{"mcc": [0, 0, 1], "mnc": [0, 1]}], "trackingAreaCode": (0x1234, 24),
+            "cellIdentity": (0x123456789, 36), "cellReservedForOperatorUse": "notReserved"}]},
+        "si-SchedulingInfo": {"schedulingInfoList": [{"si-BroadcastStatus": "broadcasting", "si-Periodicity": f"rf{period_rf}",
+                                                      "sib-MappingInfo": [{"type": "sibType2", "valueTag": 0},
+                                                                          {"type": "sibType5", "valueTag": 0}]}],
+                              "si-WindowLength": f"s{window}"},
+        "servingCellConfigCommon": {
+            "downlinkConfigCommon": {
+                "frequencyInfoDL": {"frequencyBandList": [{"freqBandIndicatorNR": 78}], "offsetToPointA": 34,
+                                    "scs-SpecificCarrierList": [{"offsetToCarrier": 0, "subcarrierSpacing": "kHz30",
+                                                                 "carrierBandwidth": 106}]},
+                "initialDownlinkBWP": {
+                    "genericParameters": {"locationAndBandwidth": 28875, "subcarrierSpacing": "kHz30"},
+                    "pdcch-ConfigCommon": ("setup", {
+                        "controlResourceSetZero": 12, "searchSpaceZero": 5,
+                        "commonSearchSpaceList": [{"searchSpaceId": 1, "controlResourceSetId": 0,
+                                                   "monitoringSlotPeriodicityAndOffset": ("sl10", ss_offset), "duration": 7,
+                                                   "monitoringSymbolsWithinSlot": (8192, 14), "nrofCandidates": cands,
+                                                   "searchSpaceType": ("common", {"dci-Format0-0-AndFormat1-0": {}})}],
+                        "searchSpaceSIB1": 0, "searchSpaceOtherSystemInformation": 1}),
+                    "pdsch-ConfigCommon": ("setup", {"pdsch-TimeDomainAllocationList": [
+                        {"k0": 0, "mappingType": "typeA", "startSymbolAndLength": 40},
+                        {"k0": 0, "mappingType": "typeA", "startSymbolAndLength": 53}]})},
+                "bcch-Config": {"modificationPeriodCoeff": "n4"},
+                "pcch-Config": {"defaultPagingCycle": "rf128", "nAndPagingFrameOffset": ("oneT", 0), "ns": "one"}},
+            "ssb-PositionsInBurst": {"inOneGroup": (0xC0, 8)}, "ssb-PeriodicityServingCell": "ms20",
+            "ss-PBCH-BlockPower": 10}}))})
+    return m.to_uper()
+
+
+def _si_bytes():
+    from pycrate_asn1dir import RRCNR
+    m = RRCNR.NR_RRC_Definitions.BCCH_DL_SCH_Message
+    m.set_val({"message": ("c1", ("systemInformation", {"criticalExtensions": ("systemInformation", {"sib-TypeAndInfo": [
+        ("sib2", {"cellReselectionInfoCommon": {"q-Hyst": "dB2"},
+                  "cellReselectionServingFreqInfo": {"threshServingLowP": 2, "cellReselectionPriority": 6},
+                  "intraFreqCellReselectionInfo": {"q-RxLevMin": -60, "s-IntraSearchP": 20, "t-ReselectionNR": 1,
+                                                   "deriveSSB-IndexFromCell": True}}),
+        ("sib5", {"carrierFreqListEUTRA": [{"carrierFreq": 6300, "allowedMeasBandwidth": "mbw50", "presenceAntennaPort1": True,
+                                            "cellReselectionPriority": 4, "threshX-High": 4, "threshX-Low": 3,
+                                            "q-RxLevMin": -64, "q-QualMin": -34, "p-MaxEUTRA": 23}],
+                  "t-ReselectionEUTRA": 2})]})}))})
+    return m.to_uper()
+
+
+def test_sib1_then_other_si_synthetic():
+    """SIB1 complet → fenêtre SI (rf8, 20 créneaux, espace de recherche 1) → DCI « autre SI » → PDSCH (allocation du
+    SIB1, DMRS repérés depuis le point A) → SIB2 et SIB5."""
+    ss = _ss(3550e6, 0)
+    sib1 = _sib1_full()
+    d = nr_sib1.parse_sib1(sib1)
+    assert d["si_messages"] == [dict(n=1, period_rf=8, broadcasting=True, sibs=[2, 5])] and d["si_window_slots"] == 20
+    assert d["si_search_space"]["offset"] == 2 and d["pdsch_tdra"] == [(1, 13, "A"), (2, 12, "A")]
+    assert nr_sib1.si_capture_s(d) == round(0.08 + 0.01 + 0.03, 3)
+    geo0 = nr_sib1.geometry(ss, dict(coreset0=12, k_ssb=12))
+    si = dict(payload=_si_bytes(), period_rf=8, window=20, sp=d["si_search_space"], tdra=d["pdsch_tdra"], row=1,
+              crb0=34 // 2 - geo0["offset"], mcs=1, rb=(6, 20))
+    y, geo = nr_tx.sib1_signal(211, ss, sib1, beams=(0, 1), ms=200, rb=(2, 24), si=si)
+    r = _read(y, geo, 10)
+    assert r["ok"] and r["sib1"]["si_messages"]
+    s = r["si"]
+    assert s["ok"], s
+    assert s["sibs"]["sib2"]["priority"] == 6 and s["sibs"]["sib2"]["q_rxlevmin_dbm"] == -120
+    (eu,) = s["sibs"]["sib5"]
+    assert eu["earfcn"] == 6300 and eu["band"] == 20 and eu["priority"] == 4
+    json.dumps(s)
+
+
+def test_ldpc_several_code_blocks():
+    from hackrf_lab import nr_ldpc
+    rng = np.random.default_rng(3)
+    for A, G, Qm in ((9000, 12000, 4), (4200, 18000, 2)):          # graphe 1, graphe 2
+        a = rng.integers(0, 2, A).astype(np.uint8)
+        p = nr_ldpc.tb_params(A, G, A / G, Qm)
+        assert p["C"] >= 2
+        e = nr_ldpc.encode_tb(a, G, A / G, Qm)
+        b, _ = nr_ldpc.decode_tb((1 - 2 * e.astype(float)) * 4 + rng.standard_normal(G), A, A / G, Qm)
+        assert b is not None and np.array_equal(b, a)
+    assert nr_sib1.sliv(40) == (1, 13) and nr_sib1.sliv(53) == (2, 12) and nr_sib1.nr_arfcn_mhz(151600) == 758.0 and nr_sib1.nr_arfcn_mhz(630000) == 3450.0
+
+
+def _nr_result(id_, created, cells_):
+    return dict(id=id_, created=created, cells=[], nr_ssb=[dict(ss_ref_mhz=f, cells=[c]) for f, c in cells_])
+
+
+def _nr_cell(pci, tac=1, nci=100, mcc="208", mnc="15", snr=5.0, clock=None, si=None, sibs=(2, 3)):
+    c = dict(pci=pci, snr_db=snr, mib=dict(sfn=1),
+             sib1=dict(plmn=[dict(mcc=mcc, mnc=mnc, tac=tac, nci=nci, reserved=False)], sibs=list(sibs)),
+             sib1_read=dict(ok=True))
+    if clock is not None:
+        c["clock"] = clock
+    if si is not None:
+        c["nr_si"] = si
+    return c
+
+
+def test_nr_clock_against_lte_drift_and_vigie():
+    from hackrf_lab import vigie
+    # 4G : HackRF à −2,0 ppm ; 5G : une cellule juste, une à +0,4 ppm vue sur deux captures, une à +0,3 ppm une fois
+    lte_cells = [dict(confirmed=True, snr_db=10, f_dl_hz=f, clock=[dict(t=t, ppm=-2.0)]) for f, t in
+                 ((800e6, 1), (1800e6, 20), (2600e6, 40))]
+    good = _nr_cell(1, clock=[dict(t=60, ppm=-2.15, n=2), dict(t=70, ppm=-2.05, n=24, err_ppm=0.005, second=True)])
+    bad = _nr_cell(2, clock=[dict(t=61, ppm=-1.6, n=2), dict(t=75, ppm=-1.61, n=24, err_ppm=0.005, second=True)])
+    once = _nr_cell(3, clock=[dict(t=40, ppm=-1.7, n=20, err_ppm=0.005)])
+    r = _nr_result("r", 10, [(3680.0, good), (3690.0, bad), (3700.0, once)])
+    r["cells"] = lte_cells
+    cells.clock_analysis(r)
+    assert abs(good["clock_dev_ppm"] + 0.05) < 0.01 and good["clock_ref"] == "4G" and "clock_check" not in good
+    assert bad["clock_thr_ppm"] == round(0.2 + 35 * cells.NR_DRIFT_PPM_S, 3)     # 35 s après la dernière mesure 4G
+    assert abs(bad["clock_dev_ppm"] - 0.39) < 0.005                                # mesure principale : 24 SSB
+    assert bad["clock_check"] == "confirmée" and abs(bad["clock_dev_hz"] - 0.39 * 3690) < 5
+    got = sorted((f["level"], "3690" in f["text"].replace(" ", "").replace(",", "")) for f in vigie.nr_clock_findings(r["nr_ssb"]))
+    assert got == [("fort", True), ("moyen", False)]
+    # sans 4G : médiane des cellules 5G (3 cellules au moins)
+    r2 = _nr_result("r2", 10, [(3680.0, _nr_cell(1, clock=[dict(t=1, ppm=-2.0)])),
+                               (3690.0, _nr_cell(2, clock=[dict(t=2, ppm=-2.02)])),
+                               (3700.0, _nr_cell(3, clock=[dict(t=3, ppm=-1.5)]))])
+    cells.clock_analysis(r2)
+    devs = [c["clock_dev_ppm"] for e in r2["nr_ssb"] for c in e["cells"]]
+    assert abs(devs[0]) < 0.03 and abs(devs[2] - 0.51) < 0.02 and r2["nr_ssb"][2]["cells"][0]["clock_ref"] == "5G"
+
+
+def test_vigie_nr_history_and_si_rules():
+    from hackrf_lab import vigie
+    si_ok = dict(sib2=dict(priority=7, q_rxlevmin_dbm=-126), sib5=[dict(earfcn=6300, priority=4)])
+    h = [_nr_result(f"h{i}", i, [(3680.0, _nr_cell(1, tac=10, nci=500, si=si_ok))]) for i in range(2)]
+    cur = _nr_result("c", 5, [(3680.0, _nr_cell(1, tac=10, nci=999, si=dict(sib2=dict(priority=5, q_rxlevmin_dbm=-126),
+                                                                               sib5=[]))),
+                              (3690.0, _nr_cell(9, tac=77, nci=1, snr=15.0, sibs=()))])
+    for r in h + [cur]:
+        cells.nr_operators(r)
+    codes = {(f["code"], f["level"]) for f in vigie.nr_history_findings(cur, h)}
+    assert ("nr_nci", "moyen") in codes and ("nr_sib2_change", "faible") in codes
+    assert ("nr_nouvelle", "moyen") in codes and ("nr_tac", "moyen") in codes
+    assert ("nr_minimale", "faible") in codes and ("nr_sans_4g", "faible") in codes
+    assert vigie.nr_history_findings(h[1], h[:1]) == []     # même cellule, mêmes réglages, une seule recherche avant

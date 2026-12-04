@@ -50,6 +50,7 @@ def clock_analysis(result, min_snr=0.0):
         if c.get("confirmed") and not c.get("ghost") and (c.get("snr_db") if c.get("snr_db") is not None else -99) >= min_snr:
             pts += [(m["t"], m["ppm"]) for m in c.get("clock") or [] if not m.get("recheck")]
     if len(pts) < 2:
+        nr_clock(result, None)
         return None
     T, P = np.array(pts, float).T
     k = len({round(t * 2) for t in T})          # instants de capture distincts (à 0,5 s près)
@@ -96,11 +97,63 @@ def clock_analysis(result, min_snr=0.0):
         if g.get("ppm") is not None and g.get("t") is not None:
             g["clock_dev_ppm"] = round(g["ppm"] - float(np.polyval(co, g["t"])), 4)
             g["clock_dev_hz"] = round(g["clock_dev_ppm"] * g["f_mhz"], 1)
+    nr_clock(result, co, (float(T.min()), float(T.max())))
     out = dict(n=int(len(P)), degree=deg, scatter_ppm=round(s, 4), threshold_ppm=round(thr, 3),
                start_ppm=round(float(np.polyval(co, T.min())), 3), end_ppm=round(float(np.polyval(co, T.max())), 3),
                span_s=round(float(T.max() - T.min()), 1))
     result["clock"] = out
     return out
+
+
+NR_CLOCK_MIN_CELLS = 3     # sans 4G : référence = médiane des cellules 5G (robuste à une cellule aberrante sur 3)
+# 5G : fréquence mesurée sur les seuls SSB (quelques dizaines de µs de signal par SSB) : ±0,03 à 0,06 ppm d'une
+# capture à l'autre sur de vraies cellules (erreur annoncée souvent trop optimiste) → seuil plus large qu'en 4G
+NR_CLOCK_SUSPECT_PPM = 0.2
+NR_CLOCK_ERR_FLOOR = 0.03
+NR_DRIFT_PPM_S = 0.0015    # dérive du HackRF au-delà de la plage de temps des mesures 4G (échauffement ≈ 0,2 ppm / 3 min)
+
+
+def nr_clock(result, co, t_range=None):
+    """Cellules 5G : écart de leur horloge à la dérive du HackRF (co, ajustée sur les cellules 4G) ou, sans 4G,
+    à la médiane de toutes les cellules 5G. Deux captures différentes (passe SSB, capture du SIB1) servent de
+    contre-vérification. → clock_dev_ppm, clock_dev_hz, clock_err_ppm, clock_check, clock_ref sur chaque cellule."""
+    cells = [(e, c) for e in result.get("nr_ssb") or [] for c in e.get("cells") or [] if c.get("clock")]
+    if co is None:
+        per = [float(np.median([m["ppm"] for m in c["clock"]])) for _, c in cells]
+        if len(cells) < NR_CLOCK_MIN_CELLS:
+            return
+    lo, hi = t_range if t_range else (-np.inf, np.inf)
+    clamp = lambda t: min(max(t, lo), hi)
+    for i, (e, c) in enumerate(cells):
+        if co is not None:
+            # hors de la plage des mesures 4G, la courbe n'est pas extrapolée : valeur au bord + marge de dérive
+            ref_of = lambda m: float(np.polyval(co, clamp(m["t"])))
+        else:
+            ref = float(np.median(per))
+            ref_of = lambda m: ref
+        # mesure principale : celle qui repose sur le plus de SSB (capture du SIB1 : jusqu'à 24) ; les autres
+        # (passe de 45 ms : 2 SSB, bruitée sur une cellule faible) servent de contre-vérification
+        ms = sorted(c["clock"], key=lambda m: -(m.get("n") or 0))
+        main, rest = ms[0], ms[1:]
+        dev = main["ppm"] - ref_of(main)
+        again = [m["ppm"] - ref_of(m) for m in rest]
+        first = [dev]
+        err = main.get("err_ppm")
+        if (main.get("n") or 0) < 3:
+            err = max(err or 0.0, 2 * NR_CLOCK_ERR_FLOOR)
+        c["clock_dev_ppm"] = round(dev, 4)
+        c["clock_dev_hz"] = round(dev * e["ss_ref_mhz"], 1)
+        c["clock_err_ppm"] = err
+        c["clock_ref"] = "4G" if co is not None else "5G"
+        slack = abs(main["t"] - clamp(main["t"])) * NR_DRIFT_PPM_S if co is not None else 0.0
+        thr = max(NR_CLOCK_SUSPECT_PPM, 4 * max(err or 0.0, NR_CLOCK_ERR_FLOOR)) + slack
+        c["clock_thr_ppm"] = round(thr, 3)
+        c.pop("clock_check", None)
+        if first and again:
+            d2 = float(np.median(again))
+            c["clock_recheck_ppm"] = round(d2, 4)
+            if abs(dev) > thr:
+                c["clock_check"] = "confirmée" if abs(d2) > thr and abs(d2 - dev) < max(0.05, 0.3 * abs(dev)) else "non confirmée"
 
 
 def plan(lo_mhz, hi_mhz):
@@ -175,6 +228,7 @@ NR_RANGE = (3400, 3800)
 NR_SECONDS = 0.045         # deux salves de SSB à la période par défaut (20 ms)
 NR_STEP = 12e6             # nr.scan explore ±6 MHz autour du centre d'une capture de 20 MHz
 NR_SIB1_SECONDS = 0.36     # deux périodes du SIB1 (160 ms) au moins : répétitions combinées
+NR_SI_MAX_SECONDS = 1.4    # capture des SIB2 à 5 5G : période des SI ≤ 1,28 s
 NR_SIB1_MAX = 8            # cellules 5G dont on lit le SIB1, par recherche
 
 
@@ -405,6 +459,7 @@ class CellSurvey:
                 # temps au plus), invisibles en puissance moyenne (réel : aucun bloc au balayage, une cellule lue)
                 if not self.stop_flag.is_set():
                     self._nr_pass(result, dict(gain), amp, ppm if ppm is not None else hint)
+                    clock_analysis(result)
             conf_ppm = [c["ppm"] for c in result["cells"] if c.get("confirmed") and c.get("ppm") is not None]
             result["ppm"] = round(float(np.median(conf_ppm)), 2) if conf_ppm else ppm
             if self.calib and result["ppm"] is not None and not self.stop_flag.is_set():
@@ -532,6 +587,8 @@ class CellSurvey:
                 for e in entries:
                     e["capture_fc"] = fc
                     e["snr_db"] = max((c["snr_db"] for c in e["cells"]), default=None)
+                    for c in e["cells"]:
+                        self._nr_clock_point(c, e["ss_ref_mhz"], c, ppm, fc)
                     old = found.get(e["gscn"])
                     if old is None or _nr_rank(e) > _nr_rank(old):
                         found[e["gscn"]] = e
@@ -562,19 +619,62 @@ class CellSurvey:
             result["captures"].append(dict(fc=fc, band="n78", seconds=NR_SIB1_SECONDS, purpose="SIB1", **info))
             x = raw.astype(np.float32).view(np.complex64) / 128
             try:
-                again = nr5g.scan(x[:int(FS * 0.1)], FS, fc, f_lo=ss - 1e3, f_hi=ss + 1e3, ppm=ppm or 0.0)
+                # toute la capture : plus de SSB, donc une horloge plus précise (24 SSB au plus, ≈ 2 s)
+                again = nr5g.scan(x, FS, fc, f_lo=ss - 1e3, f_hi=ss + 1e3, ppm=ppm or 0.0)
                 cc = next((k for a in again for k in a["cells"] if k["pci"] == c["pci"] and k.get("mib")), None)
                 if cc is None:
                     c["sib1_read"] = dict(ok=False, why="SSB non relu dans la capture centrée")
                     continue
+                self._nr_clock_point(c, e["ss_ref_mhz"], cc, ppm, fc, second=True)
                 r = nr_sib1.read_sib1(x, FS, fc, ss, cc, ppm or 0.0, period_ms=e.get("period_ms") or 20.0)
             except Exception as ex:    # une cellule illisible ne doit pas arrêter la recherche
                 c["sib1_read"] = dict(ok=False, why=f"{type(ex).__name__}: {ex}")
                 continue
+            si = r.pop("si", None)
             c["sib1_read"] = {k: v for k, v in r.items() if k not in ("sib1", "geometry")}
             if r.get("sib1"):
                 c["sib1"] = r["sib1"]
+                need = nr_sib1.si_capture_s(r["sib1"])
+                missing = si is None or any(m.get("why") == "fenêtre hors de la capture" for m in si.get("messages", []))
+                if need and missing and not self.stop_flag.is_set():
+                    if need > NR_SI_MAX_SECONDS:
+                        si = dict(ok=False, messages=[], why=f"période des SI trop longue ({need:.2f} s)")
+                    else:
+                        si = self._nr_si(result, tmp, fc, ss, c, r["sib1"], need, gain, amp, ppm, e) or si
+            if si is not None:
+                c["si_read"] = dict(si, messages=[{k: v for k, v in m.items() if k not in ("hex", "content")}
+                                                  for m in si.get("messages", [])])
+                if si.get("sibs"):
+                    c["nr_si"] = si.pop("sibs")
+                    c["si_read"].pop("sibs", None)
             self._emit(nr_ssb=result["nr_ssb"])
+
+    def _nr_clock_point(self, c, ss_mhz, meas, ppm, fc, second=False):
+        """Horloge apparente d'une cellule 5G (ppm) = erreur du HackRF supposée + écart mesuré sur ses SSB."""
+        if meas.get("cfo_hz") is None:
+            return
+        ss = ss_mhz * 1e6
+        err = meas.get("cfo_err_hz")
+        c.setdefault("clock", []).append(dict(
+            t=round(time.time() - getattr(self, "_t0", time.time()), 2), fc=fc, f_mhz=ss_mhz, n=meas.get("cfo_n"),
+            ppm=round((ppm or 0.0) + meas["cfo_hz"] / ss * 1e6, 4),
+            err_ppm=None if err is None else round(err / ss * 1e6, 4), **({"second": True} if second else {})))
+
+    def _nr_si(self, result, tmp, fc, ss, c, sib1, seconds, gain, amp, ppm, e):
+        """Capture assez longue pour contenir une fenêtre de chaque message SI (SIB2 à 5), puis lecture."""
+        self._emit(message=f"5G : lecture des SIB2 à 5 de la cellule {c['pci']} ({seconds:.2f} s)")
+        raw, info = self._capture_auto(tmp / "si.cs8", fc, seconds, gain, amp)
+        result["captures"].append(dict(fc=fc, band="n78", seconds=seconds, purpose="SI", **info))
+        x = raw.astype(np.float32).view(np.complex64) / 128
+        try:
+            again = nr5g.scan(x, FS, fc, f_lo=ss - 1e3, f_hi=ss + 1e3, ppm=ppm or 0.0)
+            cc = next((k for a in again for k in a["cells"] if k["pci"] == c["pci"] and k.get("mib")), None)
+            if cc is None:
+                return dict(ok=False, messages=[], why="SSB non relu dans la capture des SI")
+            self._nr_clock_point(c, e["ss_ref_mhz"], cc, ppm, fc, second=True)
+            return nr_sib1.read_si(x, FS, fc, ss, cc, ppm or 0.0, sib1, period_ms=e.get("period_ms") or 20.0)
+        except Exception as ex:
+            return dict(ok=False, messages=[], why=f"{type(ex).__name__}: {ex}")
 
     def _recheck(self, result, tmp, c, gain, amp, ppm):
         """Contre-vérification d'une horloge suspecte : nouvelle capture, centre décalé de 3 MHz."""

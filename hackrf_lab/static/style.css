@@ -255,3 +255,6 @@ tr.cl-unconf td { opacity: .55; }
 .vl-row { cursor: pointer; }
 .vl-row:hover { background: var(--panel2); }
 #vl-journal td { vertical-align: top; }
+.cl-overview { margin: 10px 0; }
+.cl-overview > summary { cursor: pointer; margin-bottom: 4px; }
+.vl-chart { display: block; max-width: 760px; margin: 4px 0 2px; color: var(--muted); }

@@ -4,7 +4,7 @@ const Cells = {
   BANDS: [
     ["B28", "700 MHz", "758–788", 773e6], ["B20", "800 MHz", "791–821", 806e6], ["B8", "900 MHz", "925–960", 942e6],
     ["B3", "1800 MHz", "1805–1880", 1842e6], ["B1", "2100 MHz", "2110–2170", 2140e6], ["B7", "2600 MHz", "2620–2690", 2655e6],
-    ["n78", "5G 3,5 GHz", "3400–3800, SSB, MIB et SIB1 (opérateur)", 3600e6],
+    ["n78", "5G 3,5 GHz", "3400–3800, SSB, SIB1 à 5, horloge", 3600e6],
   ],
   running: false,
   cur: null,
@@ -145,6 +145,7 @@ const Cells = {
     const ops = Object.entries(d.summary || {}).filter(([op]) => !F || op === F);
     if (ops.length) h += `<div class="cl-ops">${ops.map(([op, v]) => `<div class="cl-op${F === op ? " cl-op-on" : ""}" data-op="${cellsEsc(op)}" title="${F === op ? "Retirer le filtre" : "Ne montrer que " + cellsEsc(op)}"><b>${cellsEsc(op)}</b>${(v.plmns || []).length ? ` <span class="tag" title="PLMN = MCC (pays) - MNC (réseau)">${v.plmns.map(cellsEsc).join(" · ")}</span>` : ""}<br>
       <span class="hint">${v.cells ? `${v.cells} cellule(s) 4G · ${v.carriers.map((f) => f.toFixed(1)).join(", ")} MHz · ${v.bands.join(", ")}` : "aucune cellule 4G lue"}${(v.nr_ssb || []).length ? ` · 5G : ${v.nr_ssb.length} SSB` : ""}</span></div>`).join("")}</div>`;
+    h += this.overviewHtml(d, conf);
     h += this.announcedHtml(d);
     h += this.gsmHtml(d);
     h += this.nrHtml(d);
@@ -156,6 +157,45 @@ const Cells = {
     $$(".cl-op[data-op]", $("#cl-out")).forEach((el) => (el.onclick = () => this.setOp(this.opFilter === el.dataset.op ? "" : el.dataset.op)));
     const clr = $(".cl-op-clear", $("#cl-out"));
     if (clr) clr.onclick = () => this.setOp("");
+  },
+  // Vue d'ensemble : une ligne par cellule, 2G, 4G et 5G dans le même format (détails dans les sections suivantes)
+  overviewHtml(d, lte) {
+    const F = this.opFilter, fr = (v) => String(v).replace(".", ","), rows = [];
+    const glob = (d.vigie && d.vigie.global_findings) || [];
+    const worst = (fs) => ["fort", "moyen", "faible"].find((lv) => fs.some((f) => f.level === lv));
+    const vig = (fs) => { const w = worst(fs); return w ? `<span class="tag lv-${w}" title="${cellsEsc(fs.filter((f) => f.level !== "info").map((f) => f.text).join(" · "))}">🛡️ ${w}</span>` : ""; };
+    const clk = (v) => v == null ? "—" : `<span class="${Math.abs(v) > 0.1 ? "warnc" : ""}">${v > 0 ? "+" : ""}${fr(v.toFixed(3))}</span>`;
+    for (const c of lte) {
+      const s = c.sib1 || {}, p = (s.plmn || [])[0] || {}, vg = this.vigieOf(c, d.vigie);
+      rows.push({ g: "4G", f: c.f_dl_hz / 1e6, op: this.opOf(c), plmn: p.mcc ? `${p.mcc}-${p.mnc}` : "", id: `PCI ${c.pci}`,
+        zone: s.tac != null ? `TAC ${s.tac}` : "—", cell: s.cell_identity != null ? `ECI ${s.cell_identity}` : "—", snr: c.snr_db,
+        clock: c.clock_dev_ppm, vig: vg ? vig(vg.findings) : "", band: c.band && c.band.band ? `B${c.band.band}` : "" });
+    }
+    for (const g of (d.gsm && d.gsm.carriers) || []) {
+      const x = g.cell || {}, op = x.operator || (x.mcc ? `${x.mcc}-${x.mnc}` : this.UNKNOWN), key = `${fr(g.f_mhz.toFixed(1))} MHz`;
+      rows.push({ g: "2G", f: g.f_mhz, op, plmn: x.mcc ? `${x.mcc}-${x.mnc}` : "", id: x.bsic != null ? `BSIC ${x.bsic}` : "—",
+        zone: x.lac != null ? `LAC ${x.lac}` : "—", cell: x.cell_id != null ? `CI ${x.cell_id}` : "—", snr: g.snr_db,
+        clock: g.clock_dev_ppm, vig: vig(glob.filter((f) => f.code.startsWith("gsm") && f.text.includes(key))), band: cellsEsc(g.band || "") });
+    }
+    for (const e of d.nr_ssb || []) {
+      for (const c of e.cells) {
+        const p = ((c.sib1 || {}).plmn || [])[0] || {}, key = `${fr(e.ss_ref_mhz.toFixed(1))} MHz (PCI ${c.pci}`;
+        rows.push({ g: "5G", f: e.ss_ref_mhz, op: e.operator || this.UNKNOWN, plmn: p.mcc ? `${p.mcc}-${p.mnc}` : "", id: `PCI ${c.pci}`,
+          zone: p.tac != null ? `TAC ${p.tac}` : "—", cell: p.nci != null ? `NCI ${p.nci}` : "—", snr: c.snr_db,
+          clock: c.clock_dev_ppm, vig: vig(glob.filter((f) => f.code.startsWith("nr") && f.text.includes(key))), band: "n78" });
+      }
+    }
+    const shown = rows.filter((r) => !F || r.op === F).sort((a, b) => a.g.localeCompare(b.g) || a.f - b.f);
+    if (!shown.length) return "";
+    const n = (g) => shown.filter((r) => r.g === g).length;
+    let h = `<details class="cl-overview" open><summary><b>🪪 Vue d'ensemble</b> <span class="hint">: ${shown.length} cellule(s) — 2G ${n("2G")} · 4G ${n("4G")} · 5G ${n("5G")} ; détails dans les sections suivantes</span></summary>
+      <table class="lte"><thead><tr><th>Génération</th><th>Fréquence</th><th>Opérateur</th><th>Identifiant radio</th><th>Zone</th><th>Cellule</th><th>RSB</th><th title="Écart à la dérive du HackRF ; une station de base tient ±0,05 ppm">Horloge (ppm)</th><th>Vigie</th></tr></thead><tbody>`;
+    for (const r of shown) {
+      h += `<tr><td><span class="tag">${r.g}</span></td><td>${fr(r.f.toFixed(r.g === "5G" ? 2 : 1))} MHz <span class="hint">${r.band}</span></td>
+        <td>${r.op === this.UNKNOWN ? '<span class="hint">non lu</span>' : `<b>${cellsEsc(r.op)}</b>`}${r.plmn ? `<br><span class="hint">${cellsEsc(r.plmn)}</span>` : ""}</td>
+        <td>${cellsEsc(r.id)}</td><td>${cellsEsc(r.zone)}</td><td>${cellsEsc(r.cell)}</td><td>${r.snr != null ? fr(r.snr) + " dB" : "—"}</td><td>${clk(r.clock)}</td><td>${r.vig || '<span class="hint">—</span>'}</td></tr>`;
+    }
+    return h + "</tbody></table></details>";
   },
   // Comparaison cellule par cellule avec une autre recherche (référence = A, recherche affichée = B)
   compareHtml(d) {
@@ -330,11 +370,32 @@ const Cells = {
           : '<span class="hint">non lu</span>';
         h += `<tr><td>${f}</td><td>${opCell(e)}</td><td>${c.pci}</td><td>${c.ssb_indices.join(", ")}<br><span class="hint">${e.beams} par salve</span></td>
           <td>${per}</td><td>${fr(c.snr_db)} dB</td><td>${mib}</td></tr>`;
-        const sr = c.sib1_read;
-        if (sr) h += `<tr><td></td><td colspan="6">${this.nrSib1Html(c, sr)}</td></tr>`;
+        const more = [c.sib1_read ? this.nrSib1Html(c, c.sib1_read) : "", this.nrSiHtml(c), this.nrClockHtml(c)].filter(Boolean);
+        if (more.length) h += `<tr><td></td><td colspan="6">${more.join("<br>")}</td></tr>`;
       }
     }
-    return h + `</tbody></table><p class="hint">Le SSB ne porte ni opérateur ni identité : ils sont lus dans le SIB1 5G (PDCCH puis PDSCH, capture centrée de 0,36 s). Faute de SIB1, l'opérateur est déduit du bloc de fréquences attribué par l'Arcep (SFR 3490–3570, Bouygues Telecom 3570–3640, Free 3640–3710, Orange 3710–3800 MHz), valable en métropole. Zone (TAC) et identité (NCI) localisent la station : à ne pas publier. En 5G NSA, le téléphone est d'abord accroché à la 4G.</p>`;
+    return h + `</tbody></table><p class="hint">Le SSB ne porte ni opérateur ni identité : ils sont lus dans le SIB1 5G (PDCCH puis PDSCH, capture centrée de 0,36 s), puis les SIB2 à 5 (resélection, porteuses 5G et 4G annoncées) dans leur fenêtre, avec une 2e capture si elle tombe plus loin. L'horloge de chaque cellule est mesurée sur ses SSB. Faute de SIB1, l'opérateur est déduit du bloc de fréquences attribué par l'Arcep (SFR 3490–3570, Bouygues Telecom 3570–3640, Free 3640–3710, Orange 3710–3800 MHz), valable en métropole. Zone (TAC) et identité (NCI) localisent la station : à ne pas publier. En 5G NSA, le téléphone est d'abord accroché à la 4G.</p>`;
+  },
+  // SIB2 à 5 (message SI) d'une cellule 5G
+  nrSiHtml(c) {
+    const r = c.si_read, x = c.nr_si;
+    if (!r && !x) return "";
+    const fr = (v) => String(v).replace(".", ",");
+    if (!x || !Object.keys(x).length) return `<span class="hint">SIB2 à 5 non lus : ${cellsEsc((r && r.why) || "?")}</span>`;
+    const li = [], s2 = x.sib2;
+    if (s2) li.push(`resélection : priorité ${s2.priority ?? "?"}${s2.sub_priority ? ` (+${fr(s2.sub_priority)})` : ""}${s2.q_hyst_db != null ? `, hystérésis ${s2.q_hyst_db} dB` : ""}${s2.q_rxlevmin_dbm != null ? `, accès ≥ ${s2.q_rxlevmin_dbm} dBm` : ""}`);
+    if (x.sib3) li.push(`voisines 5G listées : ${x.sib3.neighbours.length}${x.sib3.excluded ? `, ${x.sib3.excluded} exclue(s)` : ""}`);
+    if (x.sib4) li.push(`autres porteuses 5G : ${x.sib4.length ? x.sib4.map((f) => `${fr(f.f_mhz)} MHz (${f.bands.map((b) => "n" + b).join(", ")}, priorité ${f.priority ?? "?"})`).join(", ") : "aucune"}`);
+    if (x.sib5) li.push(`porteuses 4G annoncées : ${x.sib5.length ? x.sib5.map((f) => `${f.f_mhz != null ? fr(f.f_mhz) + " MHz" : "EARFCN " + f.earfcn} (B${f.band ?? "?"}, priorité ${f.priority ?? "?"})`).join(", ") : "aucune"}`);
+    const m = (r && r.messages || []).filter((m) => m.ok);
+    return `📜 <b>SIB${Object.keys(x).map((k) => k.slice(3)).sort().join(", ")}</b> : ${li.join(" · ")}${m.length ? ` <span class="hint">(RSB du PDSCH ${fr(m[0].pdsch_snr_db)} dB, ${m[0].tbs} bits${m[0].combined > 1 ? `, ${m[0].combined} réceptions combinées` : ""})</span>` : ""}`;
+  },
+  // Horloge d'une cellule 5G : écart à la dérive du HackRF (4G) ou aux autres cellules 5G
+  nrClockHtml(c) {
+    if (c.clock_dev_ppm == null) return "";
+    const fr = (v) => String(v).replace(".", ",");
+    const d = c.clock_dev_ppm, bad = Math.abs(d) > (c.clock_thr_ppm || 0.2);
+    return `⏱️ horloge <span class="${bad ? "warnc" : "ok"}">${d > 0 ? "+" : ""}${fr(d.toFixed(3))} ppm</span> <span class="hint">(${d > 0 ? "+" : ""}${Math.round(c.clock_dev_hz)} Hz, par rapport ${c.clock_ref === "4G" ? "à la dérive du HackRF mesurée en 4G" : "aux autres cellules 5G"}${c.clock_err_ppm != null ? `, ± ${fr(c.clock_err_ppm.toFixed(3))} ppm` : ""}${c.clock_check ? ` · 2e capture : ${cellsEsc(c.clock_check)}` : ""} ; seuil de la vigie ${fr((c.clock_thr_ppm || 0.2).toFixed(2))} ppm ; station de base : ±0,05 ppm)</span>`;
   },
   // Contenu du SIB1 5G d'une cellule (ou raison de l'échec)
   nrSib1Html(c, sr) {
@@ -350,6 +411,7 @@ const Cells = {
     if (s.ssb_power_dbm != null) li.push(`SSB ${s.ssb_power_dbm} dBm${s.ssb_beams ? `, ${s.ssb_beams} faisceaux` : ""}`);
     if (s.q_rxlevmin_dbm != null) li.push(`accès ≥ ${s.q_rxlevmin_dbm} dBm`);
     if ((s.sibs || []).length) li.push(`SIB ${s.sibs.join(", ")} annoncés`);
+    else if (s.sibs) li.push("aucun autre SIB annoncé");
     return `📜 <b>SIB1</b> : ${li.join(" · ")} <span class="hint">(RSB du PDSCH ${fr(sr.pdsch_snr_db)} dB, MCS ${sr.mcs}, ${sr.tbs} bits${sr.combined > 1 ? `, ${sr.combined} répétitions combinées` : ""})</span>`;
   },
   vigieOf(c, v) {
@@ -506,7 +568,7 @@ const Veille = {
     const tm = (t) => new Date(t * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
     const lv = (v) => v && v !== "info" ? `<span class="tag lv-${v}">${v}</span>` : '<span class="tag ok">rien</span>';
     const cl = (xs) => xs.map((c) => `${c.f_mhz.toFixed(1)} ${cellsEsc(c.operator)}`).join(", ");
-    let h = `<table><thead><tr><th>Heure</th><th>Vigie</th><th>Cellules</th><th>Signes</th><th>Apparues</th><th>Disparues</th></tr></thead><tbody>`;
+    let h = this.chart(rows) + `<table><thead><tr><th>Heure</th><th>Vigie</th><th>Cellules</th><th>Signes</th><th>Apparues</th><th>Disparues</th></tr></thead><tbody>`;
     for (const r of rows.slice(0, 100)) {
       if (r.status !== "fait") {
         h += `<tr><td>${tm(r.t)}</td><td colspan="5" class="hint">${cellsEsc(r.status)} : ${cellsEsc(r.reason || "")}</td></tr>`;
@@ -519,6 +581,29 @@ const Veille = {
     }
     $("#vl-journal").innerHTML = h + `</tbody></table><p class="hint">Clic sur une ligne : ouvre la recherche. Une cellule qui apparaît puis disparaît d'un tour à l'autre mérite un coup d'œil (une vraie peut aussi être trop faible pour être vue à chaque tour).</p>`;
     $$(".vl-row", $("#vl-journal")).forEach((tr) => (tr.onclick = () => { $("#cl-list").value = tr.dataset.id; Cells.show(tr.dataset.id); }));
+  },
+  // Historique de la veille : nombre de cellules par tour (courbe) et verdict de la vigie (points colorés)
+  chart(rows) {
+    const pts = rows.filter((r) => r.status === "fait" && r.n_cells != null).sort((a, b) => b.t - a.t).slice(0, 288).reverse();
+    if (pts.length < 2) return "";
+    const W = 720, H = 120, L = 34, R = 8, T = 10, B = 22;
+    const t0 = pts[0].t, t1 = pts[pts.length - 1].t, ns = pts.map((r) => r.n_cells);
+    const nmax = Math.max(...ns) + 1, nmin = Math.max(0, Math.min(...ns) - 2);     // échelle resserrée : les variations se voient
+    const X = (t) => L + (W - L - R) * (t1 > t0 ? (t - t0) / (t1 - t0) : 0.5), Y = (n) => H - B - (H - T - B) * (n - nmin) / (nmax - nmin);
+    const col = { fort: "var(--bad)", moyen: "var(--warn)", faible: "#e3d26f" };
+    const tm = (t) => new Date(t * 1000).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    let s = `<svg class="vl-chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Cellules et verdicts de la vigie au fil des tours">
+      <line x1="${L}" y1="${Y(nmin)}" x2="${W - R}" y2="${Y(nmin)}" stroke="currentColor" stroke-opacity=".3"/>
+      <text x="${L - 4}" y="${Y(nmax) + 4}" text-anchor="end" font-size="10" fill="currentColor" opacity=".7">${nmax}</text>
+      <text x="${L - 4}" y="${Y(nmin) + 4}" text-anchor="end" font-size="10" fill="currentColor" opacity=".7">${nmin}</text>
+      <text x="${L}" y="${H - 6}" font-size="10" fill="currentColor" opacity=".7">${tm(t0)}</text>
+      <text x="${W - R}" y="${H - 6}" text-anchor="end" font-size="10" fill="currentColor" opacity=".7">${tm(t1)}</text>
+      <polyline fill="none" stroke="var(--accent2)" stroke-width="1.5" points="${pts.map((r) => `${X(r.t).toFixed(1)},${Y(r.n_cells).toFixed(1)}`).join(" ")}"/>`;
+    for (const r of pts) {
+      const c = col[r.verdict];
+      s += `<circle cx="${X(r.t).toFixed(1)}" cy="${Y(r.n_cells).toFixed(1)}" r="${c ? 4 : 2}" fill="${c || "var(--accent2)"}"><title>${tm(r.t)} : ${r.n_cells} cellule(s), vigie ${r.verdict && r.verdict !== "info" ? r.verdict : "rien"}</title></circle>`;
+    }
+    return s + `</svg><p class="hint">Courbe : cellules confirmées à chaque tour (${pts.length} derniers tours) · points colorés : signes faibles, moyens ou forts relevés par la vigie.</p>`;
   },
   alert(m) {
     const what = m.flagged.filter((c) => ["moyen", "fort"].includes(c.verdict)).map((c) => `${c.f_mhz.toFixed(1)} MHz ${c.operator} (${c.verdict})`)

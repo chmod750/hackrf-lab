@@ -97,14 +97,16 @@ def _ofdm_slot(grid, t0, f_center):
     return out
 
 
-def sib1_grid(pci, geo, slot_nr, first, sib1, mcs=1, rb=(4, 24), rv=0, al=8, cce=0, dmrs_pos=2, tdra_row=0):
-    """Grille d'un créneau portant le DCI SI-RNTI et le SIB1 (octets, complétés par des zéros jusqu'au TBS)."""
+def sib1_grid(pci, geo, slot_nr, first, sib1, mcs=1, rb=(4, 24), rv=0, al=8, cce=0, dmrs_pos=2, tdra_row=0,
+              si_flag=0, alloc=None, crb0=0):
+    """Grille d'un créneau portant le DCI SI-RNTI et le SIB1 (octets, complétés par des zéros jusqu'au TBS).
+    Autres SI : si_flag = 1, alloc = (S, L, type) de la liste du SIB1, DMRS repérés depuis le point A (crb0)."""
     from . import nr_ldpc, nr_sib1 as S
     n_rb, n_sym = geo["n_rb"], geo["n_sym"]
     g = np.zeros((14, 12 * n_rb), complex)
     # DCI 1_0
     nf = math.ceil(math.log2(n_rb * (n_rb + 1) / 2))
-    fields = [(S.riv_encode(rb[0], rb[1], n_rb), nf), (tdra_row, 4), (0, 1), (mcs, 5), (rv, 2), (0, 1), (0, 15)]
+    fields = [(S.riv_encode(rb[0], rb[1], n_rb), nf), (tdra_row, 4), (0, 1), (mcs, 5), (rv, 2), (si_flag, 1), (0, 15)]
     a = np.array([int(b) for v, n in fields for b in format(v, f"0{n}b")], np.uint8)
     E = al * 108
     e = nr.dci_encode(a, S.SI_RNTI, E) ^ gold(pci, E)
@@ -118,7 +120,7 @@ def sib1_grid(pci, geo, slot_nr, first, sib1, mcs=1, rb=(4, 24), rv=0, al=8, cce
         ref = S.gold_qpsk(S.dmrs_cinit(slot_nr, l, pci), 3 * n_rb)
         g[l, 12 * r + S.PDCCH_DMRS_SC] = ref[3 * r:3 * r + 3]
     # PDSCH
-    Sx, L, typ = S.tdra(tdra_row, dmrs_pos)
+    Sx, L, typ = alloc if alloc else S.tdra(tdra_row, dmrs_pos)
     dm = S.dmrs_symbols(Sx, L, typ, dmrs_pos)
     A = S.tbs(rb[1], L, len(dm), mcs)
     data = np.unpackbits(np.frombuffer(bytes(sib1) + bytes(max(0, A // 8 - len(sib1))), np.uint8))[:A]
@@ -134,16 +136,18 @@ def sib1_grid(pci, geo, slot_nr, first, sib1, mcs=1, rb=(4, 24), rv=0, al=8, cce
             g[l, 12 * v:12 * v + 12] = sy[i:i + 12]
             i += 12
     for l in dm:
-        ref = S.gold_qpsk(S.dmrs_cinit(slot_nr, l, pci), 6 * n_rb)
+        ref = S.gold_qpsk(S.dmrs_cinit(slot_nr, l, pci), 6 * (n_rb + crb0))
         ks = (12 * np.arange(rb[0], rb[0] + rb[1])[:, None] + np.arange(0, 12, 2)).reshape(-1)
-        g[l, ks] = np.sqrt(2) * ref[ks // 2]
+        g[l, ks] = np.sqrt(2) * ref[ks // 2 + 6 * crb0]
     return g, A
 
 
 def sib1_signal(pci, ss_ref, sib1, coreset0=12, ss0=5, k_ssb=12, beams=(0, 1), sfn0=100, ms=100.0, dmrs_pos=2,
-                mcs=1, rb=(4, 24), every_ms=20):
+                mcs=1, rb=(4, 24), every_ms=20, si=None):
     """Signal à 30,72 Méch/s centré sur le CORESET#0 : salves de SSB (MIB cohérent) et SIB1 de chaque faisceau
-    toutes les every_ms (versions de redondance 0, 2, 3, 1). → (signal, géométrie)."""
+    toutes les every_ms (versions de redondance 0, 2, 3, 1). si : autre message système, dict(payload, period_rf,
+    window, sp = dict(period, offset, duration, symbols), tdra, row, crb0, mcs, rb) : émis une fois par faisceau
+    dans les premiers créneaux surveillés de chaque fenêtre (message n° 1). → (signal, géométrie)."""
     from . import nr_sib1 as S
     mib = dict(coreset0=coreset0, search_space0=ss0, k_ssb=k_ssb)
     geo = S.geometry(ss_ref, mib)
@@ -167,6 +171,26 @@ def sib1_signal(pci, ss_ref, sib1, coreset0=12, ss0=5, k_ssb=12, beams=(0, 1), s
             g, _ = sib1_grid(pci, geo, slot % 20, first, sib1, mcs=mcs, rb=rb, rv=rvs[k % 4], dmrs_pos=dmrs_pos)
             k += 1
             y[s0:s0 + S.SLOT2] += _ofdm_slot(g, s0 / S.FS2, geo["f_center"])
+    if si:
+        sp = si["sp"]
+        for fr in range(0, int(ms // 10) + 1):
+            if (sfn0 + fr) % si["period_rf"]:
+                continue
+            sent = 0
+            for j in range(si["window"]):
+                if sent >= len(beams):
+                    break
+                f2, slot = divmod(fr * 20 + j, 20)
+                if ((sfn0 + f2) * 20 + slot - sp["offset"]) % sp["period"] >= sp["duration"]:
+                    continue
+                s0 = int(round((f2 * 10e-3 + slot * 0.5e-3) * S.FS2))
+                if s0 + S.SLOT2 > n:
+                    break
+                alloc = si["tdra"][si["row"]]
+                g, _ = sib1_grid(pci, geo, slot, sp["symbols"][0], si["payload"], mcs=si["mcs"], rb=si["rb"], rv=0, al=4,
+                                 tdra_row=si["row"], si_flag=1, alloc=alloc, crb0=si["crb0"])
+                y[s0:s0 + S.SLOT2] += _ofdm_slot(g, s0 / S.FS2, geo["f_center"])
+                sent += 1
     return y, geo
 
 

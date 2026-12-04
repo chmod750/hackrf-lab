@@ -199,33 +199,57 @@ def _filler(p):
     return f[2 * Z:(N) * Z]
 
 
+def _cb_lengths(G, C, Qm):
+    """Bits émis par bloc de code (§ 5.4.2.1, une couche) : les derniers blocs reçoivent l'arrondi supérieur."""
+    lo, hi = Qm * (G // (Qm * C)), Qm * -(-G // (Qm * C))
+    cut = C - (G // Qm) % C
+    return [lo if r < cut else hi for r in range(C)]
+
+
 def encode_tb(a, G, R, Qm, rv=0):
-    """Bits du TB → G bits émis (avant embrouillage). Un seul bloc de code."""
+    """Bits du TB → G bits émis (avant embrouillage), segmenté en C blocs de code (CRC 24B par bloc si C > 1)."""
     p = tb_params(len(a), G, R, Qm)
-    if p["C"] != 1:
-        raise NotImplementedError("plusieurs blocs de code")
     a = np.asarray(a, np.uint8)
     b = np.concatenate([a, crc24a(a) if p["L_tb"] == 24 else crc16(a)])
     edges, M, N, kb = _BG[p["bg"]]
-    c = np.zeros(kb * p["Z"], np.uint8)
-    c[:len(b)] = b
-    x = encode(c, p["bg"], p["Z"])
-    return rate_match(x[2 * p["Z"]:], G, rv, p["bg"], p["Z"], Qm, _filler(p))
+    Z, C, kp = p["Z"], p["C"], p["Kp"]
+    out = []
+    for r, E in enumerate(_cb_lengths(G, C, Qm)):
+        if C == 1:
+            cb = b
+        else:
+            part = b[r * (kp - 24):(r + 1) * (kp - 24)]
+            cb = np.concatenate([part, crc24b(part)])
+        c = np.zeros(kb * Z, np.uint8)
+        c[:len(cb)] = cb
+        x = encode(c, p["bg"], Z)
+        out.append(rate_match(x[2 * Z:], E, rv, p["bg"], Z, Qm, _filler(p)))
+    return np.concatenate(out)
 
 
 def decode_tb(llr, A, R, Qm, rv=0, acc=None, iters=30):
-    """G LLR reçues (désembrouillées) → (bits du TB ou None, tampon cumulé pour combiner plusieurs réceptions)."""
+    """G LLR reçues (désembrouillées) → (bits du TB ou None, tampons cumulés pour combiner plusieurs réceptions).
+    Plusieurs blocs de code : chacun est vérifié par son CRC 24B, le TB par le sien."""
     p = tb_params(A, len(llr), R, Qm)
-    if p["C"] != 1:
-        return None, acc
     edges, M, N, kb = _BG[p["bg"]]
-    Z = p["Z"]
-    buf = rate_dematch(llr, rv, p["bg"], Z, Qm, _filler(p), (N - 2) * Z)
-    if acc is not None and len(acc) == len(buf):
-        buf = buf + acc
-    bits, ok = decode(buf, p["bg"], Z, p["Kp"], iters=iters)
-    b = bits[:A + p["L_tb"]]
+    Z, C, kp = p["Z"], p["C"], p["Kp"]
+    acc = acc if isinstance(acc, list) and len(acc) == C else [None] * C
+    parts, pos, all_ok = [], 0, True
+    for r, E in enumerate(_cb_lengths(len(llr), C, Qm)):
+        buf = rate_dematch(llr[pos:pos + E], rv, p["bg"], Z, Qm, _filler(p), (N - 2) * Z)
+        pos += E
+        if acc[r] is not None and len(acc[r]) == len(buf):
+            buf = buf + acc[r]
+        acc[r] = buf
+        bits, ok = decode(buf, p["bg"], Z, kp, iters=iters)
+        if C > 1:
+            ok = ok and np.array_equal(crc24b(bits[:kp - 24]), bits[kp - 24:kp])
+            parts.append(bits[:kp - 24])
+        else:
+            parts.append(bits[:A + p["L_tb"]])
+        all_ok = all_ok and ok
+    if not all_ok:
+        return None, acc
+    b = np.concatenate(parts)[:A + p["L_tb"]]
     crc = crc24a(b[:A]) if p["L_tb"] == 24 else crc16(b[:A])
-    if ok and np.array_equal(crc, b[A:]):
-        return b[:A], buf
-    return None, buf
+    return (b[:A] if np.array_equal(crc, b[A:]) else None), acc
