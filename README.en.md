@@ -266,7 +266,7 @@ The key stays on the local machine: it is neither sent to the Claude assistant n
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once
-.venv/bin/python -m pytest                      # 171 tests, about 2.5 min, no HackRF needed
+.venv/bin/python -m pytest                      # 172 tests, about 2.5 min, no HackRF needed
 ```
 
 The tests (`tests/` folder) use synthetic signals and a test Zigbee key, with no HackRF. Several reproduce fixed defects to prevent regressions. They cover:

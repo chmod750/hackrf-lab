@@ -88,6 +88,21 @@ def test_vigie_quiet_on_known_network():
     assert {g["code"] for g in a["global_findings"]} == {"gsm_connue"}
 
 
+def test_vigie_nsa_compared_within_band():
+    """Une cellule 800 MHz sans 5G NSA, quand l'opérateur ne l'annonce qu'en 1800 MHz : normal (pas d'ancre NSA
+    sur cette bande). Sans NSA au milieu de cellules NSA de la même bande : signe faible."""
+    hist = [_search(i, _normal(), gsm_carriers=[40], bands=("B3", "B8", "B20")) for i in range(3)]
+    low = _cell(806.0, 77, nsa=False, band="B20", sib5=[(1810.0, 5)])
+    cur = _search(5, _normal() + [low], gsm_carriers=[40], bands=("B3", "B8", "B20"))
+    a = vigie.analyse(cur, hist + [cur])
+    assert not any(x["code"] == "signature_nsa" for c in a["cells"] for x in c["findings"])
+    odd = _cell(1830.0, 78, nsa=False, sib5=[(1810.0, 5)])
+    cur = _search(6, _normal() + [odd], gsm_carriers=[40])
+    a = vigie.analyse(cur, hist + [cur])
+    (fc,) = [c for c in a["cells"] if c["pci"] == 78]
+    assert "signature_nsa" in {x["code"] for x in fc["findings"]}
+
+
 def test_vigie_flags_fake_cell():
     hist = [_search(i, _normal(), gsm_carriers=[40]) for i in range(3)]
     fake = _cell(1875.0, 99, tac=4242, ports=1, bw=5, snr=25.0, prio=7, sib7=True, nsa=False, sched=(3,))

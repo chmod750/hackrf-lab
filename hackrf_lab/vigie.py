@@ -114,7 +114,7 @@ class Reference:
                 self.freq_ops.setdefault(f, set()).update(ops)
             for op in ops:
                 o = self.ops.setdefault(op, dict(n=0, carriers=set(), announced={}, tacs=set(), ports=set(),
-                                                 bw={}, snr={}, nsa=[], volte=[], sched_min=None, qrx_min=None))
+                                                 bw={}, snr={}, nsa={}, volte=[], sched_min=None, qrx_min=None))
                 o["n"] += 1
                 o["carriers"].add(f)
                 s1 = c.get("sib1") or {}
@@ -130,7 +130,8 @@ class Reference:
                     if x.get("f_mhz") is not None:
                         o["announced"].setdefault(x["f_mhz"], set()).add(x.get("priority"))
                 if "2" in sc:
-                    o["nsa"].append(bool(sc["2"].get("nr_nsa")))
+                    # par bande : un opérateur ne déclare pas forcément toutes ses bandes comme ancres 5G NSA
+                    o["nsa"].setdefault(_band(c), []).append(bool(sc["2"].get("nr_nsa")))
                     o["volte"].append(bool(sc["2"].get("volte_skip")))
                 sch = _sched(c)
                 if sch:
@@ -365,9 +366,11 @@ def check_cell(c, ref: Reference, history: Reference, n_hist_searches: int, ref_
         if sch and o["sched_min"] is not None and len(sch) < o["sched_min"] and o["n"] >= 3:
             out.append(_finding("faible", "sib_minimal", f"Ne diffuse que {len(sch) + 1} types de SIB, moins que toutes "
                                 f"les autres cellules {op} (configuration minimale)."))
-        if "2" in sc and len(o["nsa"]) >= 3:
-            if all(o["nsa"]) and not sc["2"].get("nr_nsa"):
-                out.append(_finding("faible", "signature_nsa", f"Pas d'indicateur 5G NSA, présent sur toutes les autres cellules {op}."))
+        nsa = o["nsa"].get(band, [])
+        if "2" in sc and len(nsa) >= 2 and all(nsa) and not sc["2"].get("nr_nsa"):
+            out.append(_finding("faible", "signature_nsa", f"Pas d'indicateur 5G NSA, présent sur toutes les autres cellules "
+                                f"{op} de cette bande."))
+        if "2" in sc and sum(map(len, o["nsa"].values())) >= 3:
             if all(o["volte"]) and not sc["2"].get("volte_skip"):
                 out.append(_finding("faible", "signature_volte", f"Pas d'exemptions VoLTE/SMS dans le SIB2, présentes sur "
                                     f"toutes les autres cellules {op}."))
