@@ -1,0 +1,563 @@
+"""Vigie : signes d'une fausse antenne relais (« IMSI catcher ») dans une recherche de cellules 4G.
+
+Réception seule : on ne voit que ce que les antennes diffusent à tous (MIB, SIB, porteuses GSM). Ce qu'une
+fausse antenne fait à un téléphone (demande d'identité, renvoi vers la 2G) passe par des messages adressés
+à ce seul téléphone, invisibles ici. On compare donc chaque cellule :
+  - à des règles intrinsèques (PLMN de test, 2G annoncée, porteuse GSM présente…) ;
+  - à une **référence** : les recherches enregistrées plus anciennes, plus les autres cellules de la même
+    recherche (même opérateur : fréquences, zones TAC, nombre d'antennes, priorités, configuration des SIB).
+
+Chaque signe a un niveau (fort, moyen, faible, info) et une explication. Aucun signe n'est une preuve :
+une nouvelle vraie antenne ou des travaux en produisent aussi. Les textes ne recopient ni TAC, ni ECI.
+"""
+from __future__ import annotations
+
+from . import cells as C
+
+LEVELS = ("info", "faible", "moyen", "fort")
+# PLMN des réseaux de test (001 : srsRAN par défaut ; 999 : réservé aux réseaux internes), jamais diffusés par
+# un opérateur. (L'exemple d'OpenAirInterface utilise un vrai PLMN étranger : relevé par la règle « étranger ».)
+TEST_PLMNS = set()
+TEST_MCC = {"001", "999"}
+
+# Configurations par défaut des stations de base logicielles, relevées dans leurs fichiers d'exemple publics
+# (srsRAN 4G : srsenb/sib.conf.example ; OpenAirInterface : ci-scripts/conf_files/enb.band7.25prb.usrpb200.conf),
+# en valeurs ASN.1 telles que diffusées dans le SIB2 / SIB3 (lte_rrc.FP_SIB2). Un opérateur règle ses
+# stations autrement ; une fausse antenne montée à la hâte garde souvent ces valeurs.
+SIGNATURES = {
+    "srsRAN 4G": {
+        "numberOfRA-Preambles": "n52", "powerRampingStep": "dB6", "preambleInitialReceivedTargetPower": "dBm-104",
+        "preambleTransMax": "n10", "mac-ContentionResolutionTimer": "sf64", "modificationPeriodCoeff": "n16",
+        "defaultPagingCycle": "rf32", "rootSequenceIndex": 128, "prach-ConfigIndex": 3, "zeroCorrelationZoneConfig": 5,
+        "prach-FreqOffset": 4, "referenceSignalPower": 0, "nRB-CQI": 1, "n1PUCCH-AN": 12, "p0-NominalPUSCH": -85,
+        "alpha": "al07", "p0-NominalPUCCH": -107, "t300": "ms2000", "t301": "ms100", "t310": "ms200", "n310": "n1",
+        "q-Hyst": "dB2",
+    },
+    "OpenAirInterface": {
+        "numberOfRA-Preambles": "n64", "powerRampingStep": "dB4", "preambleInitialReceivedTargetPower": "dBm-108",
+        "preambleTransMax": "n10", "mac-ContentionResolutionTimer": "sf48", "modificationPeriodCoeff": "n2",
+        "defaultPagingCycle": "rf128", "rootSequenceIndex": 0, "prach-ConfigIndex": 0, "zeroCorrelationZoneConfig": 1,
+        "prach-FreqOffset": 2, "referenceSignalPower": -29, "nRB-CQI": 0, "n1PUCCH-AN": 0, "p0-NominalPUSCH": -96,
+        "alpha": "al1", "p0-NominalPUCCH": -96, "t300": "ms1000", "t301": "ms1000", "t310": "ms1000", "n310": "n20",
+    },
+}
+HISTORY_WINDOW = 60   # référence : les 60 recherches précédentes au plus (la veille en produit beaucoup)
+STRONG_DB = 10   # RSB d'une cellule « forte » : une fausse antenne est proche, donc reçue fort
+
+
+def _key(c):
+    return (round(c["f_dl_hz"] / 1e5), c.get("pci"))
+
+
+def _mhz(f):
+    return f"{f:.1f}".replace(".", ",")
+
+
+def _f(c):
+    return round(c["f_dl_hz"] / 1e5) / 10
+
+
+def _plmns(c):
+    return [(p.get("mcc") or "", p.get("mnc") or "") for p in (c.get("sib1") or {}).get("plmn") or []]
+
+
+def _ops(c):
+    """Tous les opérateurs d'une cellule (une antenne partagée en annonce plusieurs)."""
+    out = set()
+    for p in (c.get("sib1") or {}).get("plmn") or []:
+        out.add(p.get("operator") or f"{p.get('mcc')}-{p.get('mnc')}")
+    return out
+
+
+def _sched(c):
+    out = set()
+    for s in (c.get("sib1") or {}).get("scheduling") or []:
+        out.update(x for x in s.get("sibs", []) if isinstance(x, int))
+    return out
+
+
+def _entries(results):
+    """Cellules confirmées de plusieurs recherches → [(id, created, cell)]."""
+    out = []
+    for r in results:
+        C.enrich(r)
+        for c in r.get("cells", []):
+            if c.get("confirmed") and not c.get("ghost"):
+                out.append((r["id"], r.get("created", 0), c))
+    return out
+
+
+def _band(c):
+    return c.get("band_tag") or "?"
+
+
+class Reference:
+    """Agrégats d'un ensemble de cellules, par opérateur et par fréquence."""
+
+    def __init__(self, entries, searches=()):
+        self.entries = entries
+        self.bands_searched = {}     # bande → nombre de recherches qui l'ont explorée
+        for r in searches:
+            for b in (r.get("params") or {}).get("bands", []):
+                self.bands_searched[b] = self.bands_searched.get(b, 0) + 1
+        self.freqs = {_f(c) for _, _, c in entries}
+        self.ops = {}
+        self.freq_ops = {}
+        self.geran = False
+        for _, _, c in entries:
+            ops = _ops(c)
+            sc = C.sib_content(c)
+            if "7" in sc:
+                self.geran = True
+            f = _f(c)
+            if ops:
+                self.freq_ops.setdefault(f, set()).update(ops)
+            for op in ops:
+                o = self.ops.setdefault(op, dict(n=0, carriers=set(), announced={}, tacs=set(), ports=set(),
+                                                 bw={}, snr={}, nsa=[], volte=[], sched_min=None, qrx_min=None))
+                o["n"] += 1
+                o["carriers"].add(f)
+                s1 = c.get("sib1") or {}
+                if s1.get("tac") is not None:
+                    o["tacs"].add(s1["tac"])
+                if (c.get("mib") or {}).get("ports"):
+                    o["ports"].add(c["mib"]["ports"])
+                if (c.get("mib") or {}).get("bw_mhz"):
+                    o["bw"].setdefault(_band(c), set()).add(c["mib"]["bw_mhz"])
+                if c.get("snr_db") is not None:
+                    o["snr"][_band(c)] = max(o["snr"].get(_band(c), -99), c["snr_db"])
+                for x in (sc.get("5") or {}).get("carriers", []):
+                    if x.get("f_mhz") is not None:
+                        o["announced"].setdefault(x["f_mhz"], set()).add(x.get("priority"))
+                if "2" in sc:
+                    o["nsa"].append(bool(sc["2"].get("nr_nsa")))
+                    o["volte"].append(bool(sc["2"].get("volte_skip")))
+                sch = _sched(c)
+                if sch:
+                    o["sched_min"] = len(sch) if o["sched_min"] is None else min(o["sched_min"], len(sch))
+                if s1.get("q_rxlevmin_dbm") is not None:
+                    q = s1["q_rxlevmin_dbm"]
+                    o["qrx_min"] = q if o["qrx_min"] is None else min(o["qrx_min"], q)
+
+
+def _finding(level, code, text):
+    return dict(level=level, code=code, text=text)
+
+
+def nr_findings(ssb):
+    """5G : SSB hors des blocs attribués (cells.nr_operators, en France seulement) ; contenu du SIB1 5G : PLMN de
+    test, inconnu ou étranger, opérateur différent de celui du bloc de fréquences, porteuse débordant du bloc."""
+    from .cells import NR_FR_BLOCKS
+    out = []
+    for e in ssb:
+        where = f"Cellule 5G à {_mhz(e['ss_ref_mhz'])} MHz"
+        if "operator_freq" in e and e["operator_freq"] is None and e.get("cells"):
+            mib = any(c.get("mib") for c in e["cells"])
+            pcis = ", ".join(str(c["pci"]) for c in e["cells"])
+            out.append(_finding("moyen" if mib else "faible", "nr_hors_bloc",
+                                f"{where} (PCI {pcis}), hors des blocs attribués aux quatre opérateurs (3490–3800 MHz, "
+                                "plan de l'Arcep) ou à cheval sur deux blocs : aucun opérateur n'y émet ; une station 5G "
+                                "logicielle se règle souvent sur une fréquence libre."))
+        for c in e.get("cells") or []:
+            sib = c.get("sib1") or {}
+            plmn = sib.get("plmn") or []
+            if not plmn:
+                continue
+            w = f"{where} (PCI {c['pci']}, SIB1)"
+            ops = {p.get("operator") for p in plmn}
+            for p in plmn:
+                mcc, mnc = p.get("mcc"), p.get("mnc")
+                if mcc in TEST_MCC or (mcc, mnc) in TEST_PLMNS:
+                    out.append(_finding("fort", "nr_plmn_test", f"{w} : PLMN de test {mcc}-{mnc} (réglage par défaut "
+                                        "des stations 5G logicielles, srsRAN / OpenAirInterface), jamais diffusé par un opérateur."))
+                elif mcc == "208" and not p.get("operator"):
+                    out.append(_finding("moyen", "nr_plmn_inconnu", f"{w} : PLMN {mcc}-{mnc}, réseau français inconnu."))
+                elif mcc and mcc != "208" and e.get("operator_freq"):
+                    out.append(_finding("moyen", "nr_plmn_etranger", f"{w} : PLMN {mcc}-{mnc}, réseau étranger."))
+            of = e.get("operator_freq")
+            if of and all(o and o != of for o in ops):
+                out.append(_finding("fort", "nr_autre_bloc", f"{w} : annonce {', '.join(sorted(o for o in ops if o))} "
+                                    f"dans le bloc de fréquences attribué à {of} : un opérateur n'émet que dans le sien."))
+            span = (c.get("sib1_read") or {}).get("carrier_mhz")
+            if span and of:
+                lo, hi = next((b[0], b[1]) for b in NR_FR_BLOCKS if b[2] == of)
+                if span[0] < lo - 0.5 or span[1] > hi + 0.5:
+                    out.append(_finding("moyen", "nr_porteuse_hors_bloc",
+                                        f"{w} : porteuse annoncée de {_mhz(span[0])} à {_mhz(span[1])} MHz, qui déborde "
+                                        f"du bloc de {of} ({lo:.0f}–{hi:.0f} MHz)."))
+            if sib.get("plmn") and any(p.get("reserved") for p in plmn):
+                out.append(_finding("info", "nr_reservee", f"{w} : cellule réservée à l'opérateur."))
+    return out
+
+
+def check_cell(c, ref: Reference, history: Reference, n_hist_searches: int, ref_paging=None):
+    """Signes pour une cellule. ref : référence complète (historique + reste de la recherche, sans
+    cette cellule) ; history : recherches plus anciennes seulement (pour « nouvelle cellule »)."""
+    out = []
+    strong = (c.get("snr_db") or -99) >= STRONG_DB
+    plmns = _plmns(c)
+    ops = _ops(c)
+    f = _f(c)
+    band = _band(c)
+    s1 = c.get("sib1") or {}
+    sc = C.sib_content(c)
+    mib = c.get("mib") or {}
+
+    # --- horloge de l'émetteur et sous-porteuse centrale (sans référence ni PLMN)
+    out += clock_findings(c)
+    out += dc_findings(c)
+    out += signature_findings(c)
+    out += paging_findings(c, ref_paging)
+    out += twin_findings(c)
+
+    # --- identité du réseau
+    for mcc, mnc in plmns:
+        if mcc in TEST_MCC or (mcc, mnc) in TEST_PLMNS:
+            out.append(_finding("fort", "plmn_test", f"PLMN de test {mcc}-{mnc} : réglage par défaut des stations de base "
+                                "logicielles (srsRAN, OpenAirInterface), jamais diffusé par un opérateur."))
+        elif mcc == "208" and not C.lte_rrc.operator_name(mcc, mnc):
+            out.append(_finding("moyen", "plmn_inconnu", f"PLMN {mcc}-{mnc} : réseau français inconnu (réseau privé, "
+                                "opérateur de test, ou faux réseau)."))
+        elif mcc and mcc != "208":
+            out.append(_finding("moyen", "plmn_etranger", f"PLMN {mcc}-{mnc} : réseau étranger "
+                                f"({C.lte_rrc.MCC_COUNTRY.get(mcc, 'pays inconnu')}) ; normal seulement près d'une frontière."))
+    if s1.get("barred"):
+        out.append(_finding("info", "barred", "Cellule interdite aux abonnés (cellBarred) : un intercepteur ne ferait pas ça."))
+
+    # --- 2G annoncée (rétrogradation)
+    if "7" in sc:
+        lvl = "faible" if history.geran else "fort"
+        out.append(_finding(lvl, "sib7", "Annonce des voisines 2G (SIB7)" + (
+            " alors qu'aucune cellule de la référence n'en annonce : pousser les téléphones vers la 2G (mal chiffrée) "
+            "est la méthode classique des intercepteurs." if lvl == "fort" else " (déjà vu dans la référence).")))
+
+    known_ops = [op for op in ops if op in ref.ops]
+    for op in known_ops:
+        o = ref.ops[op]
+        # --- fréquence
+        owners = ref.freq_ops.get(f, set())
+        if owners and op not in owners:
+            out.append(_finding("fort", "freq_autre", f"{op} sur {_mhz(f)} MHz, porteuse jusqu'ici utilisée par "
+                                f"{', '.join(sorted(owners))} uniquement."))
+        elif (f not in ref.freqs and f not in o["announced"] and history.bands_searched.get(band, 0) >= 2
+              and o["n"] >= 3):
+            out.append(_finding("moyen" if strong else "faible", "freq_inconnue", f"{_mhz(f)} MHz : porteuse jamais vue pour {op}, et absente "
+                                "des listes de porteuses (SIB5) que ses autres cellules diffusent."))
+        # --- zone (TAC)
+        if s1.get("tac") is not None and o["tacs"] and s1["tac"] not in o["tacs"] and o["n"] >= 3:
+            out.append(_finding("moyen" if strong else "faible", "tac", f"Zone (TAC) différente de toutes celles des autres cellules {op} "
+                                "reçues : une fausse antenne choisit une zone nouvelle pour forcer les téléphones "
+                                "à se réenregistrer (et à donner leur identité)."))
+        # --- matériel et configuration
+        if mib.get("ports") == 1 and o["ports"] and min(o["ports"]) >= 2 and o["n"] >= 3:
+            out.append(_finding("moyen", "ports", f"Une seule antenne d'émission, alors que toutes les autres cellules "
+                                f"{op} en ont {'/'.join(map(str, sorted(o['ports'])))} (typique d'une station sur SDR)."))
+        bws = o["bw"].get(band)
+        if mib.get("bw_mhz") and bws and mib["bw_mhz"] < min(bws):
+            out.append(_finding("faible", "bw", f"Largeur {mib['bw_mhz']} MHz, plus étroite que toutes les cellules {op} "
+                                f"de cette bande ({', '.join(map(str, sorted(bws)))} MHz)."))
+        prio = (sc.get("3") or {}).get("priority")
+        ann = o["announced"].get(f)
+        if prio is not None and ann and prio not in ann:
+            out.append(_finding("moyen", "priorite", f"Se déclare en priorité {prio}, alors que les autres cellules {op} "
+                                f"annoncent cette porteuse en priorité {'/'.join(str(x) for x in sorted(a for a in ann if a is not None))} "
+                                "(une fausse antenne se met en tête pour attirer les téléphones)."))
+        sch = _sched(c)
+        if sch and o["sched_min"] is not None and len(sch) < o["sched_min"] and o["n"] >= 3:
+            out.append(_finding("faible", "sib_minimal", f"Ne diffuse que {len(sch) + 1} types de SIB, moins que toutes "
+                                f"les autres cellules {op} (configuration minimale)."))
+        if "2" in sc and len(o["nsa"]) >= 3:
+            if all(o["nsa"]) and not sc["2"].get("nr_nsa"):
+                out.append(_finding("faible", "signature_nsa", f"Pas d'indicateur 5G NSA, présent sur toutes les autres cellules {op}."))
+            if all(o["volte"]) and not sc["2"].get("volte_skip"):
+                out.append(_finding("faible", "signature_volte", f"Pas d'exemptions VoLTE/SMS dans le SIB2, présentes sur "
+                                    f"toutes les autres cellules {op}."))
+        q = s1.get("q_rxlevmin_dbm")
+        if q is not None and o["qrx_min"] is not None and q <= o["qrx_min"] - 6:
+            out.append(_finding("faible", "qrxlevmin", f"Seuil d'accès {q} dBm, bien plus bas que les autres cellules {op} "
+                                f"(au plus bas {o['qrx_min']} dBm) : accepte des téléphones très loin ou captés de force."))
+        best = o["snr"].get(band)
+        if c.get("snr_db") is not None and best is not None and c["snr_db"] >= best + 10:
+            out.append(_finding("faible", "fort_signal", f"Signal {c['snr_db']:.0f} dB au-dessus du bruit, {c['snr_db'] - best:.0f} dB "
+                                f"de plus que la meilleure cellule {op} de cette bande jusqu'ici : émetteur proche ?"))
+    # --- identité de cellule
+    eci = s1.get("cell_identity")
+    k = _key(c)
+    same_key = [h for _, _, h in history.entries if _key(h) == k and (h.get("sib1") or {}).get("cell_identity") is not None]
+    if eci is not None and same_key and eci not in {(h["sib1"]["cell_identity"]) for h in same_key}:
+        out.append(_finding("moyen", "eci_change", "Même fréquence et même PCI qu'une cellule connue, mais autre identité "
+                            "de cellule (ECI) : remplacement d'antenne, ou copie imparfaite d'une cellule existante."))
+    if eci is not None:
+        elsewhere = {_f(h) for _, _, h in ref.entries
+                     if (h.get("sib1") or {}).get("cell_identity") == eci and _key(h) != k and _f(h) == f}
+        if elsewhere:
+            out.append(_finding("moyen", "eci_clone", "Identité de cellule (ECI) déjà vue avec un autre PCI sur la même "
+                                "porteuse : identité copiée ?"))
+    if (n_hist_searches >= 2 and history.bands_searched.get(band, 0) >= 2
+            and not any(_key(h) == k for _, _, h in history.entries)):
+        out.append(_finding("faible" if strong else "info", "nouvelle",
+                            f"Cellule jamais vue dans les {n_hist_searches} recherches précédentes"
+                            + (" et reçue fort." if strong else " (faible : sans doute lointaine).")))
+    return out
+
+
+def clock_findings(c):
+    """Écart de l'horloge de la cellule à la dérive du HackRF (mesuré pendant la recherche, cells.clock_analysis)."""
+    dev = c.get("clock_dev_ppm")
+    if dev is None:
+        return []
+    hz = c.get("clock_dev_hz")
+    chk = c.get("clock_check")
+    tail = f"{dev:+.3f} ppm ({hz:+.0f} Hz)".replace(".", ",")
+    if abs(dev) > C.CLOCK_SUSPECT_PPM:
+        if chk == "confirmée":
+            return [_finding("fort", "horloge", f"Horloge décalée de {tail} par rapport à toutes les autres cellules, et "
+                             "confirmé par une 2e capture : une station de base tient ±0,05 ppm (GPS) ; une station "
+                             "logicielle sans GPS (radio SDR) dérive ainsi.")]
+        if chk == "non confirmée":
+            return [_finding("faible", "horloge", f"Horloge décalée de {tail} à la 1re mesure, pas retrouvé à la "
+                             "contre-vérification (mesure perturbée ?).")]
+        return [_finding("moyen", "horloge", f"Horloge décalée de {tail} par rapport aux autres cellules (au-delà des "
+                         "±0,05 ppm d'une station de base ; pas de contre-vérification).")]
+    if abs(dev) > 0.05:
+        return [_finding("faible", "horloge", f"Horloge à la limite de la tolérance des stations de base : {tail}.")]
+    return []
+
+
+def dc_findings(c):
+    """Raie sur la sous-porteuse centrale (que la norme laisse vide) : fuite d'oscillateur d'une radio logicielle."""
+    ms = c.get("dc") or []
+    hot = [m for m in ms if m["excess_db"] >= C.DC_SUSPECT_DB]
+    if not hot:
+        return []
+    best = max(m["excess_db"] for m in hot)
+    two = len({round(m["fc"] / 1e5) for m in hot}) >= 2
+    txt = (f"Raie au centre de la porteuse, {best:.0f} dB au-dessus du bruit, sur la sous-porteuse que la norme laisse "
+           "vide : fuite d'oscillateur typique d'une station logicielle (SDR) ; une station de base n'y émet rien.")
+    if two:
+        return [_finding("fort", "dc", txt + " Vue avec deux centres de capture différents.")]
+    if len(ms) >= 2:
+        return [_finding("faible", "dc", txt + " Pas retrouvée dans l'autre capture.")]
+    return [_finding("moyen", "dc", txt + " Une seule capture.")]
+
+
+def signature_match(c):
+    """Pour chaque logiciel connu : (paramètres identiques, paramètres comparés)."""
+    sc = C.sib_content(c)
+    fp = dict((sc.get("2") or {}).get("fp") or {})
+    fp.update({k: v for k, v in ((sc.get("3") or {}).get("fp") or {}).items() if v is not None})
+    out = {}
+    for name, sig in SIGNATURES.items():
+        common = [k for k in sig if k in fp]
+        out[name] = (sum(1 for k in common if fp[k] == sig[k]), len(common))
+    return out
+
+
+def signature_findings(c):
+    """Configuration identique aux exemples de srsRAN ou d'OpenAirInterface (SIB2, SIB3)."""
+    out = []
+    for name, (same, n) in signature_match(c).items():
+        if n < 10:
+            continue
+        frac = same / n
+        if frac >= 0.7:
+            out.append(_finding("fort", "signature", f"Configuration SIB2/SIB3 identique à l'exemple fourni avec {name} "
+                                f"({same} réglages sur {n}) : station de base logicielle laissée par défaut."))
+        elif frac >= 0.5:
+            out.append(_finding("moyen", "signature", f"Configuration proche de l'exemple de {name} ({same} réglages sur {n})."))
+    sc = C.sib_content(c)
+    rs = (sc.get("2") or {}).get("rs_power_dbm")
+    if rs is not None and rs <= 5 and not out:
+        out.append(_finding("moyen", "rs_faible", f"Puissance des signaux de référence annoncée à {rs} dBm : les stations "
+                            "de base annoncent environ 10 à 25 dBm ; 0 dBm et moins sont les valeurs des exemples de srsRAN "
+                            "(0) et d'OpenAirInterface (−29)."))
+    return out
+
+
+def paging_findings(c, others):
+    """Appels de recherche : une vraie cellule en diffuse sans cesse (le réseau cherche les téléphones de la
+    zone) ; une fausse antenne n'a pas de réseau derrière elle. Un appel par IMSI (au lieu de l'identité
+    temporaire) est rare sur un vrai réseau. Comparaison avec les autres cellules de la même recherche."""
+    pg = c.get("paging")
+    if not pg:
+        return []
+    out = []
+    if pg["imsi"]:
+        out.append(_finding("moyen" if pg["imsi"] >= 3 else "faible", "paging_imsi",
+                            f"{pg['imsi']} appel(s) de recherche par IMSI (identité permanente) : les réseaux appellent "
+                            "presque toujours par identité temporaire (S-TMSI)."))
+    rates = sorted(o["records"] / o["seconds"] for o in (others or []) if o["seconds"])
+    snr = c.get("snr_db") if c.get("snr_db") is not None else -99
+    if pg["records"] == 0 and pg["seconds"] >= 0.5 and snr >= 5 and len(rates) >= 2 and rates[len(rates) // 2] >= 2:
+        med = rates[len(rates) // 2]
+        out.append(_finding("moyen", "paging_absent",
+                            f"Aucun appel de recherche en {pg['seconds']:.1f} s, alors que les autres cellules en diffusent "
+                            f"{med:.0f} par seconde (médiane) : une fausse antenne n'a pas de réseau derrière elle "
+                            "pour appeler les téléphones.".replace(".", ",", 1)))
+    return out
+
+
+def twin_findings(c):
+    """Second émetteur de même PCI sur la même porteuse, à un autre instant de trame (lte.pci_twins) :
+    un réseau planifié n'en a jamais deux à portée d'un même point ; c'est la trace d'une copie de cellule."""
+    out = []
+    for t in c.get("pci_twins") or []:
+        lvl = "fort" if t["rel_db"] >= -6 else "moyen"
+        out.append(_finding(lvl, "pci_jumeau", f"Deux émetteurs de même identité (PCI) sur cette porteuse, trames décalées de "
+                            f"{t['dt_us']:.0f} µs, le second à {t['rel_db']:.0f} dB : un réseau planifié n'en a jamais deux à "
+                            "portée d'un même point ; c'est la trace d'une copie de cellule (ou, très faible, d'un PCI "
+                            "réutilisé au loin)."))
+    return out
+
+
+def tac_alone(c, cur):
+    """Zone (TAC) partagée par aucune autre cellule du même opérateur dans la même recherche (au moins 3)."""
+    tac = (c.get("sib1") or {}).get("tac")
+    if tac is None:
+        return []
+    op = C.operator_of(c)
+    others = [o for o in cur if o is not c and C.operator_of(o) == op and (o.get("sib1") or {}).get("tac") is not None]
+    if len(others) < 3 or any(o["sib1"]["tac"] == tac for o in others):
+        return []
+    strong = (c.get("snr_db") if c.get("snr_db") is not None else -99) >= STRONG_DB
+    return [_finding("moyen" if strong else "faible", "tac_isole",
+                     f"Zone (TAC) qu'aucune des {len(others)} autres cellules {op} de cette recherche ne partage : "
+                     "une fausse antenne annonce une zone à part pour forcer les téléphones à se réenregistrer.")]
+
+
+def gsm_cell_findings(carriers):
+    """Contenu décodé des balises GSM (gsm_rx.summarize) : mêmes indices que pour la 4G, sans référence."""
+    out = []
+    cells_ = [g for g in carriers if g.get("cell") and g["cell"].get("mcc")]
+    for g in carriers:
+        c = g.get("cell") or {}
+        where = f"Balise GSM {_mhz(g['f_mhz'])} MHz"
+        mcc, mnc = c.get("mcc"), c.get("mnc")
+        op = c.get("operator") or (f"{mcc}-{mnc}" if mcc else None)
+        if mcc in TEST_MCC or (mcc, mnc) in TEST_PLMNS:
+            out.append(_finding("fort", "gsm_plmn_test", f"{where} : PLMN de test {mcc}-{mnc} (réglage par défaut des "
+                                "stations 2G logicielles, OpenBTS / Osmocom), jamais diffusé par un opérateur."))
+        elif mcc == "208" and not c.get("operator"):
+            out.append(_finding("moyen", "gsm_plmn_inconnu", f"{where} : PLMN {mcc}-{mnc}, réseau français inconnu."))
+        elif mcc and mcc != "208":
+            out.append(_finding("moyen", "gsm_plmn_etranger", f"{where} : PLMN {mcc}-{mnc}, réseau étranger."))
+        if c.get("cell_barred"):
+            out.append(_finding("info", "gsm_barred", f"{where} : cellule interdite aux abonnés."))
+        if not op:
+            continue
+        strong = (g.get("snr_db") or 0) >= 18
+        others = [o for o in cells_ if o is not g and (o["cell"].get("operator") or f"{o['cell']['mcc']}-{o['cell']['mnc']}") == op]
+        lac = c.get("lac")
+        if lac is not None and len([o for o in others if o["cell"].get("lac") is not None]) >= 2 \
+                and all(o["cell"].get("lac") != lac for o in others if o["cell"].get("lac") is not None):
+            out.append(_finding("moyen" if strong else "faible", "gsm_lac_isole",
+                                f"{where} ({op}) : zone (LAC) qu'aucune autre balise de l'opérateur ne partage : une fausse "
+                                "station annonce une zone à part pour forcer les téléphones à se réenregistrer."))
+        if c.get("neighbours") == [] and c.get("ba_ext") is False:
+            out.append(_finding("moyen", "gsm_sans_voisines", f"{where} ({op}) : liste de voisines vide (et déclarée complète) : "
+                                "une vraie station en annonce toujours ; une fausse veut garder les téléphones."))
+        cro = c.get("cell_reselect_offset_db")
+        if cro is not None and cro >= 20:
+            low = [o for o in others if (o["cell"].get("cell_reselect_offset_db") or 0) <= 10]
+            out.append(_finding("moyen" if low else "faible", "gsm_cro",
+                                f"{where} ({op}) : décalage de resélection de {cro} dB" + (
+                                    ", alors que les autres balises de l'opérateur restent à 10 dB ou moins" if low else "")
+                                + " : la station se rend artificiellement préférable."))
+        cc = c.get("ccch") or {}
+        if cc.get("imsi"):
+            out.append(_finding("moyen" if cc["imsi"] >= 3 else "faible", "gsm_paging_imsi",
+                                f"{where} ({op}) : {cc['imsi']} appel(s) de recherche par IMSI (identité permanente), rares sur un vrai réseau."))
+        rates = [o["cell"]["ccch"]["paging_ids"] / max(o["cell"]["ccch"].get("seconds") or 1, 0.1)
+                 for o in cells_ if o is not g and (o["cell"].get("ccch") or {}).get("decoded", 0) >= 20]
+        if cc.get("decoded", 0) >= 20 and cc.get("paging_ids", 0) == 0 and rates and max(rates) >= 1:
+            out.append(_finding("moyen", "gsm_paging_absent",
+                                f"{where} ({op}) : aucun appel de recherche en {cc.get('seconds')} s, alors qu'une autre balise "
+                                f"en diffuse {max(rates):.0f} par seconde : pas de réseau derrière la station ?"))
+    return out
+
+
+def verdict(findings):
+    """Niveau d'ensemble : le plus haut ; deux signes moyens ou plus valent un fort."""
+    lv = [f["level"] for f in findings]
+    if "fort" in lv or lv.count("moyen") >= 2:
+        return "fort"
+    for x in ("moyen", "faible", "info"):
+        if x in lv:
+            return x
+    return None
+
+
+def analyse(result, history_results):
+    """Analyse d'une recherche contre les recherches plus anciennes. → dict pour l'interface."""
+    C.enrich(result)
+    hist = sorted((r for r in history_results if r.get("created", 0) < result.get("created", 0) and r["id"] != result["id"]),
+                  key=lambda r: r.get("created", 0))[-HISTORY_WINDOW:]
+    h_entries = _entries(hist)
+    history = Reference(h_entries, hist)
+    cur = [c for c in result.get("cells", []) if c.get("confirmed") and not c.get("ghost")]
+    cells_out = []
+    for c in result.get("cells", []):
+        if c.get("confirmed") and c.get("ghost"):
+            cells_out.append(dict(f_mhz=_f(c), pci=c.get("pci"), operator=C.operator_of(c), band=_band(c), verdict="info",
+                                  findings=[_finding("info", "fantome", "Fantôme du récepteur : vue avec un seul centre de "
+                                                     "capture, absente d'une capture décalée de 3 MHz (image ou raie du "
+                                                     "HackRF, pas un émetteur). Écartée des autres contrôles.")]))
+    for c in cur:
+        others = [(result["id"], result.get("created", 0), o) for o in cur if o is not c]
+        ref = Reference(h_entries + others, hist)
+        others_pg = [o["paging"] for o in cur if o is not c and o.get("paging") and o["paging"]["seconds"] >= 0.3]
+        fs = check_cell(c, ref, history, len(hist), others_pg)
+        if not any(f["code"] == "tac" for f in fs):     # sans historique de la zone, ou zone déjà vue avant
+            fs += tac_alone(c, cur)
+        if fs:
+            cells_out.append(dict(f_mhz=_f(c), pci=c.get("pci"), operator=C.operator_of(c), band=_band(c),
+                                  verdict=verdict(fs), findings=fs))
+    glob = []
+    gsm = result.get("gsm")
+    if gsm is None:
+        glob.append(_finding("info", "gsm_non_verifie", "Balises GSM (2G) non vérifiées : recherche antérieure à la vigie, "
+                             "ou bandes 900 et 1800 MHz non cochées."))
+    else:
+        # référence GSM : balises vues dans les recherches plus anciennes qui ont exploré les mêmes bandes
+        checked = [r for r in hist if r.get("gsm") is not None]
+        known = {g["arfcn"] for r in checked for g in r["gsm"].get("carriers", [])}
+        for g in gsm.get("carriers", []):
+            where = f"{_mhz(g['f_mhz'])} MHz (canal {g['arfcn']}, {g['band']})"
+            if g.get("clock_dev_ppm") is not None and abs(g["clock_dev_ppm"]) <= max(0.5, 4 * (g.get("ppm_std") or 0.1)):
+                where += (f", horloge {g['clock_dev_ppm']:+.2f} ± {g.get('ppm_std') or 0:.2f} ppm, "
+                          "cohérente avec les cellules 4G").replace(".", ",")
+            if g["arfcn"] in known:
+                glob.append(_finding("info", "gsm_connue", f"Balise GSM {where}, déjà vue : réseau 2G en service."))
+            elif len(checked) >= 2:
+                # une balise faible n'est pas vue à chaque recherche ; une fausse antenne proche arrive forte
+                glob.append(_finding("moyen" if g.get("snr_db", 0) >= 18 else "faible", "gsm_nouvelle",
+                                     f"Balise GSM nouvelle {where}, absente des {len(checked)} recherches précédentes : "
+                                     "une fausse antenne 2G apparaît ainsi (ou l'opérateur a ajouté une porteuse)."))
+            else:
+                glob.append(_finding("info", "gsm_premiere", f"Balise GSM {where} : référence 2G en cours de constitution "
+                                     f"({len(checked)} recherche(s) vérifiée(s) avant celle-ci, il en faut 2)."))
+        for g in gsm.get("carriers", []):
+            dev = g.get("clock_dev_ppm")
+            # précision limitée par la durée des salves FCCH (±0,02 à 0,07 ppm sur de vraies balises) : on ne
+            # signale qu'un écart net, bien au-delà de l'incertitude ; une station 2G sur SDR sans GPS
+            # s'écarte d'un ppm ou plus
+            if dev is None or abs(dev) <= max(0.5, 4 * (g.get("ppm_std") or 0.1)):
+                continue
+            where = f"{_mhz(g['f_mhz'])} MHz (canal {g['arfcn']})"
+            tail = f"{dev:+.3f} ppm ({g['clock_dev_hz']:+.0f} Hz)".replace(".", ",")
+            lvl = "fort" if abs(dev) > 1.0 else "moyen"
+            glob.append(_finding(lvl, "gsm_horloge", f"Balise GSM {where} : horloge décalée de {tail} par rapport aux "
+                                 "cellules 4G (une station GSM tient ±0,05 ppm ; une station logicielle 2G sur SDR, "
+                                 "type OpenBTS/Osmocom, dérive bien plus)."))
+        glob += gsm_cell_findings(gsm.get("carriers", []))
+        if not gsm.get("carriers"):
+            glob.append(_finding("info", "gsm_aucune", "Aucune balise GSM dans les bandes vérifiées ("
+                                 + ", ".join(gsm.get("bands", [])) + ")."))
+    glob += nr_findings(result.get("nr_ssb") or [])
+    n_flag = {lv: sum(1 for x in cells_out if x["verdict"] == lv) for lv in LEVELS}
+    worst = verdict([dict(level=x["verdict"]) for x in cells_out] + glob)
+    span = [r.get("created", 0) for r in hist]
+    return dict(verdict=worst, cells=sorted(cells_out, key=lambda x: (-LEVELS.index(x["verdict"]), x["f_mhz"])),
+                global_findings=glob, counts=n_flag, n_cells=len(cur),
+                reference=dict(n_searches=len(hist), n_cells=len(h_entries),
+                               first=min(span) if span else None, last=max(span) if span else None))

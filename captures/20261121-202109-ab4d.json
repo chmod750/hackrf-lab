@@ -1,0 +1,14 @@
+{
+  "id": "20261121-202109-ab4d",
+  "name": "Démo : capteur FSK (synthétique)",
+  "fc": 433920000.0,
+  "sr": 2000000.0,
+  "format": "cs8",
+  "file": "20261121-202109-ab4d.cs8",
+  "created": 1795288869.2298937,
+  "samples": 488000,
+  "complete": true,
+  "notes": "Signal généré par ordinateur : code 24 bits PWM (impulsions 350/1050 µs) répété 5 fois, décalé de +300 kHz. Sélectionne une salve vers 434,22 MHz et analyse-la.",
+  "duration": 0.244,
+  "source": "demo"
+}

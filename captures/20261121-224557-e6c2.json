@@ -1,0 +1,14 @@
+{
+  "id": "20261121-224557-e6c2",
+  "name": "Démo : réseau Zigbee (synthétique)",
+  "fc": 2427500000.0,
+  "sr": 20000000.0,
+  "format": "cs8",
+  "file": "20261121-224557-e6c2.cs8",
+  "created": 1795297557.9692261,
+  "samples": 1200000,
+  "complete": true,
+  "notes": "Signal généré par ordinateur : un petit réseau Zigbee sur les canaux 15 et 17 (demande de balise, balise, trames de données, ACK, trames chiffrées) et une salve type Wi-Fi. Mode Zigbee → Analyser sans sélection pour décoder tous les canaux.",
+  "source": "demo",
+  "duration": 0.06
+}

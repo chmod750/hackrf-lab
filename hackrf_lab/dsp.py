@@ -1,0 +1,161 @@
+"""Briques de traitement du signal (avec état, pour traiter un flux par blocs)."""
+import numpy as np
+from scipy import signal
+
+TWO_PI = 2 * np.pi
+
+
+def lowpass_sos(cutoff, fs, order=8):
+    wn = min(max(cutoff / (fs / 2), 1e-6), 0.98)
+    return signal.butter(order, wn, output="sos")
+
+
+def iq_from_bytes(raw: bytes) -> np.ndarray:
+    """Octets HackRF (int8 I,Q entrelacés) -> complexe normalisé [-1, 1]."""
+    a = np.frombuffer(raw, dtype=np.int8).astype(np.float32) * (1 / 128)
+    return a.view(np.complex64)
+
+
+def psd_db(x: np.ndarray, nfft: int) -> np.ndarray:
+    """Densité spectrale moyenne en dBFS (0 dB = sinus pleine échelle)."""
+    n = len(x) // nfft
+    if n == 0:
+        x = np.pad(x, (0, nfft - len(x)))
+        n = 1
+    w = signal.windows.blackmanharris(nfft).astype(np.float32)
+    frames = x[: n * nfft].reshape(n, nfft) * w
+    p = np.mean(np.abs(np.fft.fft(frames, axis=1)) ** 2, axis=0) / (w.sum() ** 2)
+    return (10 * np.log10(np.fft.fftshift(p) + 1e-20)).astype(np.float32)
+
+
+class Mixer:
+    """Translation en fréquence : multiplie par exp(-j2π·offset·t)."""
+
+    def __init__(self, offset, fs):
+        self.phase = 0.0
+        self.set(offset, fs)
+
+    def set(self, offset, fs):
+        self.w = -TWO_PI * offset / fs
+
+    def __call__(self, x):
+        if self.w == 0:
+            return x
+        ph = self.phase + self.w * np.arange(len(x))
+        self.phase = float((self.phase + self.w * len(x)) % TWO_PI)
+        return x * np.exp(1j * ph).astype(np.complex64)
+
+
+class Sos:
+    def __init__(self, sos, cplx=True):
+        self.sos = sos
+        self.zi = np.zeros((sos.shape[0], 2), complex if cplx else float)
+
+    def __call__(self, x):
+        y, self.zi = signal.sosfilt(self.sos, x, zi=self.zi)
+        return y
+
+
+class Decim:
+    def __init__(self, d):
+        self.d = max(1, int(d))
+        self.ph = 0
+
+    def __call__(self, x):
+        if self.d == 1:
+            return x
+        y = x[self.ph :: self.d]
+        self.ph = (self.ph - len(x)) % self.d
+        return y
+
+
+class Lfilt:
+    def __init__(self, b, a):
+        self.b, self.a = b, a
+        self.zi = np.zeros(max(len(a), len(b)) - 1)
+
+    def __call__(self, x):
+        y, self.zi = signal.lfilter(self.b, self.a, x, zi=self.zi)
+        return y
+
+
+class Channel:
+    """Isole un canal : translation + passe-bas + décimation."""
+
+    def __init__(self, fs, offset, cutoff, target_rate):
+        self.d = max(1, int(fs // target_rate))
+        self.rate = fs / self.d
+        self.mix = Mixer(offset, fs)
+        self.filt = Sos(lowpass_sos(cutoff, fs)) if cutoff < 0.45 * fs else None
+        self.dec = Decim(self.d)
+
+    def __call__(self, x):
+        y = self.mix(x)
+        if self.filt is not None:
+            y = self.filt(y)
+        return self.dec(y).astype(np.complex64)
+
+
+class FmDiscriminator:
+    def __init__(self):
+        self.last = np.complex64(0)
+
+    def __call__(self, y):
+        if len(y) == 0:
+            return np.zeros(0)
+        z = np.concatenate(([self.last], y))
+        self.last = y[-1]
+        return np.angle(z[1:] * np.conj(z[:-1]))
+
+
+MODES = {
+    # if_target : débit après la 1re décimation ; chan : demi-largeur du canal
+    "wfm": dict(if_target=250e3, chan=100e3, dev=75e3, audio_lp=15e3, label="FM large (radio FM)"),
+    "nfm": dict(if_target=48e3, chan=7e3, dev=5e3, audio_lp=3.5e3, label="FM étroite (talkie, PMR)"),
+    "am": dict(if_target=48e3, chan=5e3, audio_lp=4.5e3, label="AM (aviation, ondes courtes)"),
+}
+
+
+class Demodulator:
+    """Démodulateur audio par blocs. process(iq) -> (audio float32, puissance dBFS)."""
+
+    def __init__(self, mode, fs, offset, squelch_db=None):
+        p = MODES[mode]
+        self.mode = mode
+        self.squelch_db = squelch_db
+        self.chan = Channel(fs, offset, p["chan"], p["if_target"])
+        r = self.chan.rate
+        self.d2 = max(1, int(round(r / 48e3)))
+        self.audio_rate = r / self.d2
+        self.audio_lp = Sos(lowpass_sos(p["audio_lp"], r, 6), cplx=False)
+        self.dec2 = Decim(self.d2)
+        self.dc = Lfilt([1, -1], [1, -0.995])
+        if mode in ("wfm", "nfm"):
+            self.disc = FmDiscriminator()
+            self.fm_gain = r / (TWO_PI * p["dev"])
+        if mode == "wfm":
+            a = 1 - np.exp(-1 / (r * 50e-6))  # désaccentuation 50 µs (Europe)
+            self.deemph = Lfilt([a], [1, a - 1])
+        self.agc = 1e-3
+
+    def set_offset(self, offset, fs):
+        self.chan.mix.set(offset, fs)
+
+    def process(self, x):
+        y = self.chan(x)
+        if len(y) == 0:
+            return np.zeros(0, np.float32), -120.0
+        power = float(10 * np.log10(np.mean(np.abs(y) ** 2) + 1e-20))
+        if self.mode == "am":
+            env = np.abs(y)
+            self.agc = 0.8 * self.agc + 0.2 * float(np.mean(env))
+            a = self.dc(env) / (self.agc * 3 + 1e-9)
+        else:
+            a = self.disc(y) * self.fm_gain
+            if self.mode == "wfm":
+                a = self.deemph(a)
+            a = self.dc(a) * 0.7
+        a = self.dec2(self.audio_lp(a)).astype(np.float32)
+        if self.squelch_db is not None and power < self.squelch_db:
+            a[:] = 0
+        return np.clip(a, -1, 1), power

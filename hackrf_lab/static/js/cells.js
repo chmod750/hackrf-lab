@@ -1,0 +1,531 @@
+"use strict";
+// Onglet « Antennes relais » : recherche des cellules 4G, et tableau des cellules (aussi utilisé par l'analyse des captures).
+const Cells = {
+  BANDS: [
+    ["B28", "700 MHz", "758–788", 773e6], ["B20", "800 MHz", "791–821", 806e6], ["B8", "900 MHz", "925–960", 942e6],
+    ["B3", "1800 MHz", "1805–1880", 1842e6], ["B1", "2100 MHz", "2110–2170", 2140e6], ["B7", "2600 MHz", "2620–2690", 2655e6],
+    ["n78", "5G 3,5 GHz", "3400–3800, SSB, MIB et SIB1 (opérateur)", 3600e6],
+  ],
+  running: false,
+  cur: null,
+  opFilter: "",
+  UNKNOWN: "opérateur non lu",
+  opOf(c) {
+    if (c.operator) return c.operator;
+    const p = ((c.sib1 || {}).plmn || [])[0];
+    return p ? p.operator || `${p.mcc}-${p.mnc}` : this.UNKNOWN;
+  },
+  setOp(op) { this.opFilter = op; if (this.cur) this.render(this.cur); },
+
+  init() {
+    $("#cl-bands").innerHTML = this.BANDS.map(([t, n, r]) =>
+      `<label class="check"><input type="checkbox" data-band="${t}" checked> <b>${n}</b> <span class="hint">${t} · ${r}</span> <span class="cl-ant" data-band="${t}"></span></label>`).join("");
+    $$("#cl-bands input").forEach((c) => (c.onchange = () => this.updAnt()));
+    WS.on("antenna", () => this.updAnt());
+    $("#cl-cmp").onchange = () => this.show($("#cl-list").value);
+    this.updAnt();
+    $("#cl-all").onclick = () => { $$("#cl-bands input").forEach((c) => (c.checked = true)); this.updAnt(); };
+    $("#cl-none").onclick = () => { $$("#cl-bands input").forEach((c) => (c.checked = false)); this.updAnt(); };
+    for (const k of ["lna", "vga"]) $(`#cl-${k}`).oninput = (e) => ($(`#cl-${k}-v`).textContent = e.target.value + " dB");
+    $("#cl-sec").oninput = (e) => ($("#cl-sec-v").textContent = (+e.target.value).toFixed(2).replace(".", ",") + " s");
+    $("#cl-start").onclick = () => this.start();
+    $("#cl-stop").onclick = () => this.stop();
+    $("#cl-list").onchange = () => this.show($("#cl-list").value);
+    $("#cl-unconf").onchange = () => this.cur && this.render(this.cur);
+    $("#cl-op").onchange = (e) => this.setOp(e.target.value);
+    $("#cl-del").onclick = () => this.del();
+    WS.on("cells", (m) => this.onProgress(m));
+    WS.on("cells_done", (m) => this.onDone(m));
+    WS.on("cells_error", (m) => { toast("Antennes relais : " + m.error, true); this.markStopped(); });
+    WS.on("tab", (t) => t === "cells" && this.load());
+    this.load();
+    Veille.init();
+  },
+  // Conseil d'antenne par bande, et bilan pour les bandes cochées
+  updAnt() {
+    const ant = Antennas.cur(), bad = [];
+    for (const [t, n, , f] of this.BANDS) {
+      const a = Antennas.advise(f, ant, { short: true });
+      const el = $(`.cl-ant[data-band="${t}"]`);
+      el.innerHTML = ant ? (a.ok ? '<span class="ok" title="antenne branchée adaptée">✓</span>'
+        : `<span class="warnc" title="montage conseillé : ${Antennas.bestSetups(f).replace(/<[^>]+>/g, "")}">⚠ ${a.best.map((x) => Antennas.label(x)).join(" / ")}</span>`)
+        : `<span class="hint">→ ${a.best.map((x) => Antennas.label(x)).join(" / ")}</span>`;
+      if (ant && !a.ok && $(`#cl-bands input[data-band="${t}"]`).checked) bad.push(n);
+    }
+    const box = $("#cl-ant-hint");
+    if (!ant) box.innerHTML = "📡 Indique le montage branché (en haut à droite) : l'outil le note avec la recherche et te prévient s'il ne convient pas.";
+    else if (!bad.length) box.innerHTML = `📡 <span class="ok">${Antennas.setupLabel(ant, Antennas.fmFilter())} : adapté à toutes les bandes cochées.</span>`;
+    else box.innerHTML = `⚠️ Avec l'<b>${Antennas.label(ant)}</b>, ${bad.join(", ")} ${bad.length > 1 ? "seront mal reçues" : "sera mal reçue"}.
+      Pour une recherche complète, l'<b>antenne 2,4 GHz</b> est la meilleure (avec ou sans filtre FM) : elle vaut l'ANT500 sous 1 GHz (±1 dB, mesuré) et la dépasse de 3 à 10 dB au-dessus.`;
+    return bad;
+  },
+  async start() {
+    const bands = $$("#cl-bands input").filter((c) => c.checked).map((c) => c.dataset.band);
+    if (!bands.length) return toast("Choisis au moins une bande.", true);
+    const bad = this.updAnt();
+    if (bad.length && !confirm(`Le montage branché (${Antennas.setupLabel(Antennas.cur(), Antennas.fmFilter())}) est mal adapté à ${bad.join(", ")}. Chercher quand même ?`)) return;
+    if (Sweep.running) await Sweep.stop();
+    const body = { bands, lna: +$("#cl-lna").value, vga: +$("#cl-vga").value, amp: $("#cl-amp").checked,
+      seconds: +$("#cl-sec").value, keep: $("#cl-keep").checked, note: $("#cl-note").value, si: $("#cl-si").checked, targeted: $("#cl-tgt").checked,
+      antenna: Antennas.cur() ? Antennas.byId(Antennas.cur()).name : "",
+      rf_filter: Antennas.fmFilter() ? "coupe-bande FM 88–108 MHz" : "" };
+    await api("/api/cells/start", { method: "POST", body });
+    Live.onStatus({ mode: null, params: Live.p });
+    this.markRunning();
+    this.onProgress({ step: 0, steps: 1, message: "démarrage…" });
+  },
+  async stop() { await api("/api/cells/stop", { method: "POST" }); this.markStopped(); },
+  markRunning() {
+    this.running = true; setPill("cells");
+    $("#cl-start").disabled = true; $("#cl-stop").disabled = false; $("#cl-progress").hidden = false;
+  },
+  markStopped() {
+    this.running = false; setPill(null);
+    $("#cl-start").disabled = false; $("#cl-stop").disabled = true; $("#cl-progress").hidden = true;
+  },
+  onProgress(m) {
+    if (!this.running) this.markRunning();
+    const pct = m.steps ? Math.min(100, (100 * m.step) / m.steps) : 0;
+    $("#cl-bar").style.width = pct + "%";
+    $("#cl-msg").textContent = `${m.message || ""}${m.n_cells != null ? ` — ${m.n_cells} cellule(s) vue(s)` : ""}`;
+  },
+  async onDone(m) {
+    this.markStopped();
+    toast(`Recherche terminée en ${m.duration_s} s.`);
+    await this.load(m.id);
+  },
+  async load(select) {
+    const list = await api("/api/cells").catch(() => []);
+    const el = $("#cl-list"), keep = select || el.value;
+    const opts = list.map((x) =>
+      `<option value="${x.id}">${new Date(x.created * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })} · ${x.n_cells} cellule(s)${x.antenna ? " · " + cellsEsc(x.antenna) : ""}${x.operators.length ? " · " + x.operators.map(cellsEsc).join(", ") : ""}${x.note ? " · " + cellsEsc(x.note) : ""}</option>`).join("");
+    el.innerHTML = '<option value="">—</option>' + opts;
+    const cmp = $("#cl-cmp"), keepCmp = cmp.value;
+    cmp.innerHTML = '<option value="">—</option>' + opts;
+    cmp.value = list.some((x) => x.id === keepCmp) ? keepCmp : "";
+    el.value = keep && list.some((x) => x.id === keep) ? keep : (list[0] ? list[0].id : "");
+    if (el.value && (!this.cur || this.cur.id !== el.value)) this.show(el.value);
+  },
+  async show(id) {
+    if (!id) return;
+    const cmp = $("#cl-cmp").value;
+    this.cur = await api(`/api/cells/${id}${cmp && cmp !== id ? "?compare_to=" + cmp : ""}`);
+    this.render(this.cur);
+  },
+  async del() {
+    const id = $("#cl-list").value;
+    if (!id || !confirm("Supprimer cette recherche ?")) return;
+    await api(`/api/cells/${id}`, { method: "DELETE" });
+    this.cur = null;
+    $("#cl-out").innerHTML = '<div class="hint">Recherche supprimée.</div>';
+    this.load();
+  },
+  render(d) {
+    const showAll = $("#cl-unconf").checked;
+    // filtre par opérateur : opérateurs des cellules affichées ; la sélection est gardée si l'opérateur est là
+    const shown = showAll ? d.cells : d.cells.filter((c) => c.confirmed);
+    const nrOps = (d.nr_ssb || []).filter((e) => e.operator).map((e) => e.operator);
+    const opsHere = [...new Set(shown.map((c) => this.opOf(c)).concat(nrOps))].sort((a, b) => (a === this.UNKNOWN) - (b === this.UNKNOWN) || a.localeCompare(b));
+    if (this.opFilter && !opsHere.includes(this.opFilter)) this.opFilter = "";
+    const sel = $("#cl-op");
+    sel.innerHTML = '<option value="">Tous</option>' + opsHere.map((o) => `<option value="${cellsEsc(o)}">${cellsEsc(o)} (${shown.filter((c) => this.opOf(c) === o).length}${nrOps.includes(o) ? " + 5G" : ""})</option>`).join("");
+    sel.value = this.opFilter;
+    const F = this.opFilter, keep = (c) => !F || this.opOf(c) === F;
+    const conf = d.cells.filter((c) => c.confirmed && keep(c)), unconf = d.cells.filter((c) => !c.confirmed && keep(c));
+    let h = `<h3>📶 Recherche du ${new Date(d.created * 1000).toLocaleString("fr-FR")}${d.note ? " — " + cellsEsc(d.note) : ""}</h3>
+      <span class="pill">${d.params.bands.join(" · ")}</span><span class="pill">${d.captures.length} capture(s) en ${d.duration_s} s</span>
+      <span class="pill"><b>${conf.length} cellule(s)</b> confirmée(s)</span>
+      ${d.ppm != null ? `<span class="pill" title="Écart mesuré entre la fréquence reçue et le raster exact (100 kHz) des antennes, précises à 0,05 ppm : c'est l'erreur d'horloge de ton HackRF.">horloge du HackRF : ${d.ppm > 0 ? "+" : ""}${d.ppm} ppm${d.calibration_saved ? " · retenue comme correction" : ""}</span>` : ""}
+      ${d.params.antenna ? `<span class="pill">📡 ${cellsEsc(d.params.antenna)}${d.params.rf_filter ? " + " + cellsEsc(d.params.rf_filter) : ""}</span>` : ""}
+      ${d.stopped ? '<span class="pill warnc">arrêtée avant la fin</span>' : ""}
+      ${d.clock ? `<span class="pill" title="Horloge mesurée finement sur le CRS de chaque cellule (${d.clock.n} mesures) : la courbe commune est la dérive du HackRF ; les vraies stations de base s'en écartent de moins de 0,05 ppm.">dérive du HackRF ${String(d.clock.start_ppm).replace(".", ",")} → ${String(d.clock.end_ppm).replace(".", ",")} ppm en ${Math.round(d.clock.span_s)} s · dispersion ±${String(d.clock.scatter_ppm).replace(".", ",")} ppm</span>` : ""}`;
+    if (F) h += `<span class="pill">filtre : <b>${cellsEsc(F)}</b> <button class="cl-op-clear" title="Retirer le filtre">✕</button></span>`;
+    h += this.vigieHtml(d);
+    if (d.comparison) h += this.compareHtml(d);
+    const ops = Object.entries(d.summary || {}).filter(([op]) => !F || op === F);
+    if (ops.length) h += `<div class="cl-ops">${ops.map(([op, v]) => `<div class="cl-op${F === op ? " cl-op-on" : ""}" data-op="${cellsEsc(op)}" title="${F === op ? "Retirer le filtre" : "Ne montrer que " + cellsEsc(op)}"><b>${cellsEsc(op)}</b>${(v.plmns || []).length ? ` <span class="tag" title="PLMN = MCC (pays) - MNC (réseau)">${v.plmns.map(cellsEsc).join(" · ")}</span>` : ""}<br>
+      <span class="hint">${v.cells ? `${v.cells} cellule(s) 4G · ${v.carriers.map((f) => f.toFixed(1)).join(", ")} MHz · ${v.bands.join(", ")}` : "aucune cellule 4G lue"}${(v.nr_ssb || []).length ? ` · 5G : ${v.nr_ssb.length} SSB` : ""}</span></div>`).join("")}</div>`;
+    h += this.announcedHtml(d);
+    h += this.gsmHtml(d);
+    h += this.nrHtml(d);
+    h += this.table(showAll ? conf.concat(unconf) : conf, { capture: true, vigie: d.vigie });
+    if (!showAll && unconf.length) h += `<p class="hint">${unconf.length} détection(s) de synchronisation sans MIB lisible (cellule trop faible ou fausse alarme) : coche « Montrer aussi les détections non confirmées ».</p>`;
+    h += this.help();
+    $("#cl-out").innerHTML = h;
+    this.bind($("#cl-out"));
+    $$(".cl-op[data-op]", $("#cl-out")).forEach((el) => (el.onclick = () => this.setOp(this.opFilter === el.dataset.op ? "" : el.dataset.op)));
+    const clr = $(".cl-op-clear", $("#cl-out"));
+    if (clr) clr.onclick = () => this.setOp("");
+  },
+  // Comparaison cellule par cellule avec une autre recherche (référence = A, recherche affichée = B)
+  compareHtml(d) {
+    if (this.opFilter) {   // lignes de l'opérateur choisi, et bilan par bande recalculé sur ces lignes
+      const rows = d.comparison.rows.filter((r) => (r.operator || this.UNKNOWN) === this.opFilter), by = new Map();
+      for (const r of rows) {
+        const g = by.get(r.band) || { band: r.band, dl: [], only_a: 0, only_b: 0, sib1_a: 0, sib1_b: 0 };
+        if (r.delta_db != null) g.dl.push(r.delta_db);
+        g.only_a += r.seen_a && !r.seen_b; g.only_b += r.seen_b && !r.seen_a; g.sib1_a += r.sib1_a; g.sib1_b += r.sib1_b;
+        by.set(r.band, g);
+      }
+      const order = d.comparison.bands.map((b) => b.band);
+      const bands = [...by.values()].sort((a, b) => order.indexOf(a.band) - order.indexOf(b.band)).map(({ dl, ...g }) =>
+        Object.assign(g, { n: dl.length, mean_delta_db: dl.length ? Math.round(10 * dl.reduce((x, y) => x + y, 0) / dl.length) / 10 : null }));
+      d = Object.assign({}, d, { comparison: Object.assign({}, d.comparison, { rows, bands }) });
+    }
+    const c = d.comparison;
+    const nameA = cellsEsc(c.other_antenna || c.other_note || "recherche de référence");
+    const nameB = cellsEsc(d.params.antenna || d.note || "cette recherche");
+    const sg = (v) => v == null ? "—" : `<span class="${v > 1 ? "dpos" : v < -1 ? "dneg" : ""}">${v > 0 ? "+" : ""}${v} dB</span>`;
+    let h = `<div class="card" style="margin:10px 0;background:var(--panel2)"><h3>⚖️ Comparaison : <b>${nameB}</b> par rapport à <b>${nameA}</b>
+      <span class="hint">(${new Date(c.other_created * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })})</span></h3>
+      <table><thead><tr><th>Bande</th><th>Écart moyen de RSB</th><th>Cellules comparées</th><th>Vues seulement avec A</th><th>Vues seulement avec B</th><th>SIB1 lus A → B</th></tr></thead><tbody>`;
+    for (const b of c.bands)
+      h += `<tr><td>${cellsEsc(b.band)}</td><td>${sg(b.mean_delta_db)}</td><td class="num">${b.n}</td><td class="num">${b.only_a || ""}</td><td class="num">${b.only_b || ""}</td><td class="num">${b.sib1_a} → ${b.sib1_b}</td></tr>`;
+    h += `</tbody></table><details style="margin-top:6px"><summary class="hint">Détail par cellule</summary><table><thead><tr><th>Fréquence</th><th>Bande</th><th>Opérateur</th><th>RSB A</th><th>RSB B</th><th>Écart</th><th>SIB1 A / B</th></tr></thead><tbody>`;
+    for (const r of c.rows)
+      h += `<tr><td>${r.f_mhz.toFixed(1)} MHz</td><td>${cellsEsc(r.band)}</td><td>${cellsEsc(r.operator || "—")}</td>
+        <td class="num">${r.seen_a ? r.snr_a + " dB" : "non vue"}</td><td class="num">${r.seen_b ? r.snr_b + " dB" : "non vue"}</td><td>${sg(r.delta_db)}</td>
+        <td>${r.sib1_a ? "✓" : "—"} / ${r.sib1_b ? "✓" : "—"}</td></tr>`;
+    return h + `</tbody></table></details><p class="hint">On compare le <b>rapport signal/bruit</b> (RSB), qui ne dépend pas du gain (le VGA s'ajuste tout seul). Écarts de ±2 dB : variation normale d'une recherche à l'autre.</p></div>`;
+  },
+  // Tableau des cellules (onglet Antennes relais et analyse des captures)
+  table(cells, opts = {}) {
+    if (!cells.length) return '<p class="hint">Aucune cellule.</p>';
+    let t = `<table class="lte" style="margin-top:8px"><thead><tr><th>Fréquence</th><th>Bande</th><th>Largeur</th><th>PCI</th><th>Antennes</th>
+      <th>Opérateur</th><th>TAC</th><th>Station (eNB) · secteur</th><th>Signal</th><th>SIB1</th><th></th></tr></thead><tbody>`;
+    cells.forEach((c, i) => {
+      const m = c.mib || {}, s = c.sib1 || {}, b = c.band || {};
+      const plmn = (s.plmn || []).map((p, k) => `${p.operator ? `<b>${cellsEsc(p.operator)}</b>` : `<b>${cellsEsc(p.mcc)}-${cellsEsc(p.mnc)}</b> <span class="hint">(inconnu)</span>`}${k ? ' <span class="hint" title="PLMN supplémentaire : réseau partagé, ou code secondaire du même opérateur">+</span>' : ""}
+        <br><span class="hint" title="PLMN = MCC (indicatif du pays) + MNC (numéro du réseau)">PLMN ${cellsEsc(p.mcc)}-${cellsEsc(p.mnc)} · MCC ${cellsEsc(p.mcc)}${p.country ? " " + cellsEsc(p.country) : ""} · MNC ${cellsEsc(p.mnc)}</span>${p.reserved_for_operator ? '<br><span class="tag warnc" title="Réservée aux usages de l\'opérateur (pas aux abonnés)">réservée opérateur</span>' : ""}`).join("<br>");
+      let st = c.sib1 ? '<span class="ok">lu ✓</span>' : `<span class="hint">${cellsEsc(c.sib1_status || c.sib1_error || "—")}</span>`;
+      if (c.si && c.si.length) {
+        const ok = c.si.filter((m) => m.status === "lu").length;
+        st += `<br><span class="${ok === c.si.length ? "ok" : "hint"}">autres SIB : ${ok}/${c.si.length}</span>`;
+      }
+      const sc = this.sibContent(c), tags = [];
+      if (sc["2"] && sc["2"].nr_nsa) tags.push('<span class="tag" title="SIB2 : upperLayerIndication — le téléphone peut afficher 5G (5G NSA accrochée à la 4G)">5G NSA</span>');
+      if (sc["24"]) tags.push('<span class="tag" title="SIB24 : fréquences 5G autonome (SA)">5G SA</span>');
+      if (sc["6"] && sc["6"].utra_fdd.length) tags.push('<span class="tag" title="SIB6 : voisines 3G annoncées">3G</span>');
+      if (sc["7"]) tags.push('<span class="tag" title="SIB7 : voisines 2G annoncées">2G</span>');
+      if (sc["12"] || sc["10"] || sc["11"]) tags.push('<span class="tag warnc" title="SIB10/11/12 : message d\'alerte diffusé">⚠ alerte</span>');
+      const vg = this.vigieOf(c, opts.vigie);
+      if (vg && vg.verdict !== "info") tags.push(`<span class="tag lv-${vg.verdict}" title="Vigie : ${cellsEsc(vg.findings.filter((x) => x.level !== "info").map((x) => x.text).join(" · "))}">🛡️ ${vg.verdict}</span>`);
+      if ((c.pci_twins || []).length) tags.push('<span class="tag warnc" title="Un second émetteur de même PCI, à un autre instant de trame : trace d\'une copie de cellule">👯 même PCI ×2</span>');
+      if (c.ghost) tags.push('<span class="tag" title="Fantôme du récepteur : absente d\'une capture décalée de 3 MHz (image ou raie du HackRF, pas un émetteur)">👻 fantôme</span>');
+      if (c.found_by === "SIB5") tags.push('<span class="tag" title="Trouvée par la recherche ciblée, grâce à l\'annonce d\'une autre cellule (SIB5)">ciblée</span>');
+      if (tags.length) st += "<br>" + tags.join(" ");
+      t += `<tr class="${c.confirmed ? "" : "cl-unconf"}"><td>${(c.f_dl_hz / 1e6).toFixed(1)} MHz${b.earfcn != null ? `<br><span class="hint">EARFCN ${b.earfcn}</span>` : ""}</td>
+        <td>${b.band ? `B${b.band}<br><span class="hint">${cellsEsc(b.name)}</span>` : "—"}</td>
+        <td>${m.bw_mhz ? m.bw_mhz + " MHz" : "—"}</td>
+        <td>${c.pci ?? "—"}${c.confirmed ? "" : '<br><span class="tag warnc">non confirmée</span>'}</td>
+        <td>${m.ports ?? "—"}</td>
+        <td>${plmn || "—"}</td>
+        <td>${s.tac != null ? s.tac : "—"}</td>
+        <td>${s.enb_id != null ? `${s.enb_id} · ${s.local_cell_id}<br><span class="hint">ECI ${s.cell_identity}</span>` : "—"}</td>
+        <td>${c.rsrp_dbfs != null ? `${c.rsrp_dbfs} dBFS<br><span class="hint">RSB ${c.snr_db} dB</span>` : "—"}</td>
+        <td>${st}</td>
+        <td>${c.sib1 ? `<button data-cl="${i}" title="Détail du SIB1">🔍</button>` : ""}</td></tr>
+        <tr class="cl-detail" data-cld="${i}" hidden><td colspan="11">${this.detail(c)}</td></tr>`;
+    });
+    return t + "</tbody></table>";
+  },
+  detail(c) {
+    const s = c.sib1 || {}, m = c.mib || {};
+    const sched = (s.scheduling || []).map((x) => `SIB ${x.sibs.join(", ")} toutes les ${x.period_frames * 10} ms`).join(" · ");
+    const rows = [
+      ["Identifiant physique (PCI)", `${c.pci} = 3 × ${c.nid1} + ${c.nid2} (groupe SSS ${c.nid1}, racine PSS ${c.nid2})`],
+      ["MIB", `${m.bw_mhz} MHz (${m.n_rb} blocs de ressources), ${m.ports} antenne(s), PHICH ${m.phich_duration} Ng = ${m.phich_ng_txt}, trame n° ${m.sfn} ; lu sur ${c.mib_frames} trames`],
+      ["Réseaux (PLMN)", (s.plmn || []).map((p, k) => `${k ? "" : "<b>principal</b> : "}${cellsEsc(p.operator || "opérateur inconnu")} — PLMN <b>${cellsEsc(p.mcc)}-${cellsEsc(p.mnc)}</b> (identité ${cellsEsc(p.mcc)}${cellsEsc(p.mnc)}) : MCC ${cellsEsc(p.mcc)}${p.country ? " = " + cellsEsc(p.country) : ""}, MNC ${cellsEsc(p.mnc)} (${String(p.mnc).length} chiffres)${p.reserved_for_operator ? ' ; <span class="warnc">réservé à l\'opérateur</span>' : ""}`).join("<br>")
+        + ((s.plmn || []).length > 1 ? '<br><span class="hint">Plusieurs PLMN : la cellule sert plusieurs réseaux (partage d\'antennes, ou code secondaire du même opérateur).</span>' : "")],
+      ["Zone (TAC)", s.tac != null ? `${s.tac} (0x${s.tac.toString(16)})` : "—"],
+      ["Identité de cellule (ECI, 28 bits)", s.cell_identity != null ? `${s.cell_identity} = station ${s.enb_id} × 256 + secteur ${s.local_cell_id}` : "—"],
+      ["Bande annoncée", s.freq_band ? `B${s.freq_band}` : "—"],
+      ["Accès", `${s.barred ? "interdite (barred)" : "autorisée"}${s.csg ? ", groupe fermé (CSG)" : ""} ; niveau minimal ${s.q_rxlevmin_dbm} dBm${s.p_max_dbm != null ? ` ; puissance max. des téléphones ${s.p_max_dbm} dBm` : ""}`],
+      ["Autres SIB", sched || "—"],
+      ["Réglages mesurés", `écart de fréquence ${c.cfo_hz} Hz (${c.ppm} ppm), qualité PSS ${c.pss_score}, SSS ${c.sss_conf}`],
+      ["Horloge de l'émetteur", this.clockHtml(c)],
+      ["Centre de la porteuse", (c.dc || []).length ? (c.dc || []).map((m) => `${m.excess_db > 0 ? "+" : ""}${String(m.excess_db).replace(".", ",")} dB au-dessus du bruit (capture à ${(m.fc / 1e6).toFixed(1).replace(".", ",")} MHz)`).join(" · ")
+        + ` <span class="hint">— la norme laisse cette sous-porteuse vide ; une raie (≥ +8 dB) trahit la fuite d'oscillateur d'une radio logicielle</span>` : '<span class="hint">non mesuré (porteuse au centre ou au bord de toutes les captures)</span>'],
+      ["Signature logicielle", (c.sig || []).length ? c.sig.map((x) => `${cellsEsc(x.name)} : ${x.same}/${x.n} réglages identiques`).join(" · ")
+        + ' <span class="hint">— exemples fournis avec les stations de base logicielles ; un opérateur en partage peu (vraies cellules : 10 à 30 %)</span>' : '<span class="hint">SIB2 non lu</span>'],
+      ["Autre émetteur de même PCI", (c.pci_twins || []).length ? c.pci_twins.map((t) => `trames décalées de ${String(t.dt_us).replace(".", ",")} µs, ${String(t.rel_db).replace(".", ",")} dB`).join(" · ")
+        : '<span class="hint">aucun (recherché jusqu\'à −20 dB, hors ±62 µs de la cellule)</span>'],
+      ["Appels de recherche", c.paging ? `${c.paging.records} appel(s) en ${String(c.paging.seconds).replace(".", ",")} s (${c.paging.s_tmsi} par identité temporaire, ${c.paging.imsi} par IMSI${c.paging.other ? ", " + c.paging.other + " autres" : ""})`
+        + ` <span class="hint">— ${c.paging.occasions} occasions lues (nB ${cellsEsc(c.paging.nB)}, cycle ${c.paging.T} trames) ; aucune identité n'est gardée</span>` : '<span class="hint">non lus (SIB2 inconnu)</span>'],
+      ["SIB1 brut (hex)", `<span class="bits">${cellsEsc(c.sib1_hex || "")}</span>`],
+    ];
+    for (const si of c.si || []) {
+      const m = si.message || {}, roles = m.roles || {};
+      const sibs = (m.sibs && m.sibs.length ? m.sibs : si.scheduled_sibs).map((x) => `SIB${x}${roles[x] ? ` <span class="hint">(${cellsEsc(roles[x])})</span>` : ""}`).join(", ");
+      const more = m.list_complete === false ? ` <span class="hint">+ ${m.n_sibs - m.sibs.length} autre(s) (contenu à décoder : installe pycrate)</span>` : "";
+      rows.push([`Message SI n° ${si.index + 1}<br><span class="hint">toutes les ${si.period_frames * 10} ms</span>`,
+        si.status === "lu" ? `${sibs}${more}${this.sibHtml(m.content)}<br><span class="bits hint">${cellsEsc(si.hex)}</span>`
+          : `<span class="hint">${cellsEsc(si.status)} (${si.windows} fenêtre(s), ${si.attempts} sous-trame(s) essayée(s))</span> — prévu : ${si.scheduled_sibs.map((x) => "SIB" + x).join(", ")}`]);
+    }
+    if (c.si_error) rows.push(["Autres SIB", `<span class="hint">${cellsEsc(c.si_error)}</span>`]);
+    return `<table class="dx-table">${rows.map(([k, v]) => `<tr><td><b>${k}</b></td><td>${v}</td></tr>`).join("")}</table>`;
+  },
+  // Écart de l'horloge de la cellule à la dérive du HackRF (mesure fine sur le CRS)
+  clockHtml(c) {
+    if (c.clock_dev_ppm == null) return '<span class="hint">non mesurée (recherche antérieure, ou cellule trop faible)</span>';
+    const fr = (v, d) => (v > 0 ? "+" : "") + v.toFixed(d).replace(".", ",");
+    const a = Math.abs(c.clock_dev_ppm);
+    const st = a <= 0.05 ? '<span class="ok">✓ conforme (norme ±0,05 ppm)</span>'
+      : a <= 0.1 ? '<span class="lv-faible">à la limite</span>' : '<span class="lv-moyen">hors tolérance</span>';
+    const chk = { "confirmée": "confirmé par une 2e capture décalée", "non confirmée": `non retrouvé à la 2e capture (${c.clock_recheck_ppm != null ? fr(c.clock_recheck_ppm, 3) + " ppm" : "—"})`,
+      "absente": "absente de la 2e capture décalée : fantôme du récepteur", "sans mesure": "2e capture sans mesure" }[c.clock_check];
+    return `${fr(c.clock_dev_ppm, 4)} ppm (${fr(c.clock_dev_hz, 0)} Hz) par rapport à la dérive du HackRF · ${st}${chk ? " · " + chk : ""}
+      <span class="hint">(${(c.clock || []).length} mesure(s))</span>`;
+  },
+  // Balises 2G (GSM) : détectées en 1re passe, lues (SCH, messages système, paging) sur une capture de 2 s
+  gsmHtml(d) {
+    const g = d.gsm;
+    if (!g || !(g.carriers || []).length) return "";
+    const F = this.opFilter, fr = (v) => String(v).replace(".", ",");
+    const rows = g.carriers.filter((c) => !F || ((c.cell || {}).operator || ((c.cell || {}).mcc ? `${c.cell.mcc}-${c.cell.mnc}` : this.UNKNOWN)) === F);
+    if (!rows.length) return "";
+    let h = `<h3 style="margin-top:12px">📡 Balises 2G (GSM) <span class="hint">(${rows.length})</span></h3>
+      <table class="lte"><thead><tr><th>Fréquence</th><th>Opérateur</th><th>LAC</th><th>Cellule</th><th>BSIC</th><th>Messages lus</th>
+      <th>Resélection</th><th>Voisines</th><th>Paging</th><th>Horloge</th></tr></thead><tbody>`;
+    for (const c of rows) {
+      const x = c.cell || {}, cc = x.ccch || {};
+      const op = x.mcc ? `${x.operator ? `<b>${cellsEsc(x.operator)}</b><br>` : ""}<span class="hint">PLMN ${cellsEsc(x.mcc)}-${cellsEsc(x.mnc)}</span>` : '<span class="hint">non lu</span>';
+      const pg = cc.decoded ? `${fr((cc.paging_ids / Math.max(cc.seconds || 1, 0.1)).toFixed(1))} /s<br><span class="hint">${cc.tmsi} TMSI, ${cc.imsi} IMSI · ${cc.decoded}/${cc.blocks} blocs</span>` : '<span class="hint">—</span>';
+      const nb = x.neighbours ? `${x.neighbours.length}${x.ba_ext && !x.neighbours.length ? ' <span class="hint">(suite non lue)</span>' : ""}` : "—";
+      const cro = x.cell_reselect_offset_db != null ? `CRO ${x.cell_reselect_offset_db} dB<br><span class="hint">accès ≥ ${x.rxlev_access_min_dbm} dBm</span>` : (x.rxlev_access_min_dbm != null ? `<span class="hint">accès ≥ ${x.rxlev_access_min_dbm} dBm</span>` : "—");
+      const clk = c.clock_dev_ppm != null ? `${c.clock_dev_ppm > 0 ? "+" : ""}${fr(c.clock_dev_ppm.toFixed(2))} ppm` : "—";
+      h += `<tr><td>${fr(c.f_mhz.toFixed(1))} MHz<br><span class="hint">ARFCN ${c.arfcn} · ${cellsEsc(c.band)}</span></td><td>${op}</td>
+        <td>${x.lac ?? "—"}</td><td>${x.cell_id ?? "—"}</td><td>${x.bsic ?? "—"}</td>
+        <td>${(x.si || []).map(cellsEsc).join(", ") || (c.cell_error ? `<span class="hint">${cellsEsc(c.cell_error)}</span>` : '<span class="hint">aucun (trop faible ?)</span>')}</td>
+        <td>${cro}</td><td>${nb}</td><td>${pg}</td><td>${clk}</td></tr>`;
+    }
+    return h + `</tbody></table><p class="hint">Lues sur une capture de 2 s (un cycle des messages système). LAC et identité de cellule localisent la station, comme le TAC et l'ECI : à ne pas publier. Les appels de recherche sont comptés, jamais identifiés.</p>`;
+  },
+  // 5G n78 : blocs occupés (balayage), puis blocs de synchronisation (SSB) lus sur des captures de 45 ms
+  nrHtml(d) {
+    if (!d.nr) return "";
+    const fr = (v) => String(v).replace(".", ",");
+    let h = `<h3 style="margin-top:12px">📶 5G 3,5 GHz (n78)</h3><p style="margin:6px 0"><span title="Puissance moyenne : la nuit, une cellule peu chargée peut ne rien montrer ici et être lue quand même par ses SSB">Blocs occupés</span> : ${d.nr.length ? d.nr.map(([a, b, m]) => `<span class="tag">${fr(a)}–${fr(b)} MHz +${fr(m)} dB</span>`).join(" ") : '<span class="hint">aucun</span>'}</p>`;
+    const S = d.nr_ssb;
+    if (!S) return h + (d.nr.length ? '<p class="hint">Blocs de synchronisation non lus (recherche antérieure à leur décodage).</p>' : "");
+    if (!S.length) return h + '<p class="hint">Aucun bloc de synchronisation (SSB) trouvé entre 3400 et 3800 MHz.</p>';
+    const F = this.opFilter, rows = S.filter((e) => !F || (e.operator || this.UNKNOWN) === F);
+    if (!rows.length) return h + `<p class="hint">Aucun bloc de synchronisation (SSB) de ${cellsEsc(F)}.</p>`;
+    const fromSib = (e) => (e.operator_source || "").startsWith("SIB1");
+    const opCell = (e) => e.operator === undefined ? "—" : e.operator
+      ? `<b>${cellsEsc(e.operator)}</b><br>${fromSib(e) ? `<span class="hint" title="Lu dans le SIB1 5G (PLMN), diffusé par la cellule">d'après le SIB1</span>${e.operator_freq && e.operator_freq !== e.operator ? `<br><span class="warnc" title="Bloc de fréquences attribué par l'Arcep à un autre opérateur">bloc de ${cellsEsc(e.operator_freq)} !</span>` : ""}` : `<span class="hint" title="Le SSB ne porte pas l'opérateur : il est déduit du bloc de fréquences que l'Arcep lui a attribué (3490–3800 MHz) ; le SIB1 n'a pas pu être lu">d'après la fréquence${(e.operator_source || "").includes("supposée") ? " (France supposée)" : ""}</span>`}${e.operator_nsa ? '<br><span class="tag" title="Les cellules 4G de cet opérateur annoncent la 5G NSA (SIB2)">4G : 5G NSA ✓</span>' : ""}${(e.operator_sa_mhz || []).length ? '<br><span class="tag" title="Porteuse 5G autonome annoncée par la 4G de cet opérateur (SIB24)">SIB24 ✓</span>' : ""}`
+      : '<span class="hint">hors des blocs attribués</span>';
+    h += `<table class="lte"><thead><tr><th>SSB</th><th>Opérateur</th><th>Cellule (PCI)</th><th>Faisceaux</th><th>Période</th><th>RSB</th><th>MIB</th></tr></thead><tbody>`;
+    for (const e of rows) {
+      const f = `${fr(e.ss_ref_mhz.toFixed(2))} MHz<br><span class="hint">GSCN ${e.gscn}</span>`;
+      const per = e.period_ms != null ? `${fr(e.period_ms)} ms` : "—";
+      if (!e.cells.length) {
+        h += `<tr><td>${f}</td><td>${opCell(e)}</td><td colspan="2"><span class="hint">plusieurs cellules synchronisées se superposent : signal attesté, identité illisible</span></td>
+          <td>${per}</td><td>—</td><td>—</td></tr>`;
+        continue;
+      }
+      for (const c of e.cells) {
+        const m = c.mib;
+        const mib = m ? `trame ${m.sfn}${m.cell_barred ? ' · <span class="warnc">barrée</span>' : ""}<br><span class="hint">CORESET#0 ${m.coreset0}, espace ${m.search_space0}, k<sub>SSB</sub> ${m.k_ssb}${c.mib_combined ? ` · ${c.mib_combined} faisceaux combinés` : ""}</span>`
+          : '<span class="hint">non lu</span>';
+        h += `<tr><td>${f}</td><td>${opCell(e)}</td><td>${c.pci}</td><td>${c.ssb_indices.join(", ")}<br><span class="hint">${e.beams} par salve</span></td>
+          <td>${per}</td><td>${fr(c.snr_db)} dB</td><td>${mib}</td></tr>`;
+        const sr = c.sib1_read;
+        if (sr) h += `<tr><td></td><td colspan="6">${this.nrSib1Html(c, sr)}</td></tr>`;
+      }
+    }
+    return h + `</tbody></table><p class="hint">Le SSB ne porte ni opérateur ni identité : ils sont lus dans le SIB1 5G (PDCCH puis PDSCH, capture centrée de 0,36 s). Faute de SIB1, l'opérateur est déduit du bloc de fréquences attribué par l'Arcep (SFR 3490–3570, Bouygues Telecom 3570–3640, Free 3640–3710, Orange 3710–3800 MHz), valable en métropole. Zone (TAC) et identité (NCI) localisent la station : à ne pas publier. En 5G NSA, le téléphone est d'abord accroché à la 4G.</p>`;
+  },
+  // Contenu du SIB1 5G d'une cellule (ou raison de l'échec)
+  nrSib1Html(c, sr) {
+    const fr = (v) => String(v).replace(".", ",");
+    if (!sr.ok) return `<span class="hint">SIB1 non lu : ${cellsEsc(sr.why || "?")}${sr.pdcch ? ` (${sr.pdcch} annonce(s) PDCCH lue(s))` : ""}</span>`;
+    const s = c.sib1 || {}, li = [];
+    const pl = (s.plmn || []).map((p) => `${cellsEsc(p.mcc)}-${cellsEsc(p.mnc)}${p.operator ? " " + cellsEsc(p.operator) : ""}${p.reserved ? " (réservée)" : ""}`);
+    if (pl.length) li.push(`<b>PLMN</b> ${pl.join(" · ")}`);
+    const p0 = (s.plmn || [])[0];
+    if (p0 && p0.tac != null) li.push(`TAC ${p0.tac} · NCI ${p0.nci}`);
+    if (sr.carrier_mhz) li.push(`porteuse ${fr(sr.carrier_mhz[0])}–${fr(sr.carrier_mhz[1])} MHz (${fr(Math.round((sr.carrier_mhz[1] - sr.carrier_mhz[0]) * 10) / 10)} MHz, ${s.carrier_prb} RB)`);
+    if (s.tdd) li.push(`TDD ${cellsEsc(s.tdd.period).replace("ms", "")} ms : ${s.tdd.dl_slots} créneaux descendants, ${s.tdd.ul_slots} montants`);
+    if (s.ssb_power_dbm != null) li.push(`SSB ${s.ssb_power_dbm} dBm${s.ssb_beams ? `, ${s.ssb_beams} faisceaux` : ""}`);
+    if (s.q_rxlevmin_dbm != null) li.push(`accès ≥ ${s.q_rxlevmin_dbm} dBm`);
+    if ((s.sibs || []).length) li.push(`SIB ${s.sibs.join(", ")} annoncés`);
+    return `📜 <b>SIB1</b> : ${li.join(" · ")} <span class="hint">(RSB du PDSCH ${fr(sr.pdsch_snr_db)} dB, MCS ${sr.mcs}, ${sr.tbs} bits${sr.combined > 1 ? `, ${sr.combined} répétitions combinées` : ""})</span>`;
+  },
+  vigieOf(c, v) {
+    if (!v || !v.cells) return null;
+    return v.cells.find((x) => x.f_mhz === Math.round(c.f_dl_hz / 1e5) / 10 && x.pci === c.pci) || null;
+  },
+  // Vigie : signes de fausse antenne relais, comparés à la référence (recherches plus anciennes)
+  vigieHtml(d) {
+    const v = d.vigie;
+    if (!v) return "";
+    if (v.error) return `<p class="hint">🛡️ Vigie indisponible : ${cellsEsc(v.error)}</p>`;
+    const F = this.opFilter, lvName = { fort: "signes forts", moyen: "signes moyens", faible: "signes faibles" };
+    const flagged = v.cells.filter((c) => (!F || c.operator === F) && c.verdict !== "info");
+    const infos = v.cells.filter((c) => (!F || c.operator === F) && c.verdict === "info");
+    const glob = v.global_findings || [];
+    const gWorst = ["fort", "moyen", "faible"].find((l) => glob.some((g) => g.level === l));
+    const worst = ["fort", "moyen", "faible"].find((l) => flagged.some((c) => c.verdict === l) || gWorst === l);
+    const fmt = (t) => new Date(t * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+    const ref = v.reference || {};
+    const li = (x) => `<li><span class="lv-${x.level}">${x.level}</span> — ${cellsEsc(x.text)}</li>`;
+    let h = `<div class="cl-vigie lvb-${worst || "ok"}"><h3>🛡️ Vigie <span class="hint">(fausses antennes relais, « IMSI catchers »)</span>
+      ${worst ? `<span class="tag lv-${worst}">${lvName[worst]}</span>` : '<span class="tag ok">rien d\'anormal</span>'}</h3>
+      <p class="hint">Référence : ${ref.n_searches ? `${ref.n_searches} recherche(s) plus ancienne(s), du ${fmt(ref.first)} au ${fmt(ref.last)}, ${ref.n_cells} cellules` : "aucune recherche plus ancienne : seules les règles sans référence s'appliquent (PLMN de test, 2G annoncée…). Refais des recherches à des jours et heures différents."}
+      · ${v.n_cells} cellule(s) confirmée(s) examinée(s).</p>`;
+    if (flagged.length) h += flagged.map((c) => `<div class="cl-vg-cell"><b>${c.f_mhz.toFixed(1)} MHz</b> ${cellsEsc(c.band)} · ${cellsEsc(c.operator)} · PCI ${c.pci ?? "—"} <span class="tag lv-${c.verdict}">${c.verdict}</span>
+      <ul>${c.findings.map(li).join("")}</ul></div>`).join("");
+    const gl = glob.filter((g) => g.level !== "info"), gi = glob.filter((g) => g.level === "info");
+    if (gl.length) h += `<ul>${gl.map(li).join("")}</ul>`;
+    if (gi.length || infos.length) {
+      h += `<details><summary class="hint">Informations (${gi.length + infos.length})</summary><ul>${gi.map(li).join("")}${infos.map((c) => c.findings.map((x) => `<li><span class="lv-info">info</span> — ${c.f_mhz.toFixed(1)} MHz ${cellsEsc(c.operator)} : ${cellsEsc(x.text)}</li>`).join("")).join("")}</ul></details>`;
+    }
+    h += `<p class="hint">Réception seule : la vigie juge ce que les antennes diffusent (identité, zone, configuration, balises 2G), pas ce qu'une antenne fait à un téléphone. Aucun signe n'est une preuve (nouvelle antenne, travaux) ; un intercepteur ne tourne souvent que quelques minutes, d'où l'intérêt de recherches régulières. Deux signes moyens comptent comme un fort.</p></div>`;
+    return h;
+  },
+  sibContent(c) {
+    const out = {};
+    for (const si of c.si || []) Object.assign(out, (si.message || {}).content || {});
+    return out;
+  },
+  // Contenu lisible d'un message SI (pycrate). Les PCI des voisines ne sont pas transmis : seulement leur nombre.
+  sibHtml(content) {
+    if (!content) return "";
+    const f = (x) => (x == null ? "?" : String(x).replace(".", ","));
+    const pr = (p) => (p != null ? ` <span class="hint">prio ${p}</span>` : "");
+    const li = [];
+    for (const [k, v] of Object.entries(content)) {
+      if (k === "2") li.push(`<b>SIB2</b> : signal de référence ${f(v.rs_power_dbm)} dBm par sous-porteuse${v.ul ? ` ; montant ${f(v.ul.f_mhz)} MHz${v.ul_bw_mhz ? " (" + f(v.ul_bw_mhz) + " MHz)" : ""}` : " ; montant : écart duplex standard"}
+        ; 5G NSA ${v.nr_nsa ? '<span class="ok">oui</span>' : "non"}${v.barring ? ` ; restrictions d'accès : ${Object.entries(v.barring).map(([a, b]) => a === "urgences" ? (b ? "urgences bloquées" : "urgences libres") : `${a} ${cellsEsc(b)}`).join(", ")}` : " ; pas de restriction d'accès"}${v.volte_skip ? " (exemptions VoLTE/SMS)" : ""}${v.mbsfn ? " ; MBSFN (diffusion)" : ""}`);
+      else if (k === "3") li.push(`<b>SIB3</b> : priorité de cette porteuse ${f(v.priority)} (0–7, la plus haute est préférée en veille) ; niveau minimal ${f(v.q_rxlevmin_dbm)} dBm ; mesure les voisines sous ${f(v.s_intra_search_db)} dB${v.t_reselection_s != null ? ` ; changement après ${v.t_reselection_s} s` : ""}`);
+      else if (k === "4") li.push(`<b>SIB4</b> : ${v.n_neighbors} voisine(s) sur la même fréquence listée(s)${v.n_excluded ? `, ${v.n_excluded} exclue(s)` : ""} <span class="hint">(identifiants non affichés)</span>`);
+      else if (k === "5") li.push(`<b>SIB5</b> : autres porteuses 4G : ${v.carriers.map((x) => `${f(x.f_mhz)} MHz${x.band ? " B" + x.band : ""}${pr(x.priority)}`).join(" · ") || "aucune"}`);
+      else if (k === "6") li.push(`<b>SIB6</b> : 3G (UMTS) : ${v.utra_fdd.map((x) => `${f(x.f_mhz)} MHz${x.name ? " " + cellsEsc(x.name) : ""}${pr(x.priority)}`).join(" · ") || "aucune"}`);
+      else if (k === "7") li.push(`<b>SIB7</b> : 2G (GSM) : ${v.geran.map((x) => `${f(x.f_mhz)} MHz (${x.band})${x.following ? ` + ${x.following}` : ""}${pr(x.priority)}`).join(" · ")}`);
+      else if (k === "24") li.push(`<b>SIB24</b> : 5G autonome (SA) : ${v.nr.map((x) => `${f(x.f_mhz)} MHz${pr(x.priority)}`).join(" · ")}`);
+      else if (k === "12") li.push(`<b>SIB12</b> : <span class="warnc">alerte FR-Alert (CMAS) diffusée</span>, segment ${v.segment}`);
+      else if (k === "10" || k === "11") li.push(`<b>SIB${k}</b> : <span class="warnc">alerte ETWS diffusée</span>`);
+      else li.push(`<b>SIB${cellsEsc(k)}</b> <span class="hint">(contenu non résumé)</span>`);
+    }
+    return li.length ? `<ul class="cl-sib">${li.map((x) => `<li>${x}</li>`).join("")}</ul>` : "";
+  },
+  // Ce que les cellules lues annoncent, par opérateur (SIB2, 5, 6, 7, 24) + résultat de la recherche ciblée
+  announcedHtml(d) {
+    const a = d.announced || {};
+    if (!a.operators || !a.operators.length) {
+      return d.pycrate === false && d.cells.some((c) => (c.si || []).some((s) => s.hex))
+        ? '<p class="hint">Le contenu des SIB 2 et suivants demande le décodeur ASN.1 <b>pycrate</b> : <code>.venv/bin/pip install pycrate</code>, puis relance le serveur.</p>' : "";
+    }
+    const f = (x) => String(x).replace(".", ","), F = this.opFilter;
+    const shownOps = a.operators.filter((o) => !F || o.operator === F);
+    if (!shownOps.length) return "";
+    let h = `<h3 style="margin-top:12px">📣 Ce que le réseau annonce <span class="hint">(SIB 2 à 24 des cellules lues)</span></h3><div class="cl-ops">`;
+    for (const o of shownOps) {
+      const car = o.carriers.map((x) => `<span class="tag ${x.found ? "" : "warnc"}" title="${x.found ? "reçue" + (x.snr_db != null ? ", RSB " + x.snr_db + " dB" : "") : "annoncée mais pas trouvée"}${x.priority != null ? " · priorité " + x.priority : ""}${x.meas_bw_mhz ? " · mesure sur " + x.meas_bw_mhz + " MHz" : ""}">${x.found ? "✓" : "✗"} ${f(x.f_mhz)}${x.band ? " B" + x.band : ""}${x.priority != null ? " · p" + x.priority : ""}</span>`).join(" ");
+      const lines = [`4G : ${car || "—"}`,
+        `5G : ${o.nr_nsa === true ? '<span class="ok">NSA (accrochée à la 4G)</span>' : o.nr_nsa === false ? "non annoncée" : "?"}${o.nr.length ? " · SA " + o.nr.map((x) => f(x.f_mhz) + " MHz").join(", ") : ""}`,
+        `3G : ${o.utra.length ? o.utra.map((x) => `${f(x.f_mhz)} MHz`).join(", ") : "non annoncée"}`,
+        `2G : ${o.geran.length ? o.geran.map((x) => `${f(x.f_mhz)} MHz`).join(", ") : "non annoncée"}`];
+      if (o.alerts.length) lines.push(`<span class="warnc">⚠ ${o.alerts.join(", ")}</span>`);
+      h += `<div class="cl-op"><b>${cellsEsc(o.operator)}</b><br>${lines.map((x) => `<span class="hint">${x}</span>`).join("<br>")}</div>`;
+    }
+    h += "</div>";
+    const targeted = (d.targeted || []).filter((t) => !F || t.operators.includes(F));
+    if (targeted.length) {
+      h += `<p style="margin:6px 0">🎯 Recherche ciblée : ${targeted.map((t) => `<span class="tag ${t.found ? "" : "warnc"}">${f(t.f_mhz)} MHz (${t.operators.map(cellsEsc).join(", ")}) : ${t.found ? "trouvée ✓" : "pas reçue"}</span>`).join(" ")}</p>`;
+    } else if (!(d.targeted || []).length && a.missing && a.missing.length) {
+      h += `<p class="hint">${a.missing.length} porteuse(s) annoncée(s) pas trouvée(s) (✗) : coche « Chercher ensuite les porteuses annoncées » pour une capture ciblée plus sensible.</p>`;
+    }
+    h += `<p class="hint">✓ reçue ici · ✗ annoncée mais pas trouvée : l'opérateur la configure, mais elle n'est pas émise par les sites que tu reçois, ou trop faible ici (une même liste sert souvent à toute une région). « p » = priorité de resélection (0–7) : en veille, le téléphone préfère la plus haute quand elle est assez forte.</p>`;
+    return h;
+  },
+  bind(box) {
+    $$("button[data-cl]", box).forEach((b) => (b.onclick = () => {
+      const r = $(`tr[data-cld="${b.dataset.cl}"]`, box);
+      r.hidden = !r.hidden;
+    }));
+  },
+  help() {
+    return `<p class="hint" style="font-size:13px;margin-top:10px">💡 <b>PCI</b> : identifiant physique (0–503), réutilisé de loin en loin ; il se lit dans les signaux de synchronisation.
+      <b>EARFCN</b> : numéro de canal de la porteuse. <b>TAC</b> : zone de suivi (groupe de stations où un téléphone en veille peut bouger sans se signaler).
+      <b>ECI</b> : identité unique de la cellule chez l'opérateur = n° de station (eNB) × 256 + n° de secteur. <b>Antennes</b> : 2 ou 4 = diversité d'émission.
+      <b>Signal</b> : puissance du signal de référence (relative au maximum du HackRF) et rapport signal/bruit mesurés.
+      Un SIB1 « illisible » sur une porteuse où deux cellules du même site arrivent à niveau égal est normal : leurs données se superposent (déplace l'antenne).<br>
+      ⚠️ TAC + ECI permettent de retrouver l'emplacement exact des antennes sur les cartes publiques, donc à peu près le tien : ne les publie pas.</p>`;
+  },
+};
+
+// Veille : recherches relancées à intervalle régulier, jugées par la vigie (journal + alertes)
+const Veille = {
+  st: null,
+  init() {
+    $("#vl-start").onclick = () => this.start();
+    $("#vl-stop").onclick = () => this.stop();
+    $("#vl-now").onclick = async () => this.show(await api("/api/veille/now", { method: "POST" }));
+    WS.on("veille", (m) => this.show(m));
+    WS.on("veille_round", () => this.load());
+    WS.on("veille_alert", (m) => this.alert(m));
+    this.load();
+    setInterval(() => this.st && this.st.running && this.showStatus(this.st), 15000);
+  },
+  async start() {
+    const bands = $$("#cl-bands input").filter((c) => c.checked).map((c) => c.dataset.band);
+    if (!bands.length) return toast("Choisis au moins une bande.", true);
+    if (window.Notification && Notification.permission === "default") Notification.requestPermission();
+    const body = { interval_min: +$("#vl-int").value, bands, targeted: $("#vl-tgt").checked,
+      antenna: Antennas.cur() ? Antennas.byId(Antennas.cur()).name : "", rf_filter: Antennas.fmFilter() ? "coupe-bande FM 88–108 MHz" : "" };
+    this.show(await api("/api/veille/start", { method: "POST", body }));
+    toast("Veille démarrée : premier tour tout de suite.");
+  },
+  async stop() { this.show(await api("/api/veille/stop", { method: "POST" })); },
+  async load() {
+    const d = await api("/api/veille").catch(() => null);
+    if (!d) return;
+    this.show(d.status);
+    this.journal(d.journal);
+  },
+  show(st) {
+    this.st = st;
+    $("#vl-start").disabled = !!st.running;
+    $("#vl-stop").disabled = !st.running;
+    $("#vl-now").disabled = !st.running;
+    this.showStatus(st);
+  },
+  showStatus(st) {
+    let t = st.running ? `<b>en marche</b> · ${st.rounds} tour(s) · ${cellsEsc(st.message || "")}` : "arrêtée";
+    if (st.running && st.next_at) {
+      const s = Math.max(0, Math.round(st.next_at - Date.now() / 1000));
+      t += ` · prochain tour ${s > 0 ? `dans ${Math.floor(s / 60)} min ${s % 60} s` : "maintenant"}`;
+    }
+    $("#vl-status").innerHTML = t;
+  },
+  journal(rows) {
+    $("#vl-card").hidden = !rows.length;
+    if (!rows.length) return;
+    const tm = (t) => new Date(t * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
+    const lv = (v) => v && v !== "info" ? `<span class="tag lv-${v}">${v}</span>` : '<span class="tag ok">rien</span>';
+    const cl = (xs) => xs.map((c) => `${c.f_mhz.toFixed(1)} ${cellsEsc(c.operator)}`).join(", ");
+    let h = `<table><thead><tr><th>Heure</th><th>Vigie</th><th>Cellules</th><th>Signes</th><th>Apparues</th><th>Disparues</th></tr></thead><tbody>`;
+    for (const r of rows.slice(0, 100)) {
+      if (r.status !== "fait") {
+        h += `<tr><td>${tm(r.t)}</td><td colspan="5" class="hint">${cellsEsc(r.status)} : ${cellsEsc(r.reason || "")}</td></tr>`;
+        continue;
+      }
+      const signs = r.flagged.map((c) => `${c.f_mhz.toFixed(1)} ${cellsEsc(c.operator)} <span class="lv-${c.verdict}">${c.verdict}</span> <span class="hint">(${c.signs.map(cellsEsc).join(", ")})</span>`)
+        .concat(r.global_findings.map((g) => `<span class="lv-${g.level}">${g.level}</span> <span class="hint">${cellsEsc(g.code)}</span>`)).join("<br>");
+      h += `<tr class="vl-row" data-id="${cellsEsc(r.id)}" title="Ouvrir cette recherche"><td>${tm(r.t)}${r.stopped ? ' <span class="hint">(interrompue)</span>' : ""}</td><td>${lv(r.verdict)}</td>
+        <td class="num">${r.n_cells ?? "—"}</td><td>${signs || "—"}</td><td>${cl(r.appeared) || "—"}</td><td>${cl(r.gone) || "—"}</td></tr>`;
+    }
+    $("#vl-journal").innerHTML = h + `</tbody></table><p class="hint">Clic sur une ligne : ouvre la recherche. Une cellule qui apparaît puis disparaît d'un tour à l'autre mérite un coup d'œil (une vraie peut aussi être trop faible pour être vue à chaque tour).</p>`;
+    $$(".vl-row", $("#vl-journal")).forEach((tr) => (tr.onclick = () => { $("#cl-list").value = tr.dataset.id; Cells.show(tr.dataset.id); }));
+  },
+  alert(m) {
+    const what = m.flagged.filter((c) => ["moyen", "fort"].includes(c.verdict)).map((c) => `${c.f_mhz.toFixed(1)} MHz ${c.operator} (${c.verdict})`)
+      .concat(m.global_findings.filter((g) => ["moyen", "fort"].includes(g.level)).map((g) => g.text.slice(0, 80)));
+    const msg = `🛡️ Vigie : signes ${m.verdict}s — ${what.join(" ; ")}`;
+    toast(msg, true);
+    if (window.Notification && Notification.permission === "granted") new Notification("HackRF Lab — vigie", { body: msg });
+  },
+};
+function cellsEsc(v) { return String(v ?? "").replace(/[<>&"]/g, ""); }

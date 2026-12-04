@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+numpy
+scipy
+python-multipart
+anthropic
+cryptography
+pycrate  # décodage ASN.1 des SIB 2 et suivants (facultatif)

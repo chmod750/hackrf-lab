@@ -1,0 +1,19 @@
+# Environnement Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets et données personnelles (jamais dans le dépôt)
+.env
+zigbee_devices.json
+
+# Captures : volumineuses et personnelles ; seules les démos synthétiques sont versionnées
+captures/*
+!captures/20261121-202109-ab4d.*
+!captures/20261121-202109-f1fc.*
+!captures/20261121-224557-e6c2.*
+
+# Notes de travail locales (contexte, journal) : jamais publiées
+CONTEXT.md
+HISTORY.md

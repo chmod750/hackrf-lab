@@ -1,0 +1,414 @@
+"""Vigie (fausses antennes relais) et détecteur de balises GSM, sur des données synthétiques.
+
+Identités inventées (TAC, ECI, PCI) ; les codes opérateurs (208-xx) sont publics. Fréquences quelconques."""
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+
+from hackrf_lab import cells, gsm, lte as L, lte_rrc, lte_tx as T, vigie
+from tests.test_lte import to_capture
+
+FS = 20e6
+
+
+# ------------------------------------------------------------------ détecteur GSM (FCCH)
+
+def test_fcch_found_in_noise_and_lte_like_signal():
+    fc = 942.5e6
+    x = gsm.synth_bcch(FS, 0.25, 943.0e6 - fc, snr_db=10)
+    rng = np.random.default_rng(1)
+    n = len(x)
+    t = np.arange(n) / FS
+    y = 0.05 * x + 0.02 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))     # balise faible
+    y += 0.05 * np.exp(2j * np.pi * (951.2e6 + gsm.TONE_HZ - fc) * t)               # raie permanente : écartée
+    r = gsm.detect_fcch(y.astype(np.complex64), FS, fc)
+    assert [(g["arfcn"], g["f_mhz"], g["band"]) for g in r] == [(40, 943.0, "GSM 900")]
+    assert r[0]["hits"] >= 4
+
+
+def test_fcch_rejects_noise_and_random_tone_bursts():
+    rng = np.random.default_rng(2)
+    n = int(FS * 0.25)
+    t = np.arange(n) / FS
+    y = 0.02 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))
+    assert gsm.detect_fcch(y.astype(np.complex64), FS, 942.5e6) == []
+    # salves de ton à la bonne fréquence mais à des instants quelconques (pas le rythme de la multitrame)
+    for t0 in rng.uniform(0.0, 0.24, 8):
+        a, b = int(t0 * FS), int((t0 + 0.577e-3) * FS)
+        y[a:b] += 0.5 * np.exp(2j * np.pi * (943.0e6 + gsm.TONE_HZ - 942.5e6) * t[a:b])
+    assert gsm.detect_fcch(y.astype(np.complex64), FS, 942.5e6) == []
+
+
+def test_gsm_channels():
+    ch = {a: f for a, f, _ in gsm.channels(925e6, 960e6)}
+    assert ch[975] == 925.2 and ch[1] == 935.2 and ch[124] == 959.8
+    assert {a: f for a, f, _ in gsm.channels(1805e6, 1880e6)}[512] == 1805.2
+
+
+# ------------------------------------------------------------------ règles de la vigie
+
+def _cell(f, pci, mnc="15", tac=100, eci=None, ports=2, bw=10, snr=8.0, prio=5, sib5=(), sib7=False, nsa=True,
+          sched=(3, 5), band="B3"):
+    content = {"2": {"nr_nsa": nsa, "volte_skip": True}, "3": {"priority": prio},
+               "5": {"carriers": [{"f_mhz": a, "priority": p} for a, p in sib5]}}
+    if sib7:
+        content["7"] = {"geran": [{"f_mhz": 935.2, "arfcn": 1}]}
+    return {"f_dl_hz": f * 1e6, "pci": pci, "confirmed": True, "snr_db": snr, "band_tag": band,
+            "mib": {"ports": ports, "bw_mhz": bw},
+            "sib1": {"plmn": [{"mcc": "208", "mnc": mnc}], "tac": tac, "cell_identity": eci if eci is not None else pci * 7,
+                     "q_rxlevmin_dbm": -126, "scheduling": [{"sibs": [2]}, {"sibs": list(sched)}]},
+            "si": [{"status": "lu", "message": {"content": content}}]}
+
+
+def _normal(fsx=(1810.0, 1830.0, 1850.0)):
+    """Trois cellules Free ordinaires, qui s'annoncent les unes les autres (SIB5)."""
+    out = []
+    for i, f in enumerate(fsx):
+        out.append(_cell(f, 10 + i, sib5=[(g, 5) for g in fsx if g != f]))
+    out.append(_cell(1860.0, 40, mnc="10", tac=900))           # une cellule SFR
+    return out
+
+
+def _search(i, cells_, gsm_carriers=None, bands=("B3", "B8")):
+    r = {"id": f"2026010{i}-120000", "created": 1000.0 + i, "params": {"bands": list(bands)}, "cells": cells_}
+    if gsm_carriers is not None:
+        r["gsm"] = {"bands": ["B8"], "carriers": [{"arfcn": a, "f_mhz": 935 + 0.2 * a, "band": "GSM 900", "hits": 5,
+                                                  "snr_db": 20.0} for a in gsm_carriers]}
+    return r
+
+
+def test_vigie_quiet_on_known_network():
+    hist = [_search(i, _normal(), gsm_carriers=[40]) for i in range(3)]
+    cur = _search(5, _normal(), gsm_carriers=[40])
+    a = vigie.analyse(cur, hist + [cur])
+    assert a["reference"]["n_searches"] == 3
+    assert [c for c in a["cells"] if c["verdict"] != "info"] == []
+    assert {g["code"] for g in a["global_findings"]} == {"gsm_connue"}
+
+
+def test_vigie_flags_fake_cell():
+    hist = [_search(i, _normal(), gsm_carriers=[40]) for i in range(3)]
+    fake = _cell(1875.0, 99, tac=4242, ports=1, bw=5, snr=25.0, prio=7, sib7=True, nsa=False, sched=(3,))
+    cur = _search(5, _normal() + [fake], gsm_carriers=[40, 60])
+    a = vigie.analyse(cur, hist + [cur])
+    assert a["verdict"] == "fort"
+    (fc,) = [c for c in a["cells"] if c["pci"] == 99]
+    codes = {x["code"] for x in fc["findings"]}
+    assert {"sib7", "tac", "ports", "freq_inconnue", "bw", "sib_minimal", "signature_nsa", "fort_signal",
+            "nouvelle"} <= codes
+    assert fc["verdict"] == "fort"
+    assert {g["code"] for g in a["global_findings"]} == {"gsm_connue", "gsm_nouvelle"}
+    # textes sans identifiant de zone ni de cellule
+    assert "4242" not in json.dumps(a)
+    # les cellules ordinaires restent calmes
+    assert all(c["verdict"] == "info" for c in a["cells"] if c["pci"] != 99)
+
+
+def test_vigie_priority_and_other_operator_frequency():
+    hist = [_search(i, _normal()) for i in range(2)]
+    odd = _cell(1830.0, 11, prio=7, sib5=[(1810.0, 5), (1850.0, 5)])           # se met en tête
+    thief = _cell(1860.0, 77, mnc="15", tac=100)                                # Free sur une porteuse SFR
+    cur = _search(5, [c for c in _normal() if c["pci"] != 11] + [odd, thief])
+    a = vigie.analyse(cur, hist + [cur])
+    by = {c["pci"]: {x["code"] for x in c["findings"]} for c in a["cells"]}
+    assert "priorite" in by[11]
+    assert "freq_autre" in by[77]
+
+
+def test_vigie_test_plmn_without_reference():
+    c = _cell(1830.0, 5)
+    c["sib1"]["plmn"] = [{"mcc": "001", "mnc": "01"}]
+    a = vigie.analyse(_search(1, [c]), [])
+    assert a["verdict"] == "fort" and a["reference"]["n_searches"] == 0
+    assert a["cells"][0]["findings"][0]["code"] == "plmn_test"
+    assert {g["code"] for g in a["global_findings"]} == {"gsm_non_verifie"}
+
+
+def test_vigie_on_decoded_synthetic_fake_cell():
+    """Fausse cellule synthétique (1 antenne, PLMN de test 001-01), décodée par le récepteur LTE."""
+    enb = T.Enb(cell=321, n_rb=25, ports=1, sib1=T.sib1_bytes(mcc="001", mnc="01", tac=0x0101, cid=0x0ABCDEF, band=3))
+    x = to_capture(enb.frames(5, 4), 25, 10e6, 1.5e6, snr_db=18)
+    res = L.scan(x, 10e6, 1840e6)
+    for c in res["cells"]:
+        c["band_tag"] = "B3"
+    a = vigie.analyse({"id": "x", "created": 1.0, "params": {"bands": ["B3"]}, "cells": res["cells"]}, [])
+    (c,) = a["cells"]
+    assert c["pci"] == 321 and c["verdict"] == "fort"
+    assert "plmn_test" in {x["code"] for x in c["findings"]}
+
+
+# ------------------------------------------------------------------ recherche : balises GSM relevées en passant
+
+def test_survey_records_gsm_beacons(tmp_path, monkeypatch):
+    fc_seen = []
+
+    def fake_capture(self, path, fc, seconds, gain, amp):
+        fc_seen.append(fc)
+        x = gsm.synth_bcch(FS, 0.25, 943.0e6 - fc, snr_db=15) * 0.3
+        raw = np.empty(2 * len(x), np.int8)
+        raw[0::2] = np.clip(np.round(x.real * 127), -127, 127)
+        raw[1::2] = np.clip(np.round(x.imag * 127), -127, 127)
+        return raw, dict(lna=0, vga=0)
+
+    monkeypatch.setattr(cells.CellSurvey, "_capture_auto", fake_capture)
+    monkeypatch.setattr(L, "scan", lambda *a, **k: {"cells": [], "ppm": None})
+
+    class Hub:
+        def json(self, **kw):
+            pass
+
+    s = cells.CellSurvey(Hub(), tmp_path)
+    s.start(["B8"], nr=False)
+    s.thread.join(timeout=60)
+    assert s.state["error"] is None
+    d = json.loads(next(tmp_path.glob("*.json")).read_text())
+    assert d["gsm"]["bands"] == ["B8"]
+    assert [g["arfcn"] for g in d["gsm"]["carriers"]] == [40]
+
+
+# ------------------------------------------------------------------ horloge des émetteurs (sans référence ni PLMN)
+
+def test_fine_cfo_resolves_large_coarse_error():
+    enb = T.Enb(cell=101, n_rb=25, ports=2, sib1=T.sib1_bytes(mcc="001", mnc="01"))
+    x = to_capture(enb.frames(0, 12), 25, 10e6, 1.5e6, cfo=-1234.5, snr_db=10)
+    c = [c for c in L.scan(x[:500000], 10e6, 1840e6, x_full=x)["cells"] if c["confirmed"]][0]
+    for err in (0.0, 1500.0, -4000.0, 6000.0):     # estimation grossière fausse (cellules superposées)
+        d = dict(c, cfo_hz=c["cfo_hz"] + err, _sync=dict(c["_sync"], f_shift=c["_sync"]["f_shift"] + err))
+        r = L.fine_cfo(x, 10e6, d)
+        assert abs(d["cfo_hz"] + r["resid_hz"] - (-1234.5)) < 1.0
+
+
+def test_clock_outlier_found_in_one_capture():
+    """Trois cellules dans une capture de 20 MHz ; le HackRF est à −3 ppm ; l'une a 1 ppm d'écart en plus."""
+    fc = 1840e6
+    x = 0
+    for k, (cell, off, extra) in enumerate([(11, -6e6, 0.0), (22, 0.3e6, 0.0), (33, 6e6, 1.0)]):
+        enb = T.Enb(cell=cell, n_rb=25, ports=2, sib1=T.sib1_bytes(mcc="001", mnc="01"), seed=k + 1)
+        f = fc + off
+        x = x + to_capture(enb.frames(0, 4), 25, FS, off, cfo=(-3.0 + extra) * 1e-6 * f, snr_db=15, seed=k)
+    x = x.astype(np.complex64)
+    res = L.scan(x[:int(FS * 0.04)], FS, fc, ppm=-3.0, x_full=x)
+    conf = [c for c in res["cells"] if c["confirmed"]]
+    assert sorted(c["pci"] for c in conf) == [11, 22, 33]
+
+    class S:
+        _t0 = time.time()
+    for c in conf:
+        cells.CellSurvey._clock(S(), x, c, fc)
+    result = {"cells": conf}
+    ca = cells.clock_analysis(result)
+    assert ca and ca["n"] == 3
+    dev = {c["pci"]: c["clock_dev_ppm"] for c in conf}
+    assert abs(dev[11]) < 0.01 and abs(dev[22]) < 0.01 and abs(dev[33] - 1.0) < 0.01
+    a = vigie.analyse({"id": "x", "created": 1.0, "params": {"bands": ["B3"]}, "cells": conf}, [])
+    by = {c["pci"]: c for c in a["cells"]}
+    assert by[33]["findings"][0]["code"] == "horloge" and by[33]["findings"][0]["level"] == "moyen"   # pas revérifiée
+    assert 11 not in by or all(f["code"] != "horloge" for f in by[11]["findings"])
+
+
+def _clocked(pci, devs, f=1830.0, recheck=None, snr=8.0, ghost=False):
+    c = _cell(f, pci, snr=snr)
+    c["clock"] = [dict(t=t, ppm=-3.0 + 0.001 * t + d) for t, d in devs]
+    if recheck is not None:
+        c["clock"].append(dict(t=99.0, ppm=-3.0 + 0.099 + recheck, recheck=True))
+    if ghost:
+        c["ghost"] = True
+    return c
+
+
+def test_clock_verdicts_drift_recheck_and_ghost():
+    normal = [_clocked(i, [(t, 0.002 * ((i + t) % 3 - 1))], f=1810.0 + i) for i, t in enumerate(range(0, 60, 6))]
+    fake = _clocked(90, [(30, 1.2)], f=1875.0, recheck=1.19)          # confirmé par la 2e capture
+    flaky = _clocked(91, [(35, 0.4)], f=1876.0, recheck=0.0)          # pas retrouvé : mesure perturbée
+    ghost = _clocked(92, [(40, -5.5)], f=1877.0, ghost=True)
+    r = _search(5, normal + [fake, flaky, ghost])
+    ca = cells.clock_analysis(r)
+    assert ca["degree"] == 2 and ca["scatter_ppm"] < 0.01
+    assert fake["clock_check"] == "confirmée" and flaky["clock_check"] == "non confirmée"
+    a = vigie.analyse(r, [])
+    by = {c["pci"]: c for c in a["cells"]}
+    assert by[90]["verdict"] == "fort" and any(f["code"] == "horloge" for f in by[90]["findings"])
+    assert any(f["code"] == "horloge" and f["level"] == "faible" for f in by[91]["findings"])
+    assert by[92]["verdict"] == "info" and by[92]["findings"][0]["code"] == "fantome"
+    assert all(c["verdict"] == "info" for p, c in by.items() if p < 90)
+
+
+def test_recheck_marks_ghost(monkeypatch):
+    monkeypatch.setattr(cells.CellSurvey, "_capture_auto",
+                        lambda self, path, fc, seconds, gain, amp: (np.zeros(20000, np.int8), dict(lna=0, vga=0)))
+    monkeypatch.setattr(L, "scan", lambda *a, **k: {"cells": [], "ppm": None})
+    c = {"f_dl_hz": 952.0e6, "pci": 5, "confirmed": True, "clock": [dict(t=1.0, ppm=-8.5)]}
+    result = {"captures": [{"fc": 953.6e6}], "cells": [c]}
+    cells.CellSurvey._recheck(cells.CellSurvey(None, "/tmp"), result, Path("/tmp"), c, dict(lna=0, vga=0), False, -3.0)
+    assert c["ghost"] is True and c["clock_check"] == "absente"
+    assert abs(result["captures"][-1]["fc"] - 952.0e6) > 1e6
+
+
+# ------------------------------------------------------------------ fuite d'oscillateur, signature, paging, horloge GSM
+
+def test_dc_leak_seen_only_with_leak():
+    out = {}
+    for leak in (None, -35.0):
+        enb = T.Enb(cell=101, n_rb=25, ports=2, sib1=T.sib1_bytes(mcc="001", mnc="01"))
+        y = enb.frames(0, 6)
+        if leak is not None:
+            y = y + np.sqrt(np.mean(np.abs(y) ** 2) * 10 ** (leak / 10))       # raie au centre de la porteuse
+        x = to_capture(y, 25, 10e6, 1.5e6, cfo=300.0, snr_db=15)
+        c = [c for c in L.scan(x[:500000], 10e6, 1840e6, x_full=x)["cells"] if c["confirmed"]][0]
+        out[leak] = L.dc_leak(x, 10e6, c)["excess_db"]
+    assert out[None] < cells.DC_SUSPECT_DB <= out[-35.0]
+    c = _cell(1830.0, 5)
+    c["dc"] = [dict(fc=1825e6, excess_db=14.0, rel_db=-8.0), dict(fc=1835e6, excess_db=13.0, rel_db=-9.0)]
+    assert vigie.dc_findings(c)[0]["level"] == "fort"
+    c["dc"] = c["dc"][:1]
+    assert vigie.dc_findings(c)[0]["level"] == "moyen"
+
+
+def test_srsran_default_signature_recognised():
+    from tests.test_lte import _si_message, _sib2
+    name, v = _sib2(nsa=False)
+    rc = v["radioResourceConfigCommon"]
+    rc["rach-ConfigCommon"]["preambleInfo"]["numberOfRA-Preambles"] = "n52"
+    rc["rach-ConfigCommon"]["powerRampingParameters"] = {"powerRampingStep": "dB6",
+                                                         "preambleInitialReceivedTargetPower": "dBm-104"}
+    rc["rach-ConfigCommon"]["ra-SupervisionInfo"].update({"preambleTransMax": "n10", "mac-ContentionResolutionTimer": "sf64"})
+    rc["bcch-Config"]["modificationPeriodCoeff"] = "n16"
+    rc["pcch-Config"] = {"defaultPagingCycle": "rf32", "nB": "oneT"}
+    rc["prach-Config"].update({"rootSequenceIndex": 128})
+    rc["prach-Config"]["prach-ConfigInfo"].update({"prach-ConfigIndex": 3, "zeroCorrelationZoneConfig": 5, "prach-FreqOffset": 4})
+    rc["pdsch-ConfigCommon"]["referenceSignalPower"] = 0
+    rc["pucch-ConfigCommon"].update({"nRB-CQI": 1, "n1PUCCH-AN": 12})
+    rc["uplinkPowerControlCommon"].update({"p0-NominalPUSCH": -85, "alpha": "al07", "p0-NominalPUCCH": -107})
+    v["ue-TimersAndConstants"].update({"t300": "ms2000", "t301": "ms100", "t310": "ms200", "n310": "n1"})
+    m = lte_rrc.parse_si_full(_si_message([(name, v)]))
+    c = _cell(1830.0, 5)
+    c["si"] = [{"status": "lu", "message": m}]
+    same, n = vigie.signature_match(c)["srsRAN 4G"]
+    assert n >= 20 and same / n >= 0.9
+    assert vigie.signature_findings(c)[0]["level"] == "fort"
+    # un SIB2 d'opérateur ordinaire (celui des tests LTE) ne ressemble à aucun des deux exemples
+    c["si"] = [{"status": "lu", "message": lte_rrc.parse_si_full(_si_message([_sib2()]))}]
+    assert all(a / b < 0.5 for a, b in vigie.signature_match(c).values() if b)
+
+
+def test_paging_message_counts_and_occasions():
+    from pycrate_asn1dir import RRCLTE
+    m = RRCLTE.EUTRA_RRC_Definitions.PCCH_Message
+    m.set_val({"message": ("c1", ("paging", {"pagingRecordList": [
+        {"ue-Identity": ("s-TMSI", {"mmec": (0x12, 8), "m-TMSI": (0x01020304, 32)}), "cn-Domain": "ps"},
+        {"ue-Identity": ("imsi", [0, 0, 1, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0]), "cn-Domain": "cs"}]}))})
+    p = lte_rrc.parse_paging(m.to_uper())
+    assert p == {"records": 2, "s_tmsi": 1, "imsi": 1, "other": 0, "cs": 1, "si_modification": False, "etws": False}
+    assert L.paging_occasions("oneT", 32) == (1, (9,))
+    assert L.paging_occasions("quarterT", 32) == (4, (9,))
+    assert L.paging_occasions("fourT", 128) == (1, (0, 4, 5, 9))
+
+
+def test_paging_rules():
+    others = [dict(records=n, seconds=1.0) for n in (5, 12, 40)]
+    c = _cell(1830.0, 5, snr=12.0)
+    c["paging"] = dict(records=0, s_tmsi=0, imsi=0, seconds=1.0)
+    assert vigie.paging_findings(c, others)[0]["code"] == "paging_absent"
+    c["paging"] = dict(records=4, s_tmsi=1, imsi=3, seconds=1.0)
+    assert [f["code"] for f in vigie.paging_findings(c, others)] == ["paging_imsi"]
+    c["paging"] = dict(records=0, s_tmsi=0, imsi=0, seconds=1.0)
+    assert vigie.paging_findings(c, others[:1]) == []          # pas assez de cellules pour comparer
+
+
+def test_gsm_beacon_clock():
+    fc, f_rf = 942.5e6, 943.0e6
+    for ppm_true in (0.0, -3.0, 1.37):
+        x = gsm.synth_bcch(FS, 0.25, f_rf - fc + ppm_true * 1e-6 * (f_rf + gsm.TONE_HZ), snr_db=10)
+        (g,) = gsm.detect_fcch(x.astype(np.complex64), FS, fc, ppm=0.0)
+        assert abs(g["ppm"] - ppm_true) < 0.05
+    # écart à la dérive des cellules 4G → règle de la vigie
+    r = _search(5, [_clocked(i, [(t, 0.0)], f=1810.0 + i) for i, t in enumerate(range(0, 60, 6))], gsm_carriers=[40])
+    r["gsm"]["carriers"][0].update(ppm=-3.0 + 0.001 * 30 + 1.5, t=30.0, ppm_std=0.03)
+    cells.clock_analysis(r)
+    assert abs(r["gsm"]["carriers"][0]["clock_dev_ppm"] - 1.5) < 0.01
+    a = vigie.analyse(r, [])
+    assert any(g["code"] == "gsm_horloge" and g["level"] == "fort" for g in a["global_findings"])
+
+
+# ------------------------------------------------------------------ copies de cellule, zone isolée, veille
+
+def test_pci_twin_found_and_not_confused():
+    fs = 10e6
+
+    def cell(pci, seed, sfn, delay, cfo, scale=1.0):
+        enb = T.Enb(cell=pci, n_rb=25, ports=2, sib1=T.sib1_bytes(mcc="001", mnc="01"), seed=seed)
+        return scale * to_capture(enb.frames(sfn, 6), 25, fs, 1.5e6, cfo=cfo, snr_db=20, delay_s=delay, seed=seed)
+
+    def mix(*xs):
+        n = min(len(x) for x in xs)
+        return sum(x[:n] for x in xs).astype(np.complex64)
+    a = cell(77, 1, 100, 0.0037, 300.0)
+    found = lambda x: [c.get("pci_twins") for c in L.scan(x, fs, 1840e6, want_sib1=False)["cells"] if c["confirmed"]]  # noqa: E731
+    assert found(a.astype(np.complex64)) == [None]
+    (tw,) = found(mix(a, cell(77, 2, 500, 0.0054, 310.0, scale=0.7)))           # copie : même PCI, autre trame
+    assert len(tw) == 1 and abs(tw[0]["dt_us"] - 1700) < 5 and -5 < tw[0]["rel_db"] < -2
+    assert found(mix(a, cell(80, 3, 300, 0.0061, 290.0, scale=0.7))) == [None]  # autre PCI, même racine PSS
+    c = _cell(1830.0, 77)
+    c["pci_twins"] = tw
+    assert vigie.twin_findings(c)[0]["level"] == "fort"
+
+
+def test_tac_alone_within_one_search():
+    normal = [_cell(1810.0 + 10 * i, 10 + i, tac=100) for i in range(3)]
+    odd = _cell(1845.0, 50, tac=777, snr=15.0)
+    a = vigie.analyse(_search(1, normal + [odd]), [])                # aucune recherche précédente
+    by = {c["pci"]: {f["code"]: f["level"] for f in c["findings"]} for c in a["cells"]}
+    assert by[50].get("tac") == "moyen" or by[50].get("tac_isole") == "moyen"
+    assert all("tac_isole" not in by.get(p, {}) for p in (10, 11, 12))
+    # même si cette zone figurait déjà dans une ancienne recherche, elle reste isolée dans celle-ci
+    old = _search(0, [_cell(1845.0, 50, tac=777)])
+    a = vigie.analyse(_search(1, normal + [odd]), [old])
+    assert any(f["code"] == "tac_isole" for c in a["cells"] if c["pci"] == 50 for f in c["findings"])
+
+
+def test_veille_round_journal_alert_and_postpone(tmp_path):
+    from hackrf_lab import veille as V
+    results = [_search(0, _normal())]
+    sent = []
+
+    class Hub:
+        def json(self, **kw):
+            sent.append(kw)
+
+    class FakeSurvey:
+        running = False
+        state = None
+
+        def start(self, bands, **kw):
+            fake = _cell(1875.0, 99, tac=4242, ports=1, snr=25.0, prio=7, sib7=True)
+            r = _search(len(results), _normal() + [fake])
+            r["created"] = time.time()
+            results.append(r)
+            self.state = dict(result_id=r["id"], error=None, params=dict(note=kw.get("note", "")))
+
+        def stop(self):
+            pass
+
+    busy = ["le Live est en marche"]
+    v = V.Veille(Hub(), FakeSurvey(), lambda: busy.pop() if busy else None, lambda: results, tmp_path)
+    v.start(interval_min=2, bands=["B3"])
+    for _ in range(100):
+        if v.state["rounds"] >= 1:
+            break
+        time.sleep(0.05)
+    assert v.state["rounds"] == 0        # 1er passage : HackRF pris par l'utilisateur → reporté
+    v.state["next_at"] = time.time()     # sans attendre 2 minutes
+    for _ in range(200):
+        if v.state["rounds"] >= 1:
+            break
+        time.sleep(0.05)
+    v.stop()
+    j = v.journal()
+    assert [e["status"] for e in j] == ["fait", "reporté"]
+    assert j[0]["verdict"] == "fort" and any(c["pci"] == 99 for c in j[0]["flagged"])
+    assert any(m["type"] == "veille_alert" for m in sent)
+    # cellules apparues / disparues entre deux tours
+    app, gone = V.diff(results[0], results[1])
+    assert [c["pci"] for c in app] == [99] and gone == []

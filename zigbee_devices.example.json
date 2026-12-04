@@ -1,0 +1,4 @@
+{
+  "_source": "Copie ce fichier en zigbee_devices.json et mets les noms de tes appareils (section devices de Zigbee2MQTT).",
+  "0x00124b0000000000": "Exemple : capteur de température"
+}

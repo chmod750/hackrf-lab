@@ -1,0 +1,84 @@
+"""API web : pages, captures, import, vue d'ensemble, WebSocket (sans matériel)."""
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from hackrf_lab import server
+
+
+@pytest.fixture
+def client(store, monkeypatch):
+    monkeypatch.setattr(server, "STORE", store)
+    with TestClient(server.app) as c:
+        yield c
+
+
+def test_page_d_accueil_sans_cache(client):
+    r = client.get("/")
+    assert r.status_code == 200 and "HackRF" in r.text
+    assert r.headers["cache-control"] == "no-cache"
+
+
+def test_import_puis_vue_d_ensemble(client):
+    iq = (np.random.default_rng(0).standard_normal(200_000) * 20).astype(np.int8).tobytes()
+    r = client.post("/api/import", files={"file": ("essai.cs8", iq)}, data={"fc": "433920000", "sr": "2000000"})
+    assert r.status_code == 200, r.text
+    meta = r.json()
+    assert meta["samples"] == 100_000 and meta["format"] == "cs8"
+    assert [c["id"] for c in client.get("/api/captures").json()] == [meta["id"]]
+    ov = client.get(f"/api/captures/{meta['id']}/overview?rows=50").json()
+    assert ov["rows"] == 50 and ov["coverage_pct"] >= 99
+
+
+def test_import_sans_frequence_refuse(client):
+    r = client.post("/api/import", files={"file": ("essai.cs8", b"\x00" * 1000)})
+    assert r.status_code == 400
+
+
+def test_websocket_envoie_l_etat(client):
+    with client.websocket_connect("/ws") as ws:
+        assert ws.receive_json()["type"] == "status"
+
+
+def test_reperes_modifiables_et_tries(client, make_capture):
+    m = make_capture(np.zeros(10000, np.complex64), 868.6e6, 2e6)
+    r = client.patch(f"/api/captures/{m['id']}", json={"markers": [{"t": 2.5, "label": "descendre"}, {"t": 1.0, "label": "monter"}]})
+    assert [x["label"] for x in r.json()["markers"]] == ["monter", "descendre"]
+
+
+def test_repere_sur_une_plage(client, make_capture):
+    """Repère posé sur la sélection du spectrogramme : il garde sa fin (t1), ignorée si elle précède le début."""
+    m = make_capture(np.zeros(200_000, np.complex64), 868.6e6, 2e6)
+    r = client.patch(f"/api/captures/{m['id']}", json={"markers": [
+        {"t": 0.0312, "t1": 0.0456, "label": "monter"}, {"t": 0.02, "t1": 0.01, "label": "à l'envers"}, {"t": 0.06, "label": "stop"}]})
+    assert r.json()["markers"] == [{"t": 0.02, "label": "à l'envers"}, {"t": 0.031, "t1": 0.046, "label": "monter"},
+                                   {"t": 0.06, "label": "stop"}]
+    c = client.post(f"/api/captures/{m['id']}/crop", json={"t0": 0.03, "t1": 0.04}).json()
+    assert c["markers"] == [{"t": 0.001, "t1": 0.01, "label": "monter"}]   # décalé, fin ramenée dans la portion
+
+
+def test_repere_refuse_sans_enregistrement(client):
+    assert client.post("/api/rx/marker", json={"label": "x"}).status_code == 400
+
+
+def test_repere_pendant_un_enregistrement():
+    """Le repère est horodaté d'après la quantité de données déjà enregistrée."""
+    from hackrf_lab.engines import Hub, RxEngine
+    eng = RxEngine(Hub(), None)
+    eng.p["sr"] = 2e6
+    eng.rec = dict(bytes=int(2 * 2e6 * 3.5), markers=[])
+    mk = eng.add_marker("appli Tydom : monter")
+    assert mk == {"t": 3.5, "label": "appli Tydom : monter"}
+
+
+def test_taille_antenne_et_decoupage(client, make_capture):
+    x = np.zeros(200_000, np.complex64)
+    m = make_capture(x, 868.6e6, 2e6)
+    client.patch(f"/api/captures/{m['id']}", json={"antenna": "nouvelle", "rf_filter": "aucun",
+                                                   "markers": [{"t": 0.02, "label": "a"}, {"t": 0.08, "label": "b"}]})
+    lst = client.get("/api/captures").json()
+    assert lst[0]["size"] == 400_000 and lst[0]["antenna"] == "nouvelle"
+    r = client.post(f"/api/captures/{m['id']}/crop", json={"t0": 0.05, "t1": 0.09}).json()
+    assert r["samples"] == 80_000 and r["antenna"] == "nouvelle"
+    assert r["markers"] == [{"t": 0.03, "label": "b"}]   # repère décalé, celui hors plage retiré
+    assert len(client.get("/api/captures").json()) == 2  # l'original est conservé

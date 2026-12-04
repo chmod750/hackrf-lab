@@ -1,0 +1,345 @@
+# HackRF Lab
+
+🇬🇧 [English version](README.en.md)
+
+HackRF Lab est un laboratoire web local destiné à l'apprentissage et à l'analyse radio avec un **HackRF One** (et, en option, un PortaPack) : visualisation et écoute en temps réel, enregistrement, analyse de signaux, identification des antennes relais 2G, 4G et 5G et détection de fausses antennes relais (« IMSI catchers »).
+
+<!-- sommaire -->
+**Sommaire**
+
+- [Prérequis](#prérequis)
+- [Démarrage](#démarrage)
+- [Premiers pas](#premiers-pas)
+- [Guide de l'interface](#guide-de-linterface)
+  - [Live : visualisation et écoute en temps réel](#live--visualisation-et-écoute-en-temps-réel)
+  - [Balayage : repérage des émissions](#balayage--repérage-des-émissions)
+  - [Antennes relais : identification des antennes 2G, 4G et 5G environnantes](#antennes-relais--identification-des-antennes-2g-4g-et-5g-environnantes)
+  - [Captures et analyse : étude d'un enregistrement](#captures-et-analyse--étude-dun-enregistrement)
+  - [Apprendre](#apprendre)
+- [IMSI catchers : ce qui est détecté, ce qui ne l'est pas](#imsi-catchers--ce-qui-est-détecté-ce-qui-ne-lest-pas)
+  - [Scénarios détectés](#scénarios-détectés)
+  - [Scénarios non détectés ou mal détectés](#scénarios-non-détectés-ou-mal-détectés)
+  - [Méthodes de mesure](#méthodes-de-mesure)
+  - [Fausses alertes connues et écartées](#fausses-alertes-connues-et-écartées)
+- [Réglages facultatifs](#réglages-facultatifs)
+  - [Activation de l'assistant Claude](#activation-de-lassistant-claude)
+  - [Déchiffrement d'un réseau Zigbee](#déchiffrement-dun-réseau-zigbee)
+- [Confidentialité des données](#confidentialité-des-données)
+- [Pour les développeurs](#pour-les-développeurs)
+  - [Tests](#tests)
+  - [Architecture et API](#architecture-et-api)
+<!-- /sommaire -->
+
+## Prérequis
+
+**Matériel**
+- Un **HackRF One** connecté en USB. Avec un PortaPack (micrologiciel Mayhem), l'application **HackRF** doit être lancée sur le PortaPack pour que l'ordinateur puisse piloter la radio.
+- Une **antenne** adaptée à la bande étudiée.
+- En option : un PortaPack, pour enregistrer sur le terrain puis importer les fichiers dans le laboratoire.
+
+**Logiciel**
+- **Linux**. Testé sous Ubuntu 24.04 ; les autres systèmes ne sont pas testés.
+- Les **outils HackRF** (`hackrf_info`, `hackrf_transfer`, `hackrf_sweep`) : paquet `hackrf` (`sudo apt install hackrf`, qui installe également les règles udev permettant d'utiliser la radio sans droits root) ou compilation depuis les sources. Testé avec libhackrf 0.9.2. La commande `hackrf_info` permet de vérifier que la radio est détectée.
+- **Python 3.10 ou supérieur** avec `venv` (`sudo apt install python3-venv`). Testé avec Python 3.12. Au premier lancement, `run.sh` crée l'environnement `.venv` et installe les dépendances de `requirements.txt` (FastAPI, NumPy, SciPy, cryptography, SDK Anthropic…).
+- **pycrate** (décodeur ASN.1 en Python pur) : `.venv/bin/pip install pycrate`, puis redémarrage du serveur. Les antennes relais 4G diffusent leurs paramètres dans des messages SIB codés en ASN.1 compact (UPER). Le laboratoire décode lui-même le MIB et le SIB1, mais les SIB 2 et suivants ne délimitent pas leurs champs : leur lecture exige la grammaire RRC complète de la norme (3GPP TS 36.331), que fournit pycrate. Sans pycrate, l'onglet Antennes relais reste fonctionnel mais n'affiche que la liste des SIB et leurs octets bruts : ni 5G NSA, ni 3G/2G, ni autres porteuses de l'opérateur, et pas de recherche ciblée. pycrate figure dans `requirements.txt`, mais `run.sh` n'installe les dépendances qu'à la création de `.venv` : une installation existante doit l'ajouter avec la commande ci-dessus. pycrate sert aussi en 5G (sans lui, le SIB1 5G est reçu mais pas interprété : l'opérateur est alors déduit de la fréquence) et en 2G (certaines listes de voisines).
+- Un **navigateur** récent (Chrome, Firefox).
+- En option : une clé API Anthropic pour l'assistant Claude (voir [Réglages facultatifs](#réglages-facultatifs)).
+
+## Démarrage
+
+```bash
+./run.sh            # interface sur http://localhost:8000
+PORT=9000 ./run.sh  # autre port
+```
+
+## Premiers pas
+
+L'exercice recommandé pour une première prise en main est le décodage d'une télécommande 433 MHz (détaillé dans l'onglet **Apprendre**) :
+
+1. Onglet **Live** : préréglage *ISM 433 MHz*, puis **▶ Démarrer**. Un appui sur la télécommande fait apparaître des traits dans la cascade.
+2. Ajuster le gain pour que le signal soit nettement visible, **sans** saturation.
+3. Régler la durée sur 3 s, puis **⏺ Enregistrer** en appuyant sur la télécommande pendant l'enregistrement.
+4. Onglet **Captures** : ouvrir la capture et tracer un rectangle autour d'une salve.
+5. Mode **OOK**, puis **⚙ Analyser**. Les paquets marqués **×N** sont identiques : il s'agit du code de la télécommande. Si l'enveloppe est plate et que la fréquence alterne entre deux valeurs, utiliser le mode **FSK**.
+
+## Guide de l'interface
+
+> Captures d'écran du 29/11/2026. L'onglet Live présente une réception réelle (Wi-Fi et Bluetooth à 2,4 GHz). L'onglet Captures présente les démonstrations synthétiques fournies avec le projet, une salve LoRaWAN réelle et une capture Delta Dore réelle.
+
+**Disposition.** En haut : les cinq onglets et, à droite, un indicateur d'état du HackRF (« HackRF inactif », « Réception en cours », « Balayage en cours »). À gauche : le panneau de réglages de l'onglet, que l'on peut élargir en faisant glisser son bord ou replier avec **‹**. À droite : les graphiques et les résultats. Le survol d'un graphique affiche la valeur pointée.
+
+### Live : visualisation et écoute en temps réel
+
+![Onglet Live : spectre et cascade de la bande 2,4 GHz (Wi-Fi et Bluetooth)](docs/img/live.webp)
+
+1. **Fréquence.** Un **préréglage** (FM, aviation, ISM 433, ISM 868, LoRa, ADS-B, Zigbee…) règle la fréquence, la largeur et la démodulation, et affiche une recommandation. La fréquence peut aussi être saisie en MHz (validation par **Entrée**), ajustée avec les boutons ±100 kHz / ±1 MHz ou avec la molette sur le spectre (Maj+molette : ±1 MHz).
+2. **Échantillonnage** : largeur de bande visible (2 à 20 MHz). Plus elle est grande, plus les enregistrements sont volumineux.
+3. **Gains** : valeurs de départ recommandées LNA 16 et VGA 20, sans amplificateur. **Gain auto (10 s)** ajuste le gain pendant l'émission du signal : il diminue en cas de saturation (ou si la crête dépasse −3 dBFS) et remonte en fin de mesure si le signal reste faible.
+4. **▶ Démarrer.** Le **spectre** (en haut) indique la puissance par fréquence, le spectre lissé en vert. La **cascade** (en dessous) conserve l'historique, le temps défilant vers le bas. Une station FM apparaît comme une bande large et continue, une télécommande comme un trait bref.
+5. **Indicateurs** : **Saturation ADC** doit rester à 0 % (sinon, réduire le gain) ; **Blocs perdus** doit rester à 0 (sinon, l'ordinateur ne suit pas : réduire l'échantillonnage). **Niveau du canal** et **Crête** donnent la puissance du signal écouté.
+6. **Écoute** : démodulation **WFM** (radio FM), **NFM** (talkies-walkies, radioamateurs) ou **AM** (aviation). Un **clic** sur le spectre sélectionne le signal (la zone bleue matérialise le canal démodulé) ; un **double-clic** y recentre la radio. Le **squelch** coupe le son sous un seuil.
+7. **Enregistrement** (bas du panneau) : nom, antenne et filtre utilisés, durée, puis **⏺ Enregistrer**. Pendant l'enregistrement, **📍 Repère** horodate une action (« bouton monter »…). L'enregistrement (IQ brut, .cs8) apparaît ensuite dans l'onglet Captures ; une **alerte rouge** signale un enregistrement saturé.
+
+### Balayage : repérage des émissions
+
+![Inventaire de 1 à 6000 MHz](docs/img/inventaire.webp)
+
+- **Balayage** : choisir une plage (jusqu'à 1–6000 MHz) et une résolution, puis **▶ Balayer**. Le spectre balayé conserve le maximum en jaune (max-hold) ; la cascade et la liste des pics se remplissent. Un clic sur une fréquence la transmet à l'onglet Live.
+- **Inventaire** : choisir une plage, un nombre de passes et une note (« nuit », « ANT500 »), puis **📋 Lancer l'inventaire**. Le résultat est un tableau par bande indiquant la **crête** (dBFS), la **marge** au-dessus du bruit, la part **occupée** de la bande et son **activité** (part des passes où elle émet). Les inventaires sont conservés ; la liste **Comparer avec** permet d'en comparer deux (jour / nuit, antenne A / B). Les artefacts du balayage (pic au bord d'un pas de 20 MHz, à une position récurrente) sont écartés.
+
+### Antennes relais : identification des antennes 2G, 4G et 5G environnantes
+
+**Recherche.** Cocher les bandes (700, 800, 900, 1800, 2100, 2600 MHz, et 3,5 GHz pour la 5G), indiquer le montage d'antenne utilisé (📡, en haut à droite), puis lancer **▶ Chercher**. L'outil capture chaque bande par tranches de 20 MHz (12 MHz en 5G) pour y détecter les cellules, puis effectue une capture centrée sur chaque porteuse afin de lire ses messages. Le gain VGA s'ajuste automatiquement. Une recherche complète dure 4 à 5 minutes (dont environ 1 minute pour la 5G). Les recherches sont enregistrées ; la liste **Comparer avec** permet de comparer deux recherches cellule par cellule (antenne A / B, emplacement).
+
+**Informations lues pour chaque cellule 4G** (diffusées par l'antenne à tous les téléphones) :
+- **synchronisation** (PSS/SSS) : identifiant physique **PCI** ;
+- **MIB** : largeur de la porteuse (1,4 à 20 MHz), nombre d'antennes (1, 2 ou 4) ;
+- **SIB1** : **opérateur** (**PLMN** = **MCC**, indicatif du pays, + **MNC**, numéro du réseau, par exemple 208-15 ; une antenne partagée en annonce plusieurs), zone **TAC**, identité de la cellule (**ECI** = numéro de station × 256 + numéro de secteur), bande ;
+- **autres SIB** (option « Lire aussi les autres SIB », activée par défaut), avec pycrate : SIB2 (puissance d'émission, **5G NSA**, restrictions d'accès), SIB3 et SIB5 (priorités, **autres porteuses** de l'opérateur), SIB4 (nombre de cellules voisines, sans leurs identifiants), SIB6 et SIB7 (**3G** et **2G** encore annoncées), SIB24 (**5G autonome**), SIB10 à 12 (**alertes** FR-Alert / ETWS). Sans pycrate : liste des SIB et octets bruts ;
+- **appels de recherche** (paging) : comptés, jamais identifiés.
+
+**2G.** Dans les bandes 900 et 1800 MHz, les **balises GSM** (2G) sont repérées puis lues sur une capture de 2 s : synchronisation (BSIC, numéro de trame), messages système SI1 à SI4 (**opérateur**, zone **LAC**, identité de cellule, voisines, paramètres de resélection, restrictions d'accès) et appels de recherche (comptés).
+
+**5G.** En 5G (3,5 GHz, n78), toute la bande est capturée par tranches de 12 MHz et les **blocs de synchronisation** (SSB) y sont lus : identifiant physique (**PCI**), faisceaux émis, période et **MIB** (numéro de trame, configuration du CORESET#0, cellule interdite ou non). Pour chaque cellule dont le MIB est lu, une capture de 0,36 s centrée sur son CORESET#0 permet ensuite de lire le **SIB1 5G**. Ses répétitions (environ toutes les 20 ms) sont additionnées jusqu'à obtenir un message valide, ce qui le rend lisible même sous le bruit. On y lit l'**opérateur** (PLMN), la zone (**TAC**), l'identité de la cellule (**NCI**), l'étendue de la porteuse, la trame TDD, la puissance des SSB, le seuil d'accès et les SIB annoncés. Si le SIB1 reste illisible, l'opérateur est déduit du bloc de fréquences que l'Arcep lui a attribué (SFR 3490–3570, Bouygues Telecom 3570–3640, Free 3640–3710, Orange 3710–3800 MHz). Quand plusieurs cellules synchronisées se superposent sans qu'aucune ne domine, seule la présence du signal est indiquée. Le balayage de puissance (« blocs occupés ») est affiché à titre indicatif : la nuit, une cellule peu chargée n'y apparaît pas forcément alors que ses SSB restent lisibles.
+
+Le tableau est trié par fréquence ; le bouton 🔍 affiche le détail d'une cellule (messages décodés, horloge de l'émetteur, sous-porteuse centrale, signature logicielle, paging).
+
+**Synthèse par opérateur et recherche ciblée.** Les cartes en tête des résultats résument chaque opérateur (cellules, porteuses, PLMN) ; un clic sur une carte, ou le menu **Opérateur**, filtre l'ensemble de la page. La section « 📣 Ce que le réseau annonce » liste les porteuses 4G déclarées par chaque opérateur (✓ reçue, ✗ non trouvée) et indique s'il annonce la 5G, la 3G ou la 2G. Avec l'option « Chercher ensuite les porteuses annoncées » (activée par défaut), chaque porteuse annoncée mais non trouvée fait l'objet d'une nouvelle capture d'une seconde, avec une détection plus sensible. Une porteuse toujours absente n'est généralement pas émise localement : un opérateur annonce souvent la même liste sur toute une région.
+
+**Horloge du HackRF.** Les stations de base sont synchronisées par GPS : leur écart de fréquence apparent mesure l'**erreur d'horloge du HackRF** (en ppm) et sa dérive au cours de la recherche (indicateur en tête des résultats). Cette valeur est enregistrée comme **calibration** (`captures/calibration.json`) ; l'onglet Live l'utilise pour corriger l'accord (option « Corriger l'horloge du HackRF ») et l'analyse LTE des captures en tient compte. Le même décodeur 4G est utilisé dans l'analyse des captures (mode **LTE / 4G**, ou **Auto** dans une bande 4G).
+
+**Vigie et veille.** La **vigie** (🛡️, en tête des résultats) examine chaque recherche afin de relever les indices de fausse antenne relais (« IMSI catcher ») ; chaque indice est expliqué et classé fort, moyen, faible ou informatif (deux indices moyens équivalent à un indice fort). Dans le tableau, 🛡️ signale les cellules concernées, 👯 un PCI en double et 👻 un fantôme du récepteur (artefact du HackRF, écarté). Certains contrôles s'appuient sur les recherches précédentes, d'autres non ; le détail figure dans la section [IMSI catchers : ce qui est détecté, ce qui ne l'est pas](#imsi-catchers--ce-qui-est-détecté-ce-qui-ne-lest-pas). La **veille** (carte 🛡️ Veille du panneau de gauche) relance la recherche toutes les 5 minutes à 1 heure. Son journal consigne à chaque tour le verdict, les indices et les cellules apparues ou disparues (un clic ouvre la recherche correspondante) ; une alerte, accompagnée d'une notification du navigateur si celle-ci est autorisée, est émise dès un indice moyen ou fort. La veille n'utilise jamais le HackRF pendant une session Live ou un balayage : le tour est reporté, ou interrompu si une session Live démarre. Chaque tour est enregistré dans `captures/cells/` (environ 0,2 Mo) ; la veille fonctionne tant que le serveur est actif.
+
+> ⚠️ Le TAC et l'ECI (en 2G : le LAC et l'identité de cellule ; en 5G : le TAC et le NCI) permettent de localiser précisément les antennes sur les cartes publiques, et donc approximativement le lieu de réception : ces résultats ne doivent pas être publiés. Pour la même raison, l'assistant Claude ne reçoit ni le PCI, ni le TAC, ni l'ECI.
+
+### Captures et analyse : étude d'un enregistrement
+
+**1. Ouverture d'une capture.** La liste de gauche présente toutes les captures, avec une recherche par nom, note ou fréquence ; les cases à cocher permettent des suppressions groupées. Le bouton **Importer** accepte les fichiers du PortaPack (.C16/.C8 + .TXT), de RTL-SDR (.cu8) et de GNU Radio (.cf32).
+
+![Spectrogramme d'une capture avec une sélection](docs/img/captures-selection.webp)
+
+**2. Spectrogramme.** La fréquence est en abscisse et le temps s'écoule vers le bas. L'en-tête présente le nom (modifiable), les caractéristiques et des indicateurs (niveau, bruit, pic, saturation), les champs Antenne et Filtre, ainsi que les notes. Un **rectangle tracé** à la souris autour d'un signal définit la sélection (cadre pointillé), qui permet de **🔍 Zoomer sur la sélection**, de revenir à la **Vue complète** ou de **✂ Garder cette portion** (création d'une nouvelle capture découpée, sans modification de l'original). **Taille FFT**, **Moyenne / Crête** et **Contraste** règlent l'affichage. Le spectre inférieur présente la moyenne (bleu) et le maximum (jaune), la bande sélectionnée étant surlignée.
+
+**3. Analyse.** Dans la carte **Sélection**, le mode **Auto** suivi de **⚙ Analyser** essaie successivement ADS-B, Zigbee, LoRa et LTE lorsque la bande s'y prête, puis choisit OOK ou FSK d'après la fréquence instantanée. Il est également possible d'imposer un mode, de régler le seuil, d'**écouter** la sélection démodulée (🔊) ou de l'**exporter** (.cs8 ou PortaPack).
+
+![Analyse OOK : paquets décodés d'une télécommande](docs/img/analyse-ook.webp)
+
+Les résultats comprennent :
+- un **résumé** : modulation retenue, débit, durées d'impulsion et explication (ici PWM, courante sur les télécommandes 433 MHz) ;
+- l'**enveloppe** (amplitude) et la **fréquence instantanée** : en OOK, l'enveloppe alterne entre présence et absence de signal ; en FSK, la fréquence alterne entre deux valeurs ;
+- la **constellation I/Q** et le **spectre du canal extrait** ;
+- les **paquets décodés**, en PWM et en NRZ, en hexadécimal et en bits. **×5** indique 5 répétitions identiques, soit le code de la télécommande.
+
+**4. Détail champ par champ.** Pour les trames LoRa / LoRaWAN, Zigbee, ADS-B et Delta Dore, le bouton 🔍 affiche le décodage détaillé : une bande d'octets colorée selon le niveau de certitude (**norme**, **déduit**, **hypothèse**, **inconnu**, **chiffré**), suivie d'un tableau (position, octets bruts, champ, valeur, explication). Le survol de la bande surligne la ligne correspondante.
+
+![Trame LoRaWAN captée le 29/11/2026, détaillée champ par champ](docs/img/lora-detail.webp)
+
+![Démo Zigbee : trames 802.15.4 décodées](docs/img/zigbee.webp)
+
+En Zigbee, le tableau indique le canal, le FCS (✓ = trame intacte), le type, le PAN et les adresses ; 🔒 signale une charge chiffrée. Si la clé du réseau est renseignée dans `.env` (voir [Déchiffrement d'un réseau Zigbee](#déchiffrement-dun-réseau-zigbee)), la trame est déchiffrée (🔓). La capture doit être réalisée à 8 MHz ou plus ; sans sélection, tous les canaux de la bande sont analysés.
+
+**5. Repères : corrélation entre actions et trames.**
+
+![Une sélection remplit le début et la fin du repère](docs/img/reperes.webp)
+
+Une sélection tracée sur la durée d'une action renseigne le **début** et la **fin** du repère dans la carte **Repères** ; il reste à décrire l'action (« appli Tydom : monter ») et à valider par **Ajouter** ou **Entrée**. Un repère sans fin correspond à un instant précis. Les repères apparaissent en bandes bleues sur le spectrogramme ; un clic dans la liste resélectionne la plage. Ils peuvent aussi être posés pendant l'enregistrement (📍 dans l'onglet Live) et modifiés a posteriori ; ils sont transmis à l'assistant.
+
+**6. Comparaison de paquets.**
+
+![Comparaison de trames Delta Dore X3D](docs/img/comparaison-paquets.webp)
+
+Choisir un **protocole** (profil **Delta Dore X3D** prédéfini, ou **Personnalisé** : fréquence, débit, mot de synchronisation, longueur), puis **🧩 Comparer**. Les trames sont alignées et regroupées par émetteur et par type (pastilles de couleur) ; les octets variables sont surlignés, le **CRC** est vérifié (✓ / ✗) et le **compteur** décodé. Les erreurs de réception sont corrigées par vote entre répétitions (« ×5 »). Les trames comprises dans un repère portent le nom de l'action. Une chronologie présente une ligne par salve ; en mode personnalisé, le CRC est localisé automatiquement.
+
+**7. Assistant Claude** (bas de page, si une clé API est configurée) : il répond en français aux questions portant sur la capture ouverte. Il dispose du spectrogramme, de la sélection et de la dernière analyse, et peut lancer lui-même des analyses ; « Afficher dans l'outil » reproduit son analyse dans l'interface.
+
+### Apprendre
+
+![Onglet Apprendre](docs/img/apprendre.webp)
+
+Guide pédagogique en français, en 13 sections : échantillons I/Q, gains, lecture d'un spectre et d'une cascade, modulations, travaux pratiques (télécommande 433 MHz, protocole Delta Dore X3D, avions ADS-B, antennes relais 2G, 4G et 5G), utilisation du PortaPack sur le terrain, pièges de mesure, inventaire, cadre légal.
+
+## IMSI catchers : ce qui est détecté, ce qui ne l'est pas
+
+Un « IMSI catcher » (fausse antenne relais) se présente comme une antenne d'opérateur, plus puissante que les antennes réelles, afin que les téléphones s'y connectent et révèlent leur identité permanente (IMSI), voire basculent en 2G, faiblement chiffrée. La vigie de l'onglet Antennes relais fonctionne uniquement en **réception** : elle analyse ce que les antennes diffusent à tous. Les tableaux ci-dessous indiquent, pour chaque scénario, le contrôle qui le révèle, le niveau de l'indice et les conditions requises. Deux indices moyens équivalent à un indice fort. **Aucun indice ne constitue une preuve** : une nouvelle antenne légitime, des travaux ou une cellule éloignée peuvent en produire.
+
+« Référence » : les recherches antérieures (60 au maximum) ; « même recherche » : les autres cellules reçues simultanément. Les contrôles sans référence sont actifs dès la première recherche.
+
+### Scénarios détectés
+
+| Scénario | Indice | Niveau | Conditions |
+|---|---|---|---|
+| Station logicielle (srsRAN, OpenAirInterface) **laissée par défaut** | PLMN de test 001-01 ; réglages SIB2/SIB3 identiques à l'exemple fourni avec le logiciel ; puissance de référence annoncée ≤ 5 dBm | fort ; fort à partir de 70 % des réglages, moyen dès 50 % ; moyen | sans référence ; SIB2 lu |
+| Station logicielle **sans GPS** (oscillateur ordinaire), même avec un vrai PLMN | horloge décalée par rapport à toutes les autres cellules (au-delà de 0,1 ppm, contre ±0,05 ppm pour une station de base), confirmée par une 2e capture décalée | fort (moyen sans contre-vérification) | sans référence ; MIB lu ; plusieurs cellules dans la recherche pour mesurer la dérive du HackRF |
+| Radio logicielle qui laisse **fuir son oscillateur** | raie sur la sous-porteuse centrale, que la norme laisse vide (> +8 dB au-dessus du bruit) | fort si vue dans 2 captures, sinon moyen | sans référence ; porteuse entière dans une capture et loin de son centre |
+| Matériel à **une seule antenne** d'émission | 1 port d'antenne quand toutes les cellules de l'opérateur en ont 2 ou 4 ; largeur plus étroite que les siennes | moyen ; faible | au moins 3 cellules de l'opérateur (référence ou même recherche) |
+| Fausse antenne **non reliée au réseau de l'opérateur** (cas général) | aucun appel de recherche (paging) en ≈ 1 s, alors que les autres cellules en diffusent (médiane ≥ 2 par seconde) | moyen | sans référence ; SIB2 lu ; cellule reçue à ≥ 5 dB ; au moins 2 autres cellules avec paging |
+| Appels de recherche **par IMSI** | appels par identité permanente, rares sur un vrai réseau | faible (moyen à partir de 3) | sans référence ; paging lu |
+| **Nouvelle zone** pour forcer le réenregistrement (presque toujours nécessaire pour obtenir l'IMSI) | TAC jamais vu pour l'opérateur ; TAC qu'aucune autre cellule de l'opérateur de la même recherche ne partage | moyen si la cellule est reçue fort (≥ 10 dB), sinon faible | au moins 3 cellules de l'opérateur |
+| **Copie d'une vraie cellule** (même PCI, même fréquence) | second émetteur de même PCI à un autre instant de trame (👯) | fort (écart ≤ 6 dB), moyen jusqu'à −20 dB | sans référence ; la cellule d'origine doit être reçue ; trames décalées de plus de 62 µs |
+| Copie de l'**identité de cellule** (ECI) avec un autre PCI | même ECI déjà vu avec un autre PCI sur la porteuse ; ECI changé pour une fréquence et un PCI connus | moyen | référence ou même recherche |
+| Fausse antenne qui **s'impose en priorité** | priorité de resélection différente de celle que les autres cellules annoncent pour cette porteuse ; seuil d'accès bien plus bas ; configuration minimale (peu de types de SIB) ; signature SIB2 différente de l'opérateur | moyen ; faible ; faible ; faible | au moins 3 cellules de l'opérateur |
+| Émission sur la **fréquence d'un autre opérateur** ou sur une porteuse inconnue | opérateur sur une porteuse jusqu'ici à un autre ; porteuse jamais vue ni annoncée (SIB5) | fort ; moyen si reçue fort, sinon faible | référence (bande explorée au moins 2 fois) |
+| Cellule **nouvelle et forte** | jamais vue dans les recherches précédentes ; signal bien plus fort que la meilleure cellule de l'opérateur dans la bande | faible | référence (au moins 2 recherches) |
+| **Rétrogradation annoncée** vers la 2G | voisines 2G (SIB7) alors que personne d'autre n'en annonce | fort | référence (faible si la 2G était déjà annoncée) |
+| PLMN **inconnu** ou **étranger** | réseau français inconnu ; pays étranger (normal seulement près d'une frontière) | moyen | sans référence ; SIB1 lu |
+| **Fausse station 2G** (GSM) | balise GSM nouvelle ; horloge de la balise décalée (> 0,5 ppm) | moyen (forte) ou faible ; moyen, fort au-delà de 1 ppm | balise : référence d'au moins 2 recherches avec les bandes 900/1800 ; horloge : sans référence |
+| **Fausse station 2G** (contenu des balises GSM) | PLMN de test (MCC 001 ou 999, réglages par défaut d'OpenBTS / Osmocom) ; PLMN inconnu ou étranger ; zone LAC qu'aucune autre balise de l'opérateur ne partage ; liste de voisines vide et déclarée complète ; décalage de resélection ≥ 20 dB quand les autres balises restent à 10 dB ou moins ; appels par IMSI ; aucun appel de recherche alors qu'une autre balise en diffuse | fort ; moyen ; moyen (forte) ou faible ; moyen ; moyen (faible sans comparaison) ; faible (moyen à partir de 3) ; moyen | sans référence ; messages système lus ; LAC : au moins 2 autres balises de l'opérateur |
+| **Fausse station 5G** (SIB1 et fréquence) | PLMN de test (MCC 001 ou 999, réglages par défaut de srsRAN / OpenAirInterface) ; opérateur annoncé différent du titulaire du bloc de fréquences ; PLMN inconnu ou étranger ; porteuse qui déborde du bloc de l'opérateur ; SSB hors des blocs attribués | fort ; fort ; moyen ; moyen ; moyen (MIB lu) ou faible | sans référence ; SIB1 lu, sauf pour « SSB hors des blocs » ; les contrôles de fréquence s'appuient sur le plan de l'Arcep et ne s'appliquent qu'en France (PLMN 208, ou PLMN non lu) |
+| Intercepteur **de passage** (quelques minutes) | cellules apparues puis disparues d'un tour à l'autre dans le journal de la 🛡️ veille (et tous les contrôles ci-dessus à chaque tour) | — (journal) | veille active pendant son émission |
+
+### Scénarios non détectés ou mal détectés
+
+| Scénario | Raison |
+|---|---|
+| Ce que la fausse antenne fait **à un seul téléphone** : demande d'IMSI, refus « 4G non autorisée », renvoi vers la 2G ou la 3G, absence de chiffrement | messages adressés à ce téléphone seulement, invisibles depuis l'écoute radio ; seul un outil côté téléphone les voit (Rayhunter de l'EFF, SnoopSnitch sur Android rooté) |
+| Intercepteur **passif** (il écoute sans émettre) | aucune émission à recevoir |
+| Intercepteur **haut de gamme** : matériel de vraie station (2 ou 4 antennes, pas de raie), horloge GPS, réglages et voisines recopiés d'une vraie cellule, même zone (TAC) que les cellules voisines | tous les contrôles physiques et de configuration passent ; restent l'absence de paging et, s'il copie une cellule audible, le PCI en double |
+| Intercepteur qui **fabrique des appels de recherche** factices | il peut diffuser n'importe quel paging ; le contrôle « aucun paging » ne voit que l'absence |
+| **Copie** d'une cellule **inaudible ici**, ou reçue à plus de 20 dB sous la copie | le second émetteur de même PCI n'est pas visible |
+| Copie **synchronisée** à moins de 62 µs de la vraie cellule | confondue avec les échos et lobes de corrélation |
+| Intercepteur **5G autonome** (NR SA) bien réglé, ou **3G** (UMTS) | en 5G, seuls le SIB1 et la fréquence sont examinés (pas d'horloge, de paging ni de référence historique) ; une fausse station dans le bloc de l'opérateur imité, avec son PLMN, n'est pas distinguée ; la 3G n'est pas examinée |
+| Bandes **non explorées** : 1500 MHz (B32), 2600 MHz TDD (B38), 2G 850/1900, 5G hors de la bande 3,5 GHz (700 MHz n28, 2100 MHz n1 partagée avec la 4G, 26 GHz hors de portée du HackRF), ou bandes décochées | pas de capture |
+| Fausse station 2G sur le **canal d'une balise déjà connue**, avec horloge GPS et réglages recopiés (même LAC, voisines, resélection) | la balise n'est pas « nouvelle », l'horloge est juste et son contenu ressemble à celui des vraies balises |
+| **Brouillage** de la 4G pour forcer les téléphones en 2G | pas de contrôle de brouillage (seulement, indirectement, des cellules qui disparaissent) |
+| Intercepteur actif **entre deux tours** de veille, ou quand la veille et le serveur sont arrêtés | pas de recherche pendant qu'il émet |
+| Premières recherches (pas encore de **référence**) | les contrôles « zone jamais vue », « porteuse inconnue », « cellule nouvelle », « balise GSM nouvelle » attendent 2 recherches au moins ; restent les contrôles sans référence |
+| Fausse antenne **faible** ou **lointaine** (RSB sous 5 dB) | paging et zone pondérés à la baisse ; le MIB doit être lisible pour tout contrôle |
+| Antenne de réception inadaptée à la bande | la cellule n'est pas reçue |
+
+### Méthodes de mesure
+
+- **Horloge de l'émetteur** : fréquence de chaque cellule mesurée sur son signal de référence (CRS, propre à son PCI), au hertz près ; toutes les vraies cellules suivent la dérive du HackRF (échauffement : environ 0,2 ppm en 3 minutes), ajustée de façon robuste ; une cellule à plus de 0,1 ppm est revérifiée par une capture décalée de 3 MHz (si elle disparaît : fantôme).
+- **Sous-porteuse centrale** : puissance du bin central comparée au bruit attendu, seulement si la porteuse tient entière dans la capture et loin de son centre.
+- **Signature logicielle** : une vingtaine de réglages du SIB2/SIB3 comparés aux fichiers d'exemple publiés avec srsRAN 4G et OpenAirInterface.
+- **Paging** : lu pendant ≈ 1 s aux occasions annoncées dans le SIB2 ; seuls des comptes sont gardés.
+- **PCI en double** : corrélation du signal de synchronisation cumulée sur 5 ms, recherche d'un second pic hors ±62 µs, confirmé par le SSS.
+- **5G** : l'émetteur remet la phase à zéro au début de chaque symbole OFDM (TS 38.211 § 5.4) ; vue du récepteur, la phase tourne d'un symbole à l'autre (jusqu'à 180°), ce qui est compensé avant toute mesure. Le SIB1 est relu avec le repère de temps du SSB (trame, demi-trame, faisceau) et l'erreur d'horloge du HackRF.
+- **Balises GSM** : ton FCCH à +67,7 kHz au rythme exact de la multitrame ; leur horloge est mesurée salve par salve (précision ±0,02 à 0,07 ppm) ; démodulation GMSK avec égaliseur (MLSE), décodage des blocs (code convolutif, entrelacement, code de Fire), listes de fréquences des voisines.
+
+### Fausses alertes connues et écartées
+
+Fantômes du récepteur (une « cellule » qui n'existe qu'avec un centre de capture donné : horloge fausse, SIB1 jamais lu) : revérifiés avec une capture décalée et écartés. Raie du HackRF au centre de la capture et repliement d'une porteuse qui déborde : la mesure de raie centrale les exclut. Cellules lointaines nouvelles ou de zone voisine : classées comme indices faibles uniquement. Balises GSM lointaines vues par intermittence : faibles. Mesures de contrôle sur de vraies recherches : horloges à ±0,015 ppm, raie centrale de −17 à −3 dB, 10 à 30 % de réglages communs avec les exemples srsRAN/OAI, 2 à 60 appels de recherche par seconde sans IMSI, aucun PCI en double.
+
+## Réglages facultatifs
+
+### Activation de l'assistant Claude
+
+1. Créer une clé API sur [console.anthropic.com](https://console.anthropic.com).
+2. Copier `.env.example` vers `.env` et y renseigner la clé : `ANTHROPIC_API_KEY=sk-ant-...`
+3. Redémarrer `./run.sh`.
+
+Le modèle par défaut est `claude-opus-5-5`, avec l'effort `medium` ; ces réglages se modifient dans `.env` (`HACKRF_LAB_MODEL`, `HACKRF_LAB_EFFORT`, de `low` à `max`). Chaque question est facturée sur le compte API ; une question qui déclenche plusieurs analyses coûte davantage. Sont envoyés à Anthropic : la question, les métadonnées et les analyses de la capture, ainsi que les images si l'option est cochée. Le fichier IQ n'est jamais transmis.
+
+### Déchiffrement d'un réseau Zigbee
+
+Le mode Zigbee peut déchiffrer la couche réseau (AES-128-CCM*) **d'un réseau dont vous détenez la clé** :
+
+1. Dans la configuration de Zigbee2MQTT, `advanced.network_key` contient 16 nombres. Les convertir en hexadécimal, dans le même ordre, et inscrire le résultat dans `.env` : `ZIGBEE_NETWORK_KEY=…` (32 caractères).
+2. En option : renseigner les noms des appareils dans `zigbee_devices.json` (`"0xadresse_ieee": "nom"`, d'après la section `devices` de Zigbee2MQTT) ; ils remplacent alors les adresses dans le tableau.
+3. Redémarrer `./run.sh`. Chaque trame déchiffrée affiche 🔓 et son contenu : commandes, rapports de capteurs, lectures d'attributs.
+
+La clé reste sur la machine locale : elle n'est ni transmise à l'assistant Claude, ni écrite dans les captures ou la documentation. Sans clé, seuls les en-têtes sont lisibles. Le code d'intégrité de 4 octets (MIC) de chaque trame sert de contrôle : il n'est valide qu'avec la bonne clé.
+
+## Confidentialité des données
+
+- **Traitement entièrement local** : captures IQ, inventaires, repères, notes et analyses sont enregistrés dans le dossier `captures/` du projet et ne sont transmis nulle part. Le dépôt git les ignore (à l'exception de trois démonstrations synthétiques).
+- Le serveur n'écoute que sur la machine locale (`127.0.0.1`) : l'interface n'est pas accessible depuis le réseau. L'option `HOST=0.0.0.0` ne doit être utilisée que pour l'ouvrir volontairement au réseau local.
+- L'interface ne charge aucune ressource depuis Internet : ni police, ni script, ni statistiques externes.
+- La clé du réseau Zigbee (`.env`) et la liste des appareils (`zigbee_devices.json`) restent dans ces fichiers locaux, non suivis par git.
+- **Seule exception : l'assistant Claude**, uniquement s'il est activé avec une clé API. Chaque question transmet à l'API d'Anthropic la question, les métadonnées et les résultats d'analyse de la capture ouverte (ainsi que l'image du spectrogramme si l'option est cochée). En Zigbee, ces résultats peuvent inclure le contenu déchiffré des trames et les noms des appareils. Ne sont jamais transmis : le fichier IQ, la clé Zigbee et les positions des avions (ADS-B). Sans clé API, aucune donnée ne quitte la machine.
+
+## Pour les développeurs
+
+### Tests
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt   # une seule fois
+.venv/bin/python -m pytest                      # 166 tests, environ 2 min 30, sans HackRF
+```
+
+Les tests (dossier `tests/`) utilisent des signaux synthétiques et une clé Zigbee de test, sans HackRF. Plusieurs reproduisent des anomalies corrigées afin d'éviter toute régression. Ils couvrent :
+- réception et captures : gain automatique, découpage et taille des captures, repères, traitement du signal (FFT, démodulation NFM/AM), spectrogramme et statistiques ;
+- balayage : inventaire (format hackrf_sweep, artefacts) ;
+- décodeurs : OOK/FSK, comparaison de paquets et vote entre répétitions (trames X3D synthétiques), Zigbee (canaux, écart de fréquence, spectre inversé, Thread) et son déchiffrement, ADS-B, LoRa (identification, décodage complet, salves faibles) ;
+- LTE : codes convolutif et turbo, adaptation de débit, recherche de cellules, MIB et SIB1 avec 1, 2 ou 4 antennes, DCI 1A et 1C, porteuses de 1,4 à 20 MHz, repliements, contenu des SIB, recherche ciblée ;
+- vigie et veille : fausse cellule synthétique, horloge décalée, fantômes, raie centrale, signature srsRAN, paging, copie de cellule, zone isolée, balises GSM (détection, horloge, décodage complet d'une balise synthétique, règles), journal de la veille ;
+- 5G : codes polaire (PBCH, DCI) et LDPC, lecture des SSB synthétiques (PCI, faisceaux, MIB, rotation de phase entre symboles, bruit à −3 dB), SIB1 synthétique (CORESET#0 de 24 ou 48 RB, 1 ou 2 symboles, répétitions combinées), passe 5G de la recherche jusqu'à l'opérateur lu, règles de vigie 5G ;
+- API web et WebSocket.
+
+### Architecture et API
+
+**Organisation du code**
+
+```
+hackrf_lab/
+  server.py       serveur web FastAPI : API REST, WebSocket /ws (spectre, audio, balayage, statuts), interface
+  engines.py      réception live (libhackrf) : spectre, démodulation audio, enregistrement, repères, gain auto ;
+                  balayage (hackrf_sweep)
+  hackrf_dev.py   accès direct à libhackrf (ctypes) : réglages en direct sans redémarrer
+  dsp.py          briques de traitement du signal avec état (translation, filtres, décimation, démodulateurs)
+  captures.py     stockage des captures (fichier IQ + .json), formats cs8/cu8/cs16/cf32, découpage
+  analysis.py     spectrogramme, statistiques, détection d'activité, analyse Auto/OOK/FSK/Zigbee/ADS-B/LoRa, WAV, export
+  dissect.py      détail champ par champ des trames (LoRaWAN, Zigbee, ADS-B, Delta Dore X3D) avec niveau de certitude
+  packets.py      comparaison de paquets : NRZ à débit fixe, synchro, vote entre répétitions, CRC, groupes
+  zigbee.py       décodeur IEEE 802.15.4 (O-QPSK 2,4 GHz), en-têtes MAC / réseau, Thread
+  adsb.py         décodeur ADS-B / Mode S (1090 MHz) : préambules, PPM, CRC-24 et correction d'un bit,
+                  champs (indicatif, altitude, vitesse, squawk), positions CPR, regroupement par avion
+  lora.py         décodeur LoRa : identification (BW × SF × IQ), symboles, Gray, désentrelacement, Hamming,
+                  en-tête, blanchiment, CRC ; encodeur pour les tests
+  lorawan.py      en-tête MAC LoRaWAN (partie en clair), sans déchiffrement
+  lora_watch.py   veilleur LoRa de longue durée (ligne de commande) : n'enregistre que les salves LoRa
+  zigbee_sec.py   déchiffrement de la couche réseau Zigbee (AES-128-CCM*), décodage APS / ZDO / ZCL
+  inventory.py    inventaire (balayage multi-passes, bandes, émetteurs, artefacts, comparaison)
+  lte.py          LTE en réception : recherche de cellules (PSS/SSS), MIB (PBCH), PCFICH, PDCCH (DCI 1A/1C), PDSCH,
+                  code convolutif + Viterbi, turbo-code (max-log-MAP), adaptation de débit, diversité SFBC
+  lte_rrc.py      bandes, opérateurs, lecture des messages MIB et SIB1 (ASN.1 UPER), contenu des autres SIB (pycrate)
+  lte_tx.py       émetteur LTE synthétique, pour les tests seulement (rien n'est émis)
+  cells.py        recherche des antennes relais par bande (captures, gain, 2e passe SIB1 et autres SIB, porteuses annoncées et recherche ciblée, repliements)
+  vigie.py        indices de fausse antenne relais (référence = recherches plus anciennes)
+  gsm.py          balises GSM (2G) : détection du FCCH
+  gsm_rx.py       balises GSM : GMSK, SCH (BSIC, trame), messages système SI1–4, paging, listes de fréquences
+  gsm_tx.py       émetteur GSM synthétique, pour les tests seulement
+  nr.py           5G NR (n78) : SSB, PSS/SSS (PCI), faisceaux (DMRS), PBCH et DCI (code polaire), MIB
+  nr_tables.py    tables des codes polaire et LDPC (TS 38.212)
+  nr_sib1.py      5G NR : SIB1 (CORESET#0, PDCCH et DCI SI-RNTI, PDSCH, combinaison des répétitions, RRC)
+  nr_ldpc.py      code LDPC de la 5G (graphes de base, segmentation, adaptation de débit, décodage min-sum)
+  nr_tx.py        émetteur synthétique de SSB et de SIB1, pour les tests seulement
+  veille.py       recherches relancées à intervalle régulier, journal et alertes de la vigie
+  calib.py        calibration de l'horloge du HackRF d'après les antennes relais (correction de l'accord)
+  assistant.py    assistant Claude (outils : activité, analyse, comparaison de paquets)
+  static/         interface (HTML, CSS, JS sans dépendance externe)
+tests/            tests pytest (sans matériel)
+captures/         captures (non versionnées sauf les démos) ; captures/inventories/ : inventaires ;
+                  captures/cells/ : recherches d'antennes relais
+```
+
+**API REST** (toutes les réponses en JSON sauf mention contraire)
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET | `/api/status` | état de la réception, du balayage, de la recherche d'antennes relais et de la veille |
+| GET | `/api/device` | sortie de `hackrf_info` (si le HackRF est libre) |
+| POST | `/api/rx/start`, `/api/rx/set`, `/api/rx/stop` | démarrer, régler (fréquence, échantillonnage, gains, démodulation), arrêter la réception |
+| POST | `/api/rx/record`, `/api/rx/record/stop` | enregistrer (nom, durée, antenne, filtre) / arrêter |
+| POST | `/api/rx/marker` | poser un repère dans l'enregistrement en cours |
+| POST | `/api/rx/autogain` | lancer le gain automatique (3 à 30 s) |
+| POST | `/api/sweep/start`, `/api/sweep/stop` | balayage hackrf_sweep en continu |
+| POST / GET / DELETE | `/api/inventory`, `/api/inventory/{id}` | lancer, lister, lire (`?compare_to=`), supprimer un inventaire |
+| POST | `/api/cells/start`, `/api/cells/stop` | lancer (`bands`, gains, durée, `si`, `targeted`, `antenna`, `keep`, `note`) / arrêter une recherche d'antennes relais (progression par WebSocket) |
+| GET / DELETE | `/api/cells`, `/api/cells/{id}` | lister, lire (avec résumé par opérateur, porteuses annoncées, analyse de la vigie, `?compare_to=` pour comparer deux recherches), supprimer une recherche |
+| POST / GET | `/api/veille/start`, `/api/veille/stop`, `/api/veille/now`, `/api/veille` | veille : démarrer (`interval_min`, `bands`, `targeted`), arrêter, lancer un tour tout de suite, état et journal |
+| GET / POST | `/api/calibration` | erreur d'horloge mesurée sur les antennes relais ; activer / désactiver la correction (`apply`) |
+| GET | `/api/captures` | liste des captures (avec taille) |
+| PATCH / DELETE | `/api/captures/{id}` | modifier (nom, notes, antenne, filtre, repères…) / supprimer |
+| POST | `/api/captures/{id}/crop` | nouvelle capture limitée à `[t0, t1]` |
+| GET | `/api/captures/{id}/overview` | spectrogramme (`nfft`, `rows`, `agg=mean\|max`, `t0`, `t1`) et statistiques |
+| POST | `/api/captures/{id}/analyze` | analyse d'une sélection (`mode` = auto, ook, fsk, zigbee, adsb, lora ou lte) |
+| POST | `/api/captures/{id}/packets` | comparaison de paquets (`profile` ou paramètres personnalisés) |
+| GET | `/api/packets/profiles` | profils de protocoles disponibles |
+| GET | `/api/captures/{id}/demod.wav` | audio démodulé (WAV) |
+| GET | `/api/captures/{id}/export`, `/raw` | export .cs8 ou PortaPack (.zip), fichier IQ brut |
+| POST | `/api/import` | import d'un fichier IQ (+ .TXT du PortaPack) |
+| GET / POST | `/api/assistant/status`, `/api/assistant`, `/api/assistant/reset` | assistant Claude (réponse en flux SSE) |
+| WebSocket | `/ws` | flux temps réel (binaire : 1 = spectre, 2 = audio, 3 = balayage ; JSON : statuts, repères, gain auto, recherche d'antennes relais, veille et alertes) |
+
+**Fichiers de configuration locaux** (jamais versionnés) : `.env` (`ANTHROPIC_API_KEY`, `ZIGBEE_NETWORK_KEY`, `HACKRF_LAB_MODEL`, `HACKRF_LAB_EFFORT`) et `zigbee_devices.json` (noms des appareils Zigbee). Modèles fournis : `.env.example`, `zigbee_devices.example.json`.

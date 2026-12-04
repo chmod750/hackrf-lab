@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HackRF Lab</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>HackRF <span>Lab</span></h1>
+  <nav>
+    <button data-tab="live" class="active">📡 Live</button>
+    <button data-tab="sweep">〰️ Balayage</button>
+    <button data-tab="cells">📶 Antennes relais</button>
+    <button data-tab="caps">🔬 Captures &amp; analyse</button>
+    <button data-tab="learn">📘 Apprendre</button>
+  </nav>
+  <div id="antbox" title="Le montage branché sur le HackRF (antenne, avec ou sans le module filtre coupe-bande FM 88–108 MHz) : l'outil te prévient s'il ne convient pas à la fréquence">
+    <label>📡 Montage</label><select id="ant-setup"></select>
+  </div>
+  <div id="devpill">Inactif</div>
+</header>
+
+<main>
+<!-- ============================================================ LIVE -->
+<section class="tab active" id="tab-live">
+  <aside>
+    <fieldset>
+      <legend>Fréquence</legend>
+      <input id="lv-freq" class="freqbig" type="text" value="100.000">
+      <div class="hint" style="text-align:center">MHz — Entrée pour valider</div>
+      <div class="steps">
+        <button data-step="-1e6">−1M</button><button data-step="-1e5">−100k</button>
+        <button data-step="1e5">+100k</button><button data-step="1e6">+1M</button>
+      </div>
+      <label>Préréglages</label>
+      <select id="lv-preset"><option value="">— choisir —</option></select>
+      <div class="hint" id="lv-preset-hint"></div>
+      <div class="hint" id="lv-ant-hint" style="margin-top:6px"></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Récepteur</legend>
+      <label>Échantillonnage (= largeur visible)</label>
+      <select id="lv-sr">
+        <option value="2000000">2 MHz</option><option value="2400000" selected>2,4 MHz</option>
+        <option value="4000000">4 MHz</option><option value="8000000">8 MHz</option>
+        <option value="10000000">10 MHz</option><option value="12500000">12,5 MHz</option>
+        <option value="16000000">16 MHz</option><option value="20000000">20 MHz</option>
+      </select>
+      <label>Gain LNA (IF) <b id="lv-lna-v">16 dB</b></label>
+      <input id="lv-lna" type="range" min="0" max="40" step="8" value="16">
+      <label>Gain VGA (bande de base) <b id="lv-vga-v">20 dB</b></label>
+      <input id="lv-vga" type="range" min="0" max="62" step="2" value="20">
+      <label class="check"><input id="lv-amp" type="checkbox"> Ampli RF +11 dB</label>
+      <label class="check"><input id="lv-bias" type="checkbox"> Alimentation antenne (bias-tee)</label>
+      <div class="hint warn" id="lv-bias-warn" hidden>⚠ Envoie 3,3 V sur l'antenne : seulement pour un LNA ou une antenne active !</div>
+      <label class="check"><input id="lv-ppm" type="checkbox"> Corriger l'horloge du HackRF <b id="lv-ppm-v"></b></label>
+      <div class="hint" id="lv-ppm-hint"></div>
+      <button id="lv-autogain" style="width:100%;margin-top:8px" disabled title="Pendant 10 s, déclenche ton signal (télécommande…) : le gain baisse s'il sature, puis remonte s'il reste faible">🎚 Gain auto (10 s)</button>
+      <div class="hint" id="lv-ag-info"></div>
+      <div class="row" style="margin-top:10px">
+        <button id="lv-start" class="primary">▶ Démarrer</button>
+        <button id="lv-stop" disabled>■ Arrêter</button>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Écoute (démodulation)</legend>
+      <div class="seg" id="lv-demod">
+        <button data-m="" class="on">Off</button><button data-m="wfm">WFM</button>
+        <button data-m="nfm">NFM</button><button data-m="am">AM</button>
+      </div>
+      <div class="hint">Clique sur le spectre pour choisir le signal à écouter. Double-clic : centrer la radio dessus.</div>
+      <label>Fréquence écoutée <b id="lv-tune">—</b></label>
+      <label>Volume</label>
+      <input id="lv-vol" type="range" min="0" max="1.5" step="0.01" value="0.6">
+      <label class="check"><input id="lv-sq-on" type="checkbox"> Squelch (silence sous un seuil)</label>
+      <input id="lv-sq" type="range" min="-90" max="-10" step="1" value="-50">
+      <div class="hint">Seuil : <b id="lv-sq-v">-50 dBFS</b> — puissance du canal : <b id="lv-pow">—</b></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Enregistrer (IQ brut)</legend>
+      <label>Nom</label>
+      <input id="rec-name" type="text" placeholder="ex. télécommande portail">
+      <div class="row">
+        <div><label>Antenne</label><input id="rec-ant" type="text" placeholder="ex. ANT500"></div>
+        <div><label>Filtre</label><input id="rec-filt" type="text" placeholder="ex. aucun"></div>
+      </div>
+      <label>Durée (s) — vide = arrêt manuel</label>
+      <input id="rec-sec" type="number" min="0.1" step="0.1" value="5">
+      <div class="row" style="margin-top:8px">
+        <button id="rec-btn" class="rec" disabled>⏺ Enregistrer</button>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <input id="mk-label" type="text" placeholder="Geste (ex. bouton monter)">
+        <button id="mk-btn" style="flex:0 0 auto" disabled title="Horodate ton geste dans l'enregistrement en cours (Entrée dans le champ)">📍 Repère</button>
+      </div>
+      <div class="hint" id="mk-list"></div>
+      <div class="hint" id="rec-info">Taille : 2 octets × échantillonnage par seconde (ex. 2,4 MHz → 4,8 Mo/s).</div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Affichage</legend>
+      <label>Taille FFT (résolution) <b id="lv-res">—</b></label>
+      <select id="lv-nfft">
+        <option>512</option><option>1024</option><option selected>2048</option><option>4096</option><option>8192</option>
+      </select>
+      <label>Lissage <b id="lv-avg-v">0.6</b></label>
+      <input id="lv-avg" type="range" min="0" max="0.95" step="0.05" value="0.6">
+      <label>Échelle dB <b id="lv-range-v">-100 … -20</b></label>
+      <div class="row">
+        <input id="lv-min" type="range" min="-140" max="-20" step="1" value="-100">
+        <input id="lv-max" type="range" min="-80" max="10" step="1" value="-20">
+      </div>
+      <div class="row" style="margin-top:6px">
+        <button id="lv-auto">Échelle auto</button>
+        <label class="check" style="margin:0"><input id="lv-hold" type="checkbox"> Max-hold</label>
+      </div>
+    </fieldset>
+  </aside>
+  <div class="splitter" title="Glisser pour élargir ou réduire le menu · double-clic : largeur par défaut"><button class="side-toggle" title="Replier / déplier le menu">‹</button></div>
+
+  <div class="view">
+    <div class="meters">
+      <div class="meter"><div class="k">Saturation ADC</div><div class="v" id="m-clip">—</div><div class="bar"><i id="m-clip-bar"></i></div></div>
+      <div class="meter"><div class="k">Débit reçu</div><div class="v" id="m-rate">—</div></div>
+      <div class="meter"><div class="k">Blocs perdus</div><div class="v" id="m-drops">—</div></div>
+      <div class="meter"><div class="k">Niveau du canal</div><div class="v" id="m-pow">—</div><div class="bar"><i id="m-pow-bar"></i></div></div>
+      <div class="meter"><div class="k">Crête (1 s)</div><div class="v" id="m-peak">—</div><div class="bar"><i id="m-peak-bar"></i></div></div>
+      <div class="meter"><div class="k">Enregistrement</div><div class="v" id="m-rec">—</div></div>
+    </div>
+    <div class="hint" id="lv-advice"></div>
+    <div id="lv-alarm" hidden></div>
+    <div class="plot" id="live-spec"><canvas></canvas><div class="title">Spectre</div><div class="readout"></div></div>
+    <div class="plot" id="live-wf"><canvas></canvas><div class="title">Cascade (le temps défile vers le bas)</div><div class="readout"></div></div>
+  </div>
+</section>
+
+<!-- ============================================================ SWEEP -->
+<section class="tab" id="tab-sweep">
+  <aside>
+    <fieldset>
+      <legend>Plage à balayer</legend>
+      <div class="row">
+        <div><label>Début (MHz)</label><input id="sw-f0" type="number" value="80" min="0" max="7250"></div>
+        <div><label>Fin (MHz)</label><input id="sw-f1" type="number" value="1100" min="1" max="7250"></div>
+      </div>
+      <label>Préréglages</label>
+      <select id="sw-preset">
+        <option value="">— choisir —</option>
+        <option value="1:6000">Tout (1 – 6000 MHz)</option>
+        <option value="80:1100">VHF/UHF (80 – 1100 MHz)</option>
+        <option value="87:109">Radio FM (87 – 109 MHz)</option>
+        <option value="118:138">Bande aviation (118 – 138 MHz)</option>
+        <option value="174:230">Radio numérique DAB+ (174 – 230 MHz)</option>
+        <option value="400:470">UHF 400 – 470 MHz (TETRA, 433, PMR, bipeurs)</option>
+        <option value="420:450">UHF 70 cm, 433 MHz, PMR (420 – 450 MHz)</option>
+        <option value="470:694">Télévision TNT (470 – 694 MHz)</option>
+        <option value="860:880">ISM 868 MHz</option>
+        <option value="920:965">GSM 900 (liaison descendante)</option>
+        <option value="1800:1880">GSM/4G 1800</option>
+        <option value="2400:2500">Wi-Fi / Bluetooth 2,4 GHz</option>
+        <option value="2400:2485">Zigbee 2,4 GHz (canaux 11 à 26)</option>
+        <option value="5150:5900">Wi-Fi 5 GHz</option>
+      </select>
+      <label>Résolution (largeur d'un point)</label>
+      <select id="sw-bin">
+        <option value="10000">10 kHz (fin, lent)</option><option value="50000">50 kHz</option>
+        <option value="100000">100 kHz</option><option value="250000" selected>250 kHz</option>
+        <option value="500000">500 kHz</option><option value="1000000">1 MHz (rapide)</option>
+      </select>
+      <label>Gain LNA <b id="sw-lna-v">24 dB</b></label>
+      <input id="sw-lna" type="range" min="0" max="40" step="8" value="24">
+      <label>Gain VGA <b id="sw-vga-v">20 dB</b></label>
+      <input id="sw-vga" type="range" min="0" max="62" step="2" value="20">
+      <label class="check"><input id="sw-amp" type="checkbox"> Ampli RF +11 dB</label>
+      <div class="row" style="margin-top:10px">
+        <button id="sw-start" class="primary">▶ Balayer</button>
+        <button id="sw-stop" disabled>■ Arrêter</button>
+      </div>
+      <div class="hint">Le HackRF saute de 20 MHz en 20 MHz : il peut parcourir 6 GHz en moins d'une seconde. Idéal pour repérer où il y a de l'activité.</div>
+    </fieldset>
+    <fieldset>
+      <legend>Affichage</legend>
+      <label>Échelle dB <b id="sw-range-v">-90 … -20</b></label>
+      <div class="row">
+        <input id="sw-min" type="range" min="-120" max="-20" value="-90">
+        <input id="sw-max" type="range" min="-80" max="20" value="-20">
+      </div>
+      <div class="row" style="margin-top:6px">
+        <button id="sw-auto">Échelle auto</button>
+        <button id="sw-clear">Effacer max</button>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>📋 Inventaire</legend>
+      <label>Plage</label>
+      <select id="inv-range"><option value="1:6000">Tout (1 – 6000 MHz, ≈ 20 s)</option><option value="80:1100">VHF / UHF (80 – 1100 MHz)</option><option value="cur">Plage du balayage ci-dessus</option></select>
+      <div class="row">
+        <div><label>Passes</label><input id="inv-n" type="number" value="25" min="5" max="200"></div>
+        <div><label>Note</label><input id="inv-note" type="text" placeholder="ex. nuit, ANT500"></div>
+      </div>
+      <button id="inv-go" class="primary" style="width:100%;margin-top:8px">📋 Lancer l'inventaire</button>
+      <label>Inventaires enregistrés</label>
+      <select id="inv-list"><option value="">—</option></select>
+      <label>Comparer avec</label>
+      <select id="inv-cmp"><option value="">—</option></select>
+      <div class="hint">Classe les signaux par bande (marge au-dessus du bruit, part occupée, activité) et signale les artefacts du balayage. Utilise les gains réglés plus haut. Arrête la réception en cours.</div>
+    </fieldset>
+    <fieldset>
+      <legend>Pics détectés</legend>
+      <table class="peaks"><thead><tr><th>Fréquence</th><th>Niveau</th></tr></thead><tbody id="sw-peaks"></tbody></table>
+      <div class="hint">Clique sur un pic (ou sur le spectre) pour l'écouter en live.</div>
+    </fieldset>
+  </aside>
+  <div class="splitter" title="Glisser pour élargir ou réduire le menu · double-clic : largeur par défaut"><button class="side-toggle" title="Replier / déplier le menu">‹</button></div>
+  <div class="view">
+    <div class="plot" id="sw-spec"><canvas></canvas><div class="title">Spectre balayé — jaune : max-hold</div><div class="readout"></div></div>
+    <div class="plot" id="sw-wf"><canvas></canvas><div class="title">Historique</div><div class="readout"></div></div>
+    <div class="card" id="inv-out" hidden></div>
+  </div>
+</section>
+
+<!-- ============================================================ ANTENNES RELAIS -->
+<section class="tab" id="tab-cells">
+  <aside>
+    <fieldset>
+      <legend>Bandes 4G à explorer</legend>
+      <div id="cl-bands"></div>
+      <div class="row" style="margin-top:6px"><button id="cl-all">Toutes</button><button id="cl-none">Aucune</button></div>
+      <div class="hint">Liaison descendante seulement (ce que les antennes émettent). En 5G (3,5 GHz), toute la bande est explorée : blocs de synchronisation (cellule, faisceaux, MIB) puis SIB1 de chaque cellule (opérateur, zone, porteuse).</div>
+    </fieldset>
+    <fieldset>
+      <legend>Réception</legend>
+      <label>Gain LNA <b id="cl-lna-v">24 dB</b></label>
+      <input id="cl-lna" type="range" min="0" max="40" step="8" value="24">
+      <label>Gain VGA de départ <b id="cl-vga-v">20 dB</b></label>
+      <input id="cl-vga" type="range" min="0" max="62" step="2" value="20">
+      <label class="check"><input id="cl-amp" type="checkbox"> Ampli RF +11 dB</label>
+      <label>Durée de chaque capture <b id="cl-sec-v">0,25 s</b></label>
+      <input id="cl-sec" type="range" min="0.1" max="1" step="0.05" value="0.25">
+      <label class="check"><input id="cl-si" type="checkbox" checked> Lire aussi les autres SIB (SIB2 et suivants : porteuses voisines, 3G/2G, 5G… ; ≈ 5 à 10 s de plus par porteuse)</label>
+      <label class="check"><input id="cl-tgt" type="checkbox" checked> Chercher ensuite les porteuses annoncées par les cellules lues (SIB5) mais pas trouvées (capture ciblée de 1 s, détection plus sensible)</label>
+      <label class="check"><input id="cl-keep" type="checkbox"> Garder les captures IQ (20 Méch/s, 10 Mo par quart de seconde)</label>
+      <div id="cl-ant-hint" class="hint" style="margin-top:6px"></div>
+      <label>Note</label><input id="cl-note" type="text" placeholder="ex. fenêtre, dehors">
+      <div class="row" style="margin-top:10px">
+        <button id="cl-start" class="primary">▶ Chercher</button>
+        <button id="cl-stop" disabled>■ Arrêter</button>
+      </div>
+      <div class="hint">Captures de 20 MHz qui se chevauchent, puis une capture centrée sur chaque porteuse dont le SIB1 n'a pas pu être lu. Le VGA s'ajuste tout seul (baisse si ça sature, monte si c'est trop faible). Environ 40 s pour toutes les bandes. Arrête le Live et le balayage.</div>
+    </fieldset>
+    <fieldset>
+      <legend>🛡️ Veille</legend>
+      <label>Une recherche toutes les</label>
+      <select id="vl-int"><option value="5">5 min</option><option value="10" selected>10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 h</option></select>
+      <label class="check"><input id="vl-tgt" type="checkbox"> Recherche ciblée à chaque tour (plus long)</label>
+      <div class="row" style="margin-top:6px"><button id="vl-start" class="primary">▶ Démarrer la veille</button><button id="vl-stop" disabled>■ Arrêter</button><button id="vl-now" disabled title="Lancer le prochain tour tout de suite">⏩ Maintenant</button></div>
+      <div id="vl-status" class="hint" style="margin-top:6px">arrêtée</div>
+      <div class="hint">Relance la recherche (bandes cochées ci-dessus) et la juge avec la vigie ; alerte dès un signe moyen ou fort. Ne prend jamais le HackRF pendant le Live ou un balayage (le tour est reporté, ou interrompu si tu lances le Live). Chaque tour est enregistré (≈ 0,2 Mo).</div>
+    </fieldset>
+    <fieldset>
+      <legend>Recherches enregistrées</legend>
+      <select id="cl-list"><option value="">—</option></select>
+      <label>Comparer avec</label>
+      <select id="cl-cmp"><option value="">—</option></select>
+      <div class="hint">Compare cellule par cellule le rapport signal/bruit (RSB) de deux recherches : idéal pour choisir entre deux antennes ou deux emplacements.</div>
+      <label>Opérateur</label>
+      <select id="cl-op"><option value="">Tous</option></select>
+      <label class="check"><input id="cl-unconf" type="checkbox"> Montrer aussi les détections non confirmées</label>
+      <button id="cl-del" style="width:100%;margin-top:6px">🗑 Supprimer cette recherche</button>
+    </fieldset>
+  </aside>
+  <div class="splitter" title="Glisser pour élargir ou réduire le menu · double-clic : largeur par défaut"><button class="side-toggle" title="Replier / déplier le menu">‹</button></div>
+  <div class="view">
+    <div class="card" id="cl-progress" hidden><h3>Recherche en cours</h3><div class="bar"><div id="cl-bar"></div></div><div id="cl-msg" class="hint"></div></div>
+    <div class="card" id="vl-card" hidden><h3>🛡️ Journal de la veille</h3><div id="vl-journal"></div></div>
+    <div class="card" id="cl-out"><h3>📶 Antennes relais 4G</h3>
+      <p class="hint" style="font-size:13px">Choisis les bandes puis lance la recherche. Pour chaque cellule trouvée, l'outil lit ce que l'antenne diffuse à tous les téléphones :
+      la <b>synchronisation</b> (PSS/SSS → identifiant physique PCI), le <b>MIB</b> (largeur de la porteuse, nombre d'antennes, numéro de trame) puis le <b>SIB1</b>
+      (opérateur, code de zone TAC, identité de la cellule). Réception seule : rien n'est émis.</p></div>
+  </div>
+</section>
+
+<!-- ============================================================ CAPTURES -->
+<section class="tab" id="tab-caps">
+  <aside>
+    <fieldset>
+      <legend>Captures</legend>
+      <input id="cap-search" type="text" placeholder="🔎 Chercher (nom, notes, fréquence, antenne…)">
+      <div class="row" style="margin:6px 0">
+        <span class="hint" id="cap-total" style="margin:0"></span>
+        <button id="cap-del-sel" class="danger" style="flex:0 0 auto" hidden>🗑 Supprimer la sélection</button>
+      </div>
+      <div class="caplist" id="cap-list"></div>
+    </fieldset>
+    <fieldset>
+      <legend>Importer</legend>
+      <div class="hint" style="margin-top:0">Depuis le PortaPack : copie le .C16 (ou .C8) <b>et</b> son .TXT depuis la carte SD (dossier CAPTURES). Fonctionne aussi avec .cs8 (hackrf_transfer), .cu8 (RTL-SDR), .cf32 (GNU Radio).</div>
+      <label>Fichier IQ</label><input id="imp-file" type="file">
+      <label>Fichier .TXT (PortaPack, facultatif)</label><input id="imp-txt" type="file" accept=".txt,.TXT">
+      <div class="row">
+        <div><label>Fréq. (MHz)</label><input id="imp-fc" type="number" step="any"></div>
+        <div><label>Éch. (kHz)</label><input id="imp-sr" type="number" step="any"></div>
+      </div>
+      <label>Format</label>
+      <select id="imp-fmt"><option value="">auto (extension)</option><option>cs8</option><option>cu8</option><option>cs16</option><option>cf32</option></select>
+      <button id="imp-btn" style="margin-top:8px;width:100%">Importer</button>
+    </fieldset>
+  </aside>
+  <div class="splitter" title="Glisser pour élargir ou réduire le menu · double-clic : largeur par défaut"><button class="side-toggle" title="Replier / déplier le menu">‹</button></div>
+  <div class="view" id="an-view">
+    <div class="empty" id="an-empty">Choisis une capture à gauche, ou enregistre-en une depuis l'onglet Live.</div>
+    <div id="an-main" hidden style="display:flex;flex-direction:column;gap:10px">
+      <div class="card">
+        <div class="row" style="align-items:start">
+          <div style="flex:2"><input id="an-name" type="text" style="font-weight:600;font-size:16px"></div>
+          <div class="row tight" style="flex:0">
+            <button id="an-raw">⬇ IQ brut</button>
+            <button id="an-del" class="danger">Supprimer</button>
+          </div>
+        </div>
+        <div id="an-info" class="hint"></div>
+        <div id="an-stats" style="margin-top:6px"></div>
+        <div class="row" style="margin-top:6px">
+          <div><label>Antenne</label><input id="an-ant" type="text" placeholder="ex. antenne 4G/5G (2,4 GHz)"></div>
+          <div><label>Filtre</label><input id="an-filt" type="text" placeholder="ex. coupe-bande FM"></div>
+        </div>
+        <div id="an-ant-hint" class="hint" style="margin-top:4px"></div>
+        <textarea id="an-notes" rows="2" placeholder="Notes (ce que tu as capturé, l'antenne, l'endroit…)" style="margin-top:6px"></textarea>
+      </div>
+
+      <div class="card">
+        <div class="toolbar">
+          <div><label>Taille FFT</label><select id="an-nfft"><option>256</option><option>512</option><option selected>1024</option><option>2048</option><option>4096</option></select></div>
+          <div><label title="Moyenne : niveau typique. Crête : garde le maximum de chaque ligne, aucune salve brève ne passe inaperçue.">Valeur par ligne</label><select id="an-agg"><option value="mean">Moyenne</option><option value="max">Crête (max)</option></select></div>
+          <div style="min-width:180px"><label>Contraste</label><div class="row"><input id="an-lo" type="range" min="0" max="250" value="30"><input id="an-hi" type="range" min="5" max="255" value="255"></div></div>
+          <div><button id="an-zoom" disabled>🔍 Zoomer sur la sélection</button></div>
+          <div><button id="an-full">Vue complète</button></div>
+          <div><button id="an-crop" title="Crée une nouvelle capture avec seulement la plage de temps sélectionnée (ou la vue zoomée)">✂ Garder cette portion</button></div>
+        </div>
+        <div class="hint">Trace un rectangle sur le spectrogramme pour sélectionner un signal (temps × fréquence), puis analyse-le ou écoute-le.</div>
+      </div>
+      <div class="plot" id="an-spectro"><canvas></canvas><div class="title" id="an-spectro-title">Spectrogramme (fréquence → / temps ↓)</div><div class="readout"></div></div>
+      <div class="plot" id="an-avg"><canvas></canvas><div class="title">Spectre moyen (bleu) et max (jaune)</div><div class="readout"></div></div>
+
+      <div class="card">
+        <h3>Sélection <span id="an-sel" class="pill">aucune — tout le fichier, pleine bande</span></h3>
+        <div class="toolbar">
+          <div><label>Modulation numérique</label><select id="an-mode"><option value="auto" selected>Auto (choisit le décodeur)</option><option value="ook">OOK / ASK (tout ou rien)</option><option value="fsk">FSK (2 fréquences)</option><option value="zigbee">Zigbee (IEEE 802.15.4, 2,4 GHz)</option><option value="adsb">ADS-B / Mode S (avions, 1090 MHz)</option><option value="lora">LoRa (LoRaWAN, Meshtastic, MeshCore)</option><option value="lte">LTE / 4G (antennes relais)</option></select></div>
+          <div><label>Seuil (vide = auto)</label><input id="an-thr" type="number" step="any" placeholder="auto"></div>
+          <div><label>Anti-rebond (µs)</label><input id="an-min" type="number" value="0" min="0"></div>
+          <div><button id="an-go" class="primary">⚙ Analyser</button></div>
+          <div style="border-left:1px solid var(--line);padding-left:10px"><label>Écouter</label>
+            <div class="row"><select id="an-dm"><option value="nfm">NFM</option><option value="wfm">WFM</option><option value="am">AM</option></select><button id="an-listen">🔊</button></div></div>
+          <div><label>Exporter la sélection (temps)</label>
+            <div class="row"><button id="an-exp-cs8">.cs8</button><button id="an-exp-mh" title="Pour l'application Replay du PortaPack">PortaPack</button></div></div>
+        </div>
+        <audio id="an-audio" controls hidden style="width:100%;margin-top:8px"></audio>
+      </div>
+
+      <div class="card" id="mk-card">
+        <h3>📍 Repères <span class="hint">tes gestes : posés pendant l'enregistrement, ou ici. Une sélection sur le spectrogramme remplit le début et la fin ; il ne reste qu'à écrire le geste. Clique un repère pour le resélectionner.</span></h3>
+        <div id="mk-cap-list" class="hint">Aucun repère.</div>
+        <div class="row" style="margin-top:6px">
+          <input id="mk-t" type="number" step="0.001" min="0" placeholder="début (s)" title="Rempli automatiquement par la sélection du spectrogramme" style="flex:0 0 110px">
+          <input id="mk-t1" type="number" step="0.001" min="0" placeholder="fin (facultatif)" title="Rempli automatiquement par la sélection ; vide = repère à un instant" style="flex:0 0 120px">
+          <input id="mk-l" type="text" placeholder="ce que tu as fait (ex. appli Tydom : monter)">
+          <button id="mk-add" style="flex:0 0 auto">Ajouter</button>
+        </div>
+      </div>
+
+      <div class="card" id="pk-card">
+        <h3>🧩 Comparer les paquets</h3>
+        <div class="toolbar">
+          <div><label>Protocole</label><select id="pk-profile"><option value="x3d">Delta Dore X3D</option><option value="">Personnalisé…</option></select></div>
+          <div class="pk-custom" hidden><label>Fréquence (MHz)</label><input id="pk-f" type="number" step="any"></div>
+          <div class="pk-custom" hidden><label>Largeur (kHz)</label><input id="pk-bw" type="number" step="any" value="200"></div>
+          <div class="pk-custom" hidden><label>Débit (bauds)</label><input id="pk-baud" type="number" value="9600"></div>
+          <div class="pk-custom" hidden><label>Modulation</label><select id="pk-mode"><option value="fsk">FSK</option><option value="ook">OOK</option></select></div>
+          <div class="pk-custom" hidden><label>Synchro (hex)</label><input id="pk-sync" type="text" placeholder="2DD4"></div>
+          <div class="pk-custom" hidden><label>Erreurs tolérées</label><input id="pk-err" type="number" value="2" min="0" max="8"></div>
+          <div class="pk-custom" hidden><label>Longueur (octets)</label><input id="pk-len" type="number" value="32"></div>
+          <div class="pk-custom" hidden><label>Grouper par octets</label><input id="pk-group" type="text" placeholder="4-6,7-9"></div>
+          <div><label class="check" style="margin:0"><input type="checkbox" id="pk-bursts" checked> 1 ligne par salve</label></div>
+          <div><button id="pk-go" class="primary">🧩 Comparer</button></div>
+        </div>
+        <div class="hint">Utilise la plage de temps sélectionnée (sinon toute la capture). Les octets qui changent au sein d'un même émetteur sont surlignés ; tes repères s'intercalent dans la chronologie.</div>
+        <div id="pk-out"></div>
+      </div>
+
+      <div class="card" id="ai-card">
+        <h3>🤖 Assistant Claude <span class="hint" id="ai-status"></span></h3>
+        <div id="ai-setup" class="hint warn" hidden></div>
+        <div id="ai-log" class="ai-log"></div>
+        <div class="ai-chips" id="ai-chips">
+          <button data-q="Qu'est-ce que c'est que ce signal ? Explique-moi ce qu'on voit.">Qu'est-ce que c'est ?</button>
+          <button data-q="Aide-moi à décoder ce signal : trouve les salves, essaie OOK et FSK, et explique le codage.">Aide-moi à décoder</button>
+          <button data-q="Mes réglages (gain, échantillonnage, durée) étaient-ils bons pour cette capture ? Que changer la prochaine fois ?">Mes réglages étaient-ils bons ?</button>
+          <button data-q="Explique-moi les résultats de la dernière analyse, comme à un débutant.">Explique l'analyse</button>
+        </div>
+        <textarea id="ai-q" rows="2" placeholder="Pose une question sur cette capture… (Entrée pour envoyer, Maj+Entrée pour aller à la ligne)"></textarea>
+        <div class="row" style="margin-top:6px">
+          <label class="check" style="flex:1"><input type="checkbox" id="ai-img" checked> Joindre l'image du spectrogramme (et de l'enveloppe)</label>
+          <button id="ai-new" style="flex:0 0 auto">Nouvelle conversation</button>
+          <button id="ai-send" class="primary" style="flex:0 0 auto">Envoyer</button>
+        </div>
+        <div class="hint">La question, le contexte de la capture et les images sont envoyés à l'API Claude d'Anthropic. Claude peut relancer lui-même des analyses sur le fichier. Chaque question consomme des crédits API.</div>
+      </div>
+
+      <div id="an-results" hidden style="display:flex;flex-direction:column;gap:10px">
+        <div class="card" id="an-summary"></div>
+        <div class="plot" id="an-env"><canvas></canvas><div class="title">Enveloppe (amplitude) — pointillés : seuil</div><div class="readout"></div></div>
+        <div class="plot" id="an-freq"><canvas></canvas><div class="title">Fréquence instantanée (là où il y a du signal)</div><div class="readout"></div></div>
+        <div class="grid2">
+          <div class="plot" id="an-iq"><canvas></canvas><div class="title">Constellation I/Q</div></div>
+          <div class="plot" id="an-cspec"><canvas></canvas><div class="title">Spectre du canal extrait</div><div class="readout"></div></div>
+        </div>
+        <div class="card"><h3>Paquets décodés</h3><div id="an-packets"></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ APPRENDRE -->
+<section class="tab doc" id="tab-learn"><div class="inner" id="learn"></div></section>
+</main>
+<div id="toast"></div>
+
+<script src="js/common.js"></script>
+<script src="js/antennas.js"></script>
+<script src="js/live.js"></script>
+<script src="js/sweep.js"></script>
+<script src="js/cells.js"></script>
+<script src="js/captures.js"></script>
+<script src="js/assistant.js"></script>
+<script src="js/learn.js"></script>
+</body>
+</html>
