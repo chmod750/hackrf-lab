@@ -208,10 +208,8 @@ def test_clock_outlier_found_in_one_capture():
     conf = [c for c in res["cells"] if c["confirmed"]]
     assert sorted(c["pci"] for c in conf) == [11, 22, 33]
 
-    class S:
-        _t0 = time.time()
     for c in conf:
-        cells.CellSurvey._clock(S(), x, c, fc)
+        cells._measure(x, c, fc, 1.0)
     result = {"cells": conf}
     ca = cells.clock_analysis(result)
     assert ca and ca["n"] == 3
@@ -256,7 +254,8 @@ def test_recheck_marks_ghost(monkeypatch):
     monkeypatch.setattr(L, "scan", lambda *a, **k: {"cells": [], "ppm": None})
     c = {"f_dl_hz": 952.0e6, "pci": 5, "confirmed": True, "clock": [dict(t=1.0, ppm=-8.5)]}
     result = {"captures": [{"fc": 953.6e6}], "cells": [c]}
-    cells.CellSurvey._recheck(cells.CellSurvey(None, "/tmp"), result, Path("/tmp"), c, dict(lna=0, vga=0), False, -3.0)
+    s = cells.CellSurvey(None, "/tmp")
+    s._recheck_take(c, s._recheck(result, Path("/tmp"), c, dict(lna=0, vga=0), False, -3.0, cells._Inline()))
     assert c["ghost"] is True and c["clock_check"] == "absente"
     assert abs(result["captures"][-1]["fc"] - 952.0e6) > 1e6
 

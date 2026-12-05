@@ -26,6 +26,8 @@ from scipy import fft as sfft
 
 from . import lte_rrc
 
+FFT_WORKERS = -1     # fils des grandes FFT ; 1 dans un processus de décodage (les autres cœurs sont déjà occupés)
+
 SC = 15e3
 NRB_LIST = (6, 15, 25, 50, 75, 100)
 NFFT = {6: 128, 15: 256, 25: 512, 50: 1024, 75: 1536, 100: 2048}
@@ -910,7 +912,7 @@ class Spectrum:
         self.n = n
         buf = np.zeros(self.L, np.complex64)
         buf[:n] = x
-        self.X = sfft.fft(buf, workers=-1)
+        self.X = sfft.fft(buf, workers=FFT_WORKERS)
 
     def extract(self, f_shift, fs_out, full=True):
         nb = int(round(self.L * fs_out / self.fs))
@@ -921,7 +923,7 @@ class Spectrum:
         Y = self.X[(sh + j) % self.L]
         if nb > self.L:
             Y[np.abs(j) >= self.L // 2] = 0
-        y = sfft.ifft(Y, workers=-1, overwrite_x=True)
+        y = sfft.ifft(Y, workers=FFT_WORKERS, overwrite_x=True)
         y *= np.float32(nb / self.L)
         if res:   # |res| < fs/(2L) : moins d'un demi-tour sur le bloc, la simple précision suffit
             y *= np.exp(np.arange(nb, dtype=np.float32) * np.float32(-2 * np.pi * res / fs_out) * np.complex64(1j))
@@ -975,9 +977,9 @@ def pss_search(spec: Spectrum, f_offsets, cfo_grid, dur=0.02, min_score=0.1, min
         for cfo in cfo_grid:
             sh = int(round((fo + cfo) * spec.L / spec.fs))
             Y = spec.X[(sh + j) % spec.L]
-            corr = sfft.ifft(Y[None, :] * halves, axis=1, workers=-1)[:, :M]
+            corr = sfft.ifft(Y[None, :] * halves, axis=1, workers=FFT_WORKERS)[:, :M]
             if E is None:   # |y| ne dépend pas d'un décalage entier de cases : calculé une fois
-                y = sfft.ifft(Y, workers=-1)[:M + 128]
+                y = sfft.ifft(Y, workers=FFT_WORKERS)[:M + 128]
                 ce = np.cumsum(np.r_[0, np.abs(y) ** 2])
                 E = (ce[128:128 + M] - ce[:M]) + 1e-12
             for r in range(3):

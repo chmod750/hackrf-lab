@@ -89,7 +89,7 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 
 ### Antennes relais : identification des antennes 2G, 4G et 5G environnantes
 
-**Recherche.** Cocher les bandes (700, 800, 900, 1800, 2100, 2600 MHz, et 3,5 GHz pour la 5G), indiquer le montage d'antenne utilisé (📡, en haut à droite), puis lancer **▶ Chercher**. L'outil capture chaque bande par tranches de 20 MHz (12 MHz en 5G) pour y détecter les cellules, puis effectue une capture centrée sur chaque porteuse afin de lire ses messages. Le gain VGA s'ajuste automatiquement. Une recherche complète dure 2 min 30 à 3 min (dont une trentaine de secondes pour la 5G). Les recherches sont enregistrées ; la liste **Comparer avec** permet de comparer deux recherches cellule par cellule (antenne A / B, emplacement).
+**Recherche.** Cocher les bandes (700, 800, 900, 1800, 2100, 2600 MHz, et 3,5 GHz pour la 5G), indiquer le montage d'antenne utilisé (📡, en haut à droite), puis lancer **▶ Chercher**. L'outil capture chaque bande par tranches de 20 MHz (12 MHz en 5G) pour y détecter les cellules, puis effectue une capture centrée sur chaque porteuse afin de lire ses messages. Le gain VGA s'ajuste automatiquement. Une recherche complète dure 1 min 40 à 2 min (dont 25 à 40 s pour la 5G) : les captures sont décodées sur plusieurs cœurs, en priorité basse, pendant que le HackRF capture les suivantes ; elle est plus longue si le processeur est occupé par d'autres calculs. Les recherches sont enregistrées ; la liste **Comparer avec** permet de comparer deux recherches cellule par cellule (antenne A / B, emplacement).
 
 **Vue d'ensemble.** En tête des résultats, la carte 🪪 **Vue d'ensemble** réunit toutes les cellules, 2G, 4G et 5G, dans un même tableau : opérateur, identifiant radio (BSIC ou PCI), zone (LAC ou TAC), identité de la cellule, RSB, écart d'horloge, charge (4G) et verdict de la vigie. Les sections suivantes (balises 2G, 5G, puis le tableau 4G détaillé, replié par défaut) en donnent le détail. Dans le panneau de gauche, les bandes, la note et le bouton **Chercher** viennent en premier ; gains, durée des captures et options de lecture sont rangés sous **Réglages avancés**.
 
@@ -273,7 +273,7 @@ La clé reste sur la machine locale : elle n'est ni transmise à l'assistant Cla
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # une seule fois
-.venv/bin/python -m pytest                      # 183 tests, environ 2 min, sans HackRF
+.venv/bin/python -m pytest                      # 184 tests, environ 3 min, sans HackRF
 .venv/bin/python -m hackrf_lab.reference enregistrer   # facultatif : captures réelles de référence (HackRF requis)
 ```
 

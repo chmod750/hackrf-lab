@@ -91,7 +91,7 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
 ### Antennes relais (Cell towers): identifying nearby 2G, 4G and 5G towers
 
-**Search.** Tick the bands (700, 800, 900, 1800, 2100, 2600 MHz, and 3.5 GHz for 5G), set the antenna setup in use (📡, top right), then start **▶ Chercher** (search). The tool captures each band in 20 MHz slices (12 MHz for 5G) to detect cells, then takes a capture centred on each carrier to read its messages. The VGA gain adjusts automatically. A full search takes 2.5 to 3 minutes (about thirty seconds of it for 5G). Searches are saved; the **Comparer avec** (compare with) list compares two searches cell by cell (antenna A / B, location).
+**Search.** Tick the bands (700, 800, 900, 1800, 2100, 2600 MHz, and 3.5 GHz for 5G), set the antenna setup in use (📡, top right), then start **▶ Chercher** (search). The tool captures each band in 20 MHz slices (12 MHz for 5G) to detect cells, then takes a capture centred on each carrier to read its messages. The VGA gain adjusts automatically. A full search takes 1 min 40 s to 2 minutes (25 to 40 s of it for 5G): captures are decoded on several CPU cores, at low priority, while the HackRF records the next ones; it takes longer when the processor is busy with other work. Searches are saved; the **Comparer avec** (compare with) list compares two searches cell by cell (antenna A / B, location).
 
 **Overview.** At the top of the results, the 🪪 **Vue d'ensemble** (overview) card gathers all cells, 2G, 4G and 5G, in one table: operator, radio identifier (BSIC or PCI), area (LAC or TAC), cell identity, SNR, clock offset, load (4G) and watch verdict. The following sections (2G beacons, 5G, then the detailed 4G table, collapsed by default) give the details. In the left panel, the bands, the note and the **Chercher** (search) button come first; gains, capture duration and decoding options are under **Réglages avancés** (advanced settings).
 
@@ -275,7 +275,7 @@ The key stays on the local machine: it is neither sent to the Claude assistant n
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once
-.venv/bin/python -m pytest                      # 183 tests, about 2 min, no HackRF needed
+.venv/bin/python -m pytest                      # 184 tests, about 3 min, no HackRF needed
 .venv/bin/python -m hackrf_lab.reference enregistrer   # optional: real reference captures (HackRF required)
 ```
 

@@ -32,3 +32,11 @@ def make_capture(store):
 def noise(n, level, seed=0):
     rng = np.random.default_rng(seed)
     return (rng.standard_normal(n) + 1j * rng.standard_normal(n)) * level
+
+
+@pytest.fixture(autouse=True)
+def _decode_in_process(monkeypatch):
+    """Recherches simulées : décodage sur place, pour que les fonctions remplacées par monkeypatch servent
+    (un processus de décodage réimporte les modules d'origine)."""
+    from hackrf_lab import cells
+    monkeypatch.setattr(cells, "DECODE_WORKERS", 0)

@@ -2,6 +2,7 @@
 import json
 
 import numpy as np
+import pytest
 
 from hackrf_lab import cells, lte as L, nr, nr_sib1, nr_tx
 
@@ -433,3 +434,17 @@ def test_tdd_patterns_1_and_2():
     # créneau mixte : 6 symboles DL, puis flexibles, puis 4 UL
     assert not nr_sib1._hits_ul(one, 3, 0, 0, 2) and nr_sib1._hits_ul(one, 3, 0, 10, 2) and nr_sib1._hits_ul(one, 4, 0, 0, 1)
     assert nr_sib1._dl_slot({}, 7) and not nr_sib1._ul_slot({}, 7)              # sans motif connu : tout descendant
+
+
+def test_nr_decoder_pool_falls_back_inline(monkeypatch):
+    """Décodage sur plusieurs cœurs : si un processus meurt, la suite se décode sur place."""
+    import os
+    monkeypatch.setattr(cells, "DECODE_WORKERS", 6)
+    from concurrent.futures.process import BrokenProcessPool
+    if (os.cpu_count() or 1) < 3:
+        pytest.skip("un seul processus de décodage")
+    with cells._decoder() as pool:
+        assert pool.submit(abs, -2).result() == 2
+        with pytest.raises(BrokenProcessPool):
+            pool.submit(os._exit, 1).result()
+        assert pool.submit(abs, -3).result() == 3

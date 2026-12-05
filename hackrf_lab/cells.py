@@ -10,7 +10,12 @@ blocs occupés.
 """
 from __future__ import annotations
 
+import concurrent.futures
+import concurrent.futures.process
+import contextlib
 import json
+import multiprocessing
+import os
 import subprocess
 import tempfile
 import threading
@@ -236,6 +241,8 @@ NR_STEP = 12e6             # nr.scan explore ±6 MHz autour du centre d'une capt
 NR_SIB1_SECONDS = 0.36     # deux périodes du SIB1 (160 ms) au moins : répétitions combinées
 NR_SI_MAX_SECONDS = 1.4    # capture des SIB2 à 5 5G : période des SI ≤ 1,28 s
 NR_SIB1_MAX = 8            # cellules 5G dont on lit le SIB1, par recherche
+DECODE_WORKERS = 4         # processus de décodage (2G, 4G, 5G), un par cœur physique ; < 2 : sur place
+DECODE_NICE = 5            # priorité abaissée : les autres calculs de la machine et hackrf_transfer passent avant
 
 
 def nr_plan(blocks):
@@ -300,6 +307,245 @@ def nr_operators(result):
         e["operator_nsa"] = True if any((x.get("2") or {}).get("nr_nsa") for x in sc) else (False if any("2" in x for x in sc) else None)
         e["operator_sa_mhz"] = sorted({x["f_mhz"] for y in sc for x in (y.get("24") or {}).get("nr", [])
                                       if x.get("f_mhz") and abs(x["f_mhz"] - e["ss_ref_mhz"]) < 100})
+
+
+# ------------------------------------------------------------------ décodage sur plusieurs cœurs
+# Fonctions de niveau module (appelées dans un autre processus) : elles reçoivent les octets bruts de la capture.
+
+def _iq(raw):
+    return raw.astype(np.float32).view(np.complex64) / 128
+
+
+def _nr_scan_job(raw, fc, f_lo, f_hi, ppm):
+    return nr5g.scan(_iq(raw), FS, fc, f_lo=f_lo, f_hi=f_hi, ppm=ppm)
+
+
+def _nr_reread(x, fc, ss, pci, ppm):
+    """La cellule relue dans une capture centrée sur son CORESET#0 (repère de temps et horloge)."""
+    again = nr5g.scan(x, FS, fc, f_lo=ss - 1e3, f_hi=ss + 1e3, ppm=ppm)
+    return next((k for a in again for k in a["cells"] if k["pci"] == pci and k.get("mib")), None)
+
+
+def _nr_sib1_job(raw, fc, ss, pci, ppm, period_ms):
+    x = _iq(raw)
+    cc = _nr_reread(x, fc, ss, pci, ppm)
+    return (None, None) if cc is None else (cc, nr_sib1.read_sib1(x, FS, fc, ss, cc, ppm, period_ms=period_ms))
+
+
+def _nr_si_job(raw, fc, ss, pci, ppm, sib1, period_ms):
+    x = _iq(raw)
+    cc = _nr_reread(x, fc, ss, pci, ppm)
+    return (None, None) if cc is None else (cc, nr_sib1.read_si(x, FS, fc, ss, cc, ppm, sib1, period_ms=period_ms))
+
+
+def _lte_scan_job(raw, fc, f_lo, f_hi, tag, guess, wide, gsm_band, t):
+    """1re passe : cellules d'une capture de bande (horloge, charge, raie centrale) et balises GSM éventuelles."""
+    x = _iq(raw)
+    res = lte.scan(x, FS, fc, f_lo=f_lo, f_hi=f_hi, ppm=guess)
+    if wide and guess is not None and not any(c.get("confirmed") for c in res["cells"]):
+        res = lte.scan(x, FS, fc, f_lo=f_lo, f_hi=f_hi, ppm=None)
+    for c in res["cells"]:
+        c["band_tag"] = tag
+        c["capture_fc"] = fc
+        _measure(x, c, fc, t)
+    beacons = None
+    if gsm_band:
+        beacons = gsm.detect_fcch(x, FS, fc, f_lo, f_hi, ppm=guess or 0.0)
+        for b in beacons:
+            b["t"] = t
+    return res, beacons
+
+
+def _lte_centered_job(raw, f, ppm, si, sensitive, t):
+    """Capture centrée : cellules, SIB1 et autres SIB, paging. → (cellules à fusionner, nb de confirmées)."""
+    x = _iq(raw)
+    out, n_ok = [], 0
+    # mode sensible : seuils abaissés et trois débuts différents (la synchro n'est cherchée que sur 20 ms)
+    starts = [0, int(FS * 0.33), int(FS * 0.66)] if sensitive else [0]
+    for s0 in starts:
+        if s0 and s0 + int(FS * 0.3) > len(x):
+            break
+        kw = dict(min_score=0.01, min_ratio=5.0) if sensitive else {}
+        res = lte.scan(x[s0:s0 + int(FS * 0.3)], FS, f, f_lo=f - 0.15e6, f_hi=f + 0.15e6, ppm=ppm,
+                       x_full=x[s0:], **kw)
+        for c in res["cells"]:
+            rng = lte_rrc.range_of(c["f_dl_hz"])
+            c["band_tag"] = rng[2] if rng else "?"
+            c["capture_fc"] = f
+            _measure(x[s0:], c, f, t)
+            if sensitive:
+                c["found_by"] = "SIB5"
+            if si and c.get("sib1") and c.get("_sync"):
+                try:
+                    c["si"] = lte.read_si(x[s0:], FS, c)
+                except Exception as e:  # une lecture ratée ne doit pas arrêter la recherche
+                    c["si_error"] = f"{type(e).__name__}: {e}"
+                _paging(x[s0:], c)
+            n_ok += bool(c.get("confirmed"))
+            if c.get("confirmed") or not sensitive:
+                out.append(c)
+        if n_ok:
+            break
+    return out, n_ok
+
+
+def _lte_recheck_job(raw, fc2, f, pci, ppm, t):
+    """Contre-vérification d'horloge : la cellule (ou None si absente) relue sur une capture décalée."""
+    x = _iq(raw)
+    res = lte.scan(x[:int(FS * 0.3)], FS, fc2, f_lo=f - 0.15e6, f_hi=f + 0.15e6, ppm=ppm, x_full=x, want_sib1=False)
+    same = [o for o in res["cells"] if o.get("confirmed") and o.get("pci") == pci]
+    if not same:
+        return None
+    _measure(x, same[0], fc2, t)
+    return same[0]
+
+
+def _gsm_job(raw, fc, grp, err, t):
+    """Balises GSM d'une capture : horloge remesurée (contre-vérification pour la vigie) et lecture complète.
+    → un dict de champs ajoutés par balise."""
+    x = _iq(raw)
+    out = []
+    for g in grp:
+        d = {}
+        f_rel = g["f_mhz"] * 1e6 * (1 + err) - fc
+        # horloge remesurée sur cette 2e capture (autre centre, 2 s) : contre-vérification pour la vigie
+        f_nom = g["f_mhz"] * 1e6 + gsm.TONE_HZ
+        try:
+            tf = gsm.tone_offset(x, FS, f_nom * (1 + err) - fc)
+        except Exception:
+            tf = None
+        if tf is not None:
+            d["clock2"] = dict(t=t, fc=fc, ppm=round(((tf[0] + fc) - f_nom) / f_nom * 1e6, 5),
+                               ppm_std=round(tf[1] / f_nom * 1e6, 4), bursts=tf[2])
+        try:
+            dec = gsm_rx.decode_carrier(x, FS, f_rel)
+            d["cell"] = gsm_rx.summarize(dec)
+            d["bcch_hex"] = [b["hex"] for b in dec.get("bcch", [])]
+        except Exception as e:          # une balise illisible ne doit pas arrêter la recherche
+            d["cell_error"] = f"{type(e).__name__}: {e}"
+        out.append(d)
+    return out
+
+
+def _measure(x, c, fc, t):
+    """Mesure fine de l'horloge d'une cellule confirmée (ajoutée à c["clock"], avec l'instant de la capture)."""
+    if not c.get("confirmed") or not c.get("_sync"):
+        return
+    try:
+        r = lte.fine_cfo(x, FS, c, max_frames=CLOCK_FRAMES)
+    except Exception:   # une mesure ratée ne doit pas arrêter la recherche
+        return
+    if r is None:
+        return
+    ppm = (c["cfo_hz"] + r["resid_hz"]) / c["f_dl_hz"] * 1e6
+    c.setdefault("clock", []).append(dict(t=t, fc=fc,
+                                          ppm=round(ppm, 5), std_hz=r["std_hz"], frames=r["frames"]))
+    off = abs(c["f_dl_hz"] - fc)
+    bw = ((c.get("mib") or {}).get("bw_mhz") or 20) * 1e6
+    occ = ((c.get("mib") or {}).get("n_rb") or 100) * 90e3      # demi-largeur occupée (RB de 180 kHz)
+    if off + occ < FS / 2 - 0.2e6:          # porteuse entière dans la capture : charge (RB occupés)
+        try:
+            ld = lte.rb_load(x, FS, c, max_frames=LOAD_FRAMES)
+        except Exception:
+            ld = None
+        if ld:
+            c.setdefault("load", []).append(dict(ld, t=t, fc=fc,
+                                                 snr_db=c.get("snr_db")))
+    if off > 100e3 and off + bw / 2 < FS / 2 - 0.5e6:
+        try:
+            d = lte.dc_leak(x, FS, c, max_frames=CLOCK_FRAMES)
+        except Exception:
+            d = None
+        if d:
+            c.setdefault("dc", []).append(dict(fc=fc, excess_db=float(d["excess_db"]), rel_db=float(d["dc_rel_db"])))
+
+
+def _paging(x, c):
+    """Appels de recherche (paging) de la cellule, aux occasions annoncées dans son SIB2 (nB, T).
+    Comptes seulement : aucune identité n'est gardée."""
+    s2 = sib_content(c).get("2") or {}
+    fp = s2.get("fp") or {}
+    if not fp.get("nB") or not fp.get("defaultPagingCycle"):
+        return
+    try:
+        t_frames = int(str(fp["defaultPagingCycle"]).lstrip("rf"))
+        r = lte.read_paging(x, FS, c, nb=fp["nB"], t_frames=t_frames, max_frames=PAGING_FRAMES)
+    except Exception:
+        return
+    if not r or not r["frames"]:
+        return
+    tot = dict(records=0, s_tmsi=0, imsi=0, other=0, cs=0, unreadable=0)
+    for h in r["hex"]:
+        p = lte_rrc.parse_paging(bytes.fromhex(h))
+        if p is None:
+            tot["unreadable"] += 1
+            continue
+        for k in ("records", "s_tmsi", "imsi", "other", "cs"):
+            tot[k] += p[k]
+    c["paging"] = dict(seconds=round(r["frames"] * 0.01, 2), occasions=r["occasions"], dci=r["dci"],
+                       messages=r["messages"], nB=fp["nB"], T=t_frames, **tot)
+
+def _worker_init():
+    lte.FFT_WORKERS = 1
+    try:
+        os.nice(DECODE_NICE)
+    except OSError:
+        pass
+
+
+class _Inline:
+    """Repli sans processus séparés (même interface que l'exécuteur)."""
+    def submit(self, f, *a, **k):
+        fut = concurrent.futures.Future()
+        try:
+            fut.set_result(f(*a, **k))
+        except Exception as e:
+            fut.set_exception(e)
+        return fut
+
+
+@contextlib.contextmanager
+def _decoder():
+    """Processus de décodage (« spawn » : le serveur a des fils d'exécution, un fork serait risqué), un fil
+    chacun, en priorité basse. Mesuré sur 4 cœurs physiques (8 fils) : 6 processus à FFT multi-fils → chaque
+    décodage 2,5× plus lent ; 4 processus à un fil → 6 captures 4G en 9,7 s au lieu de ≈ 25 s."""
+    n = min(DECODE_WORKERS, (os.cpu_count() or 1) - 1)
+    if n < 2:
+        yield _Inline()
+        return
+    pool = _Pool(n)
+    try:
+        yield pool
+    finally:
+        pool.shutdown()
+
+
+class _Pool(_Inline):
+    """Exécuteur de processus qui se replie sur le décodage sur place si un processus meurt."""
+    def __init__(self, n):
+        # bibliothèques de calcul à un fil dans les processus de décodage (lu à leur démarrage)
+        for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+            os.environ.setdefault(k, "1")
+        self.ex = concurrent.futures.ProcessPoolExecutor(n, mp_context=multiprocessing.get_context("spawn"),
+                                                         initializer=_worker_init)
+        self.broken = False
+
+    def submit(self, f, *a, **k):
+        if not self.broken:
+            try:
+                fut = self.ex.submit(f, *a, **k)
+                fut.add_done_callback(self._check)
+                return fut
+            except (concurrent.futures.process.BrokenProcessPool, RuntimeError):
+                self.broken = True
+        return super().submit(f, *a, **k)
+
+    def _check(self, fut):
+        if isinstance(fut.exception(), concurrent.futures.process.BrokenProcessPool):
+            self.broken = True
+
+    def shutdown(self):
+        self.ex.shutdown(wait=True, cancel_futures=True)
 
 
 def _nr_rank(e):
@@ -373,51 +619,60 @@ class CellSurvey:
         hint = (self.calib.d.get("ppm") if self.calib else None)  # calibration précédente : point de départ
         gain = dict(lna=lna, vga=vga)
         try:
-            with tempfile.TemporaryDirectory(prefix="hackrf-cells-") as tmp:
+            with _decoder() as pool, tempfile.TemporaryDirectory(prefix="hackrf-cells-") as tmp:
+                pending = []
+
+                def take(band, fc, fut):
+                    nonlocal ppm
+                    try:
+                        res, beacons = fut.result()
+                    except Exception as e:      # une capture illisible ne doit pas arrêter la recherche
+                        result.setdefault("lte_errors", []).append(f"{fc / 1e6:.1f} MHz : {type(e).__name__}: {e}")
+                        return
+                    if res["ppm"] is not None and ppm is None:
+                        ppm = res["ppm"]
+                    for c in res["cells"]:
+                        self._merge(result, c)
+                    if beacons is not None:     # balises GSM (2G) dans la même capture : pour la vigie
+                        g = result.setdefault("gsm", dict(bands=[], carriers=[]))
+                        if band[2] not in g["bands"]:
+                            g["bands"].append(band[2])
+                        for bc in beacons:
+                            old = next((o for o in g["carriers"] if o["arfcn"] == bc["arfcn"]), None)
+                            if old is None:
+                                g["carriers"].append(bc)
+                            elif bc["hits"] > old["hits"]:
+                                old.update(bc)
+                    self._emit(cells=result["cells"])
+
                 for i, (band, fc) in enumerate(steps):
                     if self.stop_flag.is_set():
                         break
                     self._emit(step=i, message=f"{band[3]} : capture à {fc / 1e6:.1f} MHz")
                     raw, info = self._capture_auto(Path(tmp) / "c.cs8", fc, seconds, gain, amp)
                     result["captures"].append(dict(fc=fc, band=band[2], **info))
-                    self._emit(message=f"{band[3]} : recherche des cellules autour de {fc / 1e6:.1f} MHz")
-                    x = raw.astype(np.float32).view(np.complex64) / 128
-                    guess = ppm if ppm is not None else hint
-                    res = lte.scan(x, FS, fc, f_lo=band[0] * 1e6, f_hi=band[1] * 1e6, ppm=guess)
-                    if ppm is None and guess is not None and not any(c.get("confirmed") for c in res["cells"]):
-                        # la calibration précédente peut être fausse (autre HackRF, température) : grille large
-                        res = lte.scan(x, FS, fc, f_lo=band[0] * 1e6, f_hi=band[1] * 1e6, ppm=None)
-                    if res["ppm"] is not None and ppm is None:
-                        ppm = res["ppm"]
-                    for c in res["cells"]:
-                        c["band_tag"] = band[2]
-                        c["capture_fc"] = fc
-                        self._clock(x, c, fc)
-                        self._merge(result, c)
-                    if band[2] in GSM_BANDS:   # balises GSM (2G) dans la même capture : pour la vigie
-                        g = result.setdefault("gsm", dict(bands=[], carriers=[]))
-                        if band[2] not in g["bands"]:
-                            g["bands"].append(band[2])
-                        t_cap = round(time.time() - t0, 2)
-                        for b in gsm.detect_fcch(x, FS, fc, band[0] * 1e6, band[1] * 1e6, ppm=guess or 0.0):
-                            b["t"] = t_cap
-                            old = next((o for o in g["carriers"] if o["arfcn"] == b["arfcn"]), None)
-                            if old is None:
-                                g["carriers"].append(b)
-                            elif b["hits"] > old["hits"]:
-                                old.update(b)
                     if keep and store is not None:
                         self._keep(store, raw, fc, gain, amp, band, antenna, rf_filter)
-                    self._emit(cells=result["cells"])
-                # balises GSM : une capture de 2 s par groupe de balises (≤ 18 MHz), décodage de chacune
-                if gsm_decode and (result.get("gsm") or {}).get("carriers") and not self.stop_flag.is_set():
-                    self._gsm_pass(result, Path(tmp), gain, amp, ppm if ppm is not None else hint)
+                    # décodée sur un autre cœur pendant les captures suivantes ; la calibration précédente peut
+                    # être fausse (autre HackRF, température) : grille large si rien n'est confirmé avec elle
+                    guess = ppm if ppm is not None else hint
+                    pending.append((band, fc, pool.submit(
+                        _lte_scan_job, raw, fc, band[0] * 1e6, band[1] * 1e6, band[2], guess, ppm is None,
+                        band[2] in GSM_BANDS, self._t())))
+                    while pending and pending[0][2].done():     # dans l'ordre des captures
+                        take(*pending.pop(0))
+                self._wait(pending, take, "recherche des cellules")
                 # 2e passe : capture centrée sur chaque porteuse confirmée dont le SIB1 n'a pas été lu (porteuse
                 # qui débordait) et, si demandé, sur toutes pour lire les autres SIB (capture assez longue pour
-                # couvrir les périodes annoncées dans le SIB1)
+                # couvrir les périodes annoncées dans le SIB1) ; balises GSM : une capture de 2 s par groupe de
+                # balises (≤ 18 MHz), décodage de chacune
+                gsm_jobs = []
+                if gsm_decode and (result.get("gsm") or {}).get("carriers") and not self.stop_flag.is_set():
+                    gsm_jobs = self._gsm_pass(result, Path(tmp), gain, amp, ppm if ppm is not None else hint, pool)
                 todo = [c for c in result["cells"] if c.get("confirmed") and (si or "sib1" not in c)]
                 carriers = sorted({round(c["f_dl_hz"] / 1e5) * 1e5 for c in todo})
                 self.state["steps"] += len(carriers)
+                jobs = []
                 for j, f in enumerate(carriers):
                     if self.stop_flag.is_set():
                         break
@@ -428,7 +683,10 @@ class CellSurvey:
                         dur = max(dur, max(known) if known else 1.0)
                     what = "SIB1 et autres SIB" if si else "SIB1"
                     self._emit(step=len(steps) + j, message=f"{what} : capture centrée sur {f / 1e6:.1f} MHz ({dur:.1f} s)")
-                    self._centered(result, Path(tmp), f, dur, gain, amp, ppm, si, keep, store, antenna, rf_filter)
+                    jobs.append(self._centered(result, Path(tmp), f, dur, gain, amp, ppm, si, keep, store, antenna,
+                                               rf_filter, pool))
+                self._wait(gsm_jobs, self._gsm_take, "lecture des balises 2G")
+                self._wait([(result, fut) for fut in jobs], self._centered_take, "lecture des SIB")
                 # 3e passe : porteuses annoncées par les cellules lues (SIB5) mais pas trouvées par la recherche
                 # (trop faibles pour la détection rapide) : capture centrée plus longue, seuils de détection
                 # abaissés (le MIB, protégé par un CRC, écarte les fausses alarmes)
@@ -437,6 +695,7 @@ class CellSurvey:
                                if (lte_rrc.range_of(a["f_mhz"] * 1e6) or ("", "", ""))[2] in bands]
                     result["targeted"] = []
                     self.state["steps"] += len(missing)
+                    jobs = []
                     for k, a in enumerate(missing):
                         if self.stop_flag.is_set():
                             break
@@ -444,30 +703,36 @@ class CellSurvey:
                         self._emit(step=self.state["steps"] - len(missing) + k,
                                    message=f"porteuse annoncée ({', '.join(a['operators'])}) : {a['f_mhz']:.1f} MHz")
                         dur = max(seconds, 1.0)
-                        found = self._centered(result, Path(tmp), f, dur, gain, amp, ppm, si, keep, store, antenna,
-                                               rf_filter, sensitive=True)
+                        jobs.append((a, self._centered(result, Path(tmp), f, dur, gain, amp, ppm, si, keep, store,
+                                                       antenna, rf_filter, pool, sensitive=True)))
+
+                    def took(a, fut):
+                        found = self._centered_take(result, fut)
                         result["targeted"].append(dict(f_mhz=a["f_mhz"], operators=a["operators"], found=found))
+                    self._wait(jobs, took, "porteuses annoncées")
                 # horloge : dérive du HackRF, puis contre-vérification des cellules hors tolérance avec une
                 # capture décalée de 3 MHz (un « fantôme » du récepteur dépend du centre de capture et disparaît)
                 if clock_analysis(result) and not self.stop_flag.is_set():
                     sus = [c for c in result["cells"] if c.get("confirmed")
                            and abs(c.get("clock_dev_ppm") or 0) > CLOCK_SUSPECT_PPM][:6]
+                    jobs = []
                     for c in sus:
                         if self.stop_flag.is_set():
                             break
                         self._emit(message=f"horloge suspecte à {c['f_dl_hz'] / 1e6:.1f} MHz : contre-vérification")
-                        self._recheck(result, Path(tmp), c, gain, amp, ppm)
+                        jobs.append((c, self._recheck(result, Path(tmp), c, gain, amp, ppm, pool)))
+                    self._wait(jobs, self._recheck_take, "contre-vérification des horloges")
                     clock_analysis(result)
-            if nr and any(b[2] == "n78" for b in sel) and not self.stop_flag.is_set():
-                self._emit(step=self.state["steps"] - 1, message="5G 3,5 GHz : balayage de présence")
-                result["nr"] = nr_energy(gain["lna"], gain["vga"], amp)
-                # SSB sur toute la bande : la nuit, une cellule TDD peu chargée n'émet guère que ses SSB (5 % du
-                # temps au plus), invisibles en puissance moyenne (réel : aucun bloc au balayage, une cellule lue)
-                if not self.stop_flag.is_set():
-                    self._nr_pass(result, dict(gain), amp, ppm if ppm is not None else hint)
+                if nr and any(b[2] == "n78" for b in sel) and not self.stop_flag.is_set():
+                    self._emit(step=self.state["steps"] - 1, message="5G 3,5 GHz : balayage de présence")
+                    result["nr"] = nr_energy(gain["lna"], gain["vga"], amp)
+                    # SSB sur toute la bande : la nuit, une cellule TDD peu chargée n'émet guère que ses SSB (5 % du
+                    # temps au plus), invisibles en puissance moyenne (réel : aucun bloc au balayage, une cellule lue)
                     if not self.stop_flag.is_set():
-                        self._clock_bracket(result, gain, amp, ppm)
-                    clock_analysis(result)
+                        self._nr_pass(result, dict(gain), amp, ppm if ppm is not None else hint, pool=pool)
+                        if not self.stop_flag.is_set():
+                            self._clock_bracket(result, gain, amp, ppm)
+                        clock_analysis(result)
             conf_ppm = [c["ppm"] for c in result["cells"] if c.get("confirmed") and c.get("ppm") is not None]
             result["ppm"] = round(float(np.median(conf_ppm)), 2) if conf_ppm else ppm
             if self.calib and result["ppm"] is not None and not self.stop_flag.is_set():
@@ -489,65 +754,12 @@ class CellSurvey:
             self.hub.json(type="cells_error", error=self.state["error"])
 
     def _clock(self, x, c, fc):
-        """Mesure fine de l'horloge d'une cellule confirmée (ajoutée à c["clock"], avec l'instant de la capture)."""
-        if not c.get("confirmed") or not c.get("_sync"):
-            return
-        try:
-            r = lte.fine_cfo(x, FS, c, max_frames=CLOCK_FRAMES)
-        except Exception:   # une mesure ratée ne doit pas arrêter la recherche
-            return
-        if r is None:
-            return
-        ppm = (c["cfo_hz"] + r["resid_hz"]) / c["f_dl_hz"] * 1e6
-        c.setdefault("clock", []).append(dict(t=round(time.time() - getattr(self, "_t0", time.time()), 2), fc=fc,
-                                              ppm=round(ppm, 5), std_hz=r["std_hz"], frames=r["frames"]))
-        off = abs(c["f_dl_hz"] - fc)
-        bw = ((c.get("mib") or {}).get("bw_mhz") or 20) * 1e6
-        occ = ((c.get("mib") or {}).get("n_rb") or 100) * 90e3      # demi-largeur occupée (RB de 180 kHz)
-        if off + occ < FS / 2 - 0.2e6:          # porteuse entière dans la capture : charge (RB occupés)
-            try:
-                ld = lte.rb_load(x, FS, c, max_frames=LOAD_FRAMES)
-            except Exception:
-                ld = None
-            if ld:
-                c.setdefault("load", []).append(dict(ld, t=round(time.time() - getattr(self, "_t0", time.time()), 2), fc=fc,
-                                                     snr_db=c.get("snr_db")))
-        if off > 100e3 and off + bw / 2 < FS / 2 - 0.5e6:
-            try:
-                d = lte.dc_leak(x, FS, c, max_frames=CLOCK_FRAMES)
-            except Exception:
-                d = None
-            if d:
-                c.setdefault("dc", []).append(dict(fc=fc, excess_db=float(d["excess_db"]), rel_db=float(d["dc_rel_db"])))
+        _measure(x, c, fc, self._t())
 
-    def _paging(self, x, c):
-        """Appels de recherche (paging) de la cellule, aux occasions annoncées dans son SIB2 (nB, T).
-        Comptes seulement : aucune identité n'est gardée."""
-        s2 = sib_content(c).get("2") or {}
-        fp = s2.get("fp") or {}
-        if not fp.get("nB") or not fp.get("defaultPagingCycle"):
-            return
-        try:
-            t_frames = int(str(fp["defaultPagingCycle"]).lstrip("rf"))
-            r = lte.read_paging(x, FS, c, nb=fp["nB"], t_frames=t_frames, max_frames=PAGING_FRAMES)
-        except Exception:
-            return
-        if not r or not r["frames"]:
-            return
-        tot = dict(records=0, s_tmsi=0, imsi=0, other=0, cs=0, unreadable=0)
-        for h in r["hex"]:
-            p = lte_rrc.parse_paging(bytes.fromhex(h))
-            if p is None:
-                tot["unreadable"] += 1
-                continue
-            for k in ("records", "s_tmsi", "imsi", "other", "cs"):
-                tot[k] += p[k]
-        c["paging"] = dict(seconds=round(r["frames"] * 0.01, 2), occasions=r["occasions"], dci=r["dci"],
-                           messages=r["messages"], nB=fp["nB"], T=t_frames, **tot)
-
-    def _gsm_pass(self, result, tmp, gain, amp, ppm):
+    def _gsm_pass(self, result, tmp, gain, amp, ppm, pool):
         """Balises GSM relevées en 1re passe : capture de GSM_SECONDS par groupe (≤ 18 MHz), puis lecture de
-        chacune (SCH, messages système, paging du CCCH) ; résumé dans carrier["cell"]."""
+        chacune (SCH, messages système, paging du CCCH) ; résumé dans carrier["cell"].
+        → [(balises, futur)] : décodage en cours (_gsm_take)."""
         carriers = sorted(result["gsm"]["carriers"], key=lambda g: -g.get("snr_db", 0))[:GSM_MAX_CARRIERS]
         carriers.sort(key=lambda g: g["f_mhz"])
         groups, cur = [], []
@@ -559,78 +771,101 @@ class CellSurvey:
         if cur:
             groups.append(cur)
         err = (ppm or 0.0) * 1e-6
+        jobs = []
         for grp in groups:
             if self.stop_flag.is_set():
-                return
+                break
             fc = round((grp[0]["f_mhz"] + grp[-1]["f_mhz"]) / 2 * 10) / 10 * 1e6
             while any(abs(g["f_mhz"] * 1e6 - fc) < 150e3 for g in grp):   # pas de balise sur la raie centrale
                 fc += 0.3e6
             self._emit(message=f"2G : lecture des balises GSM autour de {fc / 1e6:.1f} MHz ({GSM_SECONDS:.0f} s)")
             raw, info = self._capture_auto(tmp / "c.cs8", fc, GSM_SECONDS, gain, amp)
             result["captures"].append(dict(fc=fc, band="GSM", seconds=GSM_SECONDS, **info))
-            x = raw.astype(np.float32).view(np.complex64) / 128
-            t_cap = round(time.time() - getattr(self, "_t0", time.time()), 2)
-            for g in grp:
-                if self.stop_flag.is_set():
-                    return
-                f_rel = g["f_mhz"] * 1e6 * (1 + err) - fc
-                # horloge remesurée sur cette 2e capture (autre centre, 2 s) : contre-vérification pour la vigie
-                f_nom = g["f_mhz"] * 1e6 + gsm.TONE_HZ
-                try:
-                    tf = gsm.tone_offset(x, FS, f_nom * (1 + err) - fc)
-                except Exception:
-                    tf = None
-                if tf is not None:
-                    g["clock2"] = dict(t=t_cap, fc=fc, ppm=round(((tf[0] + fc) - f_nom) / f_nom * 1e6, 5),
-                                       ppm_std=round(tf[1] / f_nom * 1e6, 4), bursts=tf[2])
-                try:
-                    dec = gsm_rx.decode_carrier(x, FS, f_rel)
-                    g["cell"] = gsm_rx.summarize(dec)
-                    g["bcch_hex"] = [b["hex"] for b in dec.get("bcch", [])]
-                except Exception as e:          # une balise illisible ne doit pas arrêter la recherche
-                    g["cell_error"] = f"{type(e).__name__}: {e}"
-            self._emit(cells=result["cells"])
+            jobs.append((grp, pool.submit(_gsm_job, raw, fc, grp, err, self._t())))
+        return jobs
 
-    def _nr_pass(self, result, gain, amp, ppm, sib1=True):
-        """5G n78 : capture de NR_SECONDS tous les 12 MHz de NR_RANGE (≈ 1 min), lecture des SSB (PCI, faisceaux,
-        période, MIB) → result["nr_ssb"], une entrée par fréquence SSB (GSCN)."""
+    def _gsm_take(self, grp, fut):
+        try:
+            done = fut.result()
+        except Exception as e:
+            done = [dict(cell_error=f"{type(e).__name__}: {e}")] * len(grp)
+        for g, d in zip(grp, done):
+            g.update(d)
+
+    def _nr_pass(self, result, gain, amp, ppm, sib1=True, pool=None):
+        """5G n78 : capture de NR_SECONDS tous les 12 MHz de NR_RANGE, lecture des SSB (PCI, faisceaux, période,
+        MIB) → result["nr_ssb"], une entrée par fréquence SSB (GSCN). Le HackRF capture pendant que d'autres
+        cœurs décodent les captures précédentes (réel : 24 → ≈ 9 s pour 34 captures)."""
         centers = nr_plan([(NR_RANGE[0], NR_RANGE[1], 0.0)])
         found = {}
         self.state["steps"] += len(centers)
         base = self.state["step"] + 1
-        with tempfile.TemporaryDirectory(prefix="hackrf-nr-") as tmp:
+        ppm0 = ppm or 0.0
+
+        def take(fc, t_cap, fut):
+            try:
+                entries = fut.result()
+            except Exception as e:      # une capture illisible ne doit pas arrêter la recherche
+                result.setdefault("nr_errors", []).append(f"{fc / 1e6:.1f} MHz : {type(e).__name__}: {e}")
+                return
+            for e in entries:
+                e["capture_fc"] = fc
+                e["snr_db"] = max((c["snr_db"] for c in e["cells"]), default=None)
+                for c in e["cells"]:
+                    self._nr_clock_point(c, e["ss_ref_mhz"], c, ppm, fc, t=t_cap)
+                old = found.get(e["gscn"])
+                if old is None or _nr_rank(e) > _nr_rank(old):
+                    found[e["gscn"]] = e
+            result["nr_ssb"] = [found[k] for k in sorted(found)]
+            self._emit(nr_ssb=result["nr_ssb"])
+
+        with contextlib.ExitStack() as stack:
+            tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="hackrf-nr-"))
+            pool = pool or stack.enter_context(_decoder())
+            pending = []
             for i, fc in enumerate(centers):
                 if self.stop_flag.is_set():
                     break
                 self._emit(step=base + i, message=f"5G : lecture des blocs de synchronisation à {fc / 1e6:.1f} MHz")
                 raw, info = self._capture_auto(Path(tmp) / "c.cs8", fc, NR_SECONDS, gain, amp)
                 result["captures"].append(dict(fc=fc, band="n78", seconds=NR_SECONDS, **info))
-                x = raw.astype(np.float32).view(np.complex64) / 128
-                try:
-                    entries = nr5g.scan(x, FS, fc, f_lo=NR_RANGE[0] * 1e6, f_hi=NR_RANGE[1] * 1e6, ppm=ppm or 0.0)
-                except Exception as e:      # une capture illisible ne doit pas arrêter la recherche
-                    result.setdefault("nr_errors", []).append(f"{fc / 1e6:.1f} MHz : {type(e).__name__}: {e}")
-                    continue
-                for e in entries:
-                    e["capture_fc"] = fc
-                    e["snr_db"] = max((c["snr_db"] for c in e["cells"]), default=None)
-                    for c in e["cells"]:
-                        self._nr_clock_point(c, e["ss_ref_mhz"], c, ppm, fc)
-                    old = found.get(e["gscn"])
-                    if old is None or _nr_rank(e) > _nr_rank(old):
-                        found[e["gscn"]] = e
-                result["nr_ssb"] = [found[k] for k in sorted(found)]
-                self._emit(nr_ssb=result["nr_ssb"])
+                pending.append((fc, self._t(), pool.submit(_nr_scan_job, raw, fc, NR_RANGE[0] * 1e6,
+                                                           NR_RANGE[1] * 1e6, ppm0)))
+                while pending and pending[0][2].done():     # dans l'ordre des captures : résultat reproductible
+                    take(*pending.pop(0))
+            if pending and not self.stop_flag.is_set():
+                self._emit(message=f"5G : décodage des {len(pending)} dernières captures")
+            for item in pending:
+                if self.stop_flag.is_set():
+                    break
+                take(*item)
+            result.setdefault("nr_ssb", [])
             if sib1 and not self.stop_flag.is_set():
-                self._nr_sib1(result, Path(tmp), gain, amp, ppm)
+                self._nr_sib1(result, Path(tmp), gain, amp, ppm, pool)
 
-    def _nr_sib1(self, result, tmp, gain, amp, ppm):
+    def _t(self):
+        return round(time.time() - getattr(self, "_t0", time.time()), 2)
+
+    def _wait(self, items, take, what):
+        """Résultats des décodages encore en cours, dans l'ordre des captures (take(*item), futur en dernier)."""
+        left = [it for it in items if not it[-1].done()]
+        if left and not self.stop_flag.is_set():
+            self._emit(message=f"{what} : décodage des {len(left)} dernières captures")
+        for it in items:
+            if self.stop_flag.is_set():
+                return
+            take(*it)
+
+    def _nr_sib1(self, result, tmp, gain, amp, ppm, pool):
         """SIB1 5G de chaque cellule dont le MIB est lu : capture centrée sur son CORESET#0, nouvelle lecture des
-        SSB (repère de temps), puis PDCCH → PDSCH → RRC (nr_sib1.read_sib1)."""
+        SSB (repère de temps), puis PDCCH → PDSCH → RRC (nr_sib1.read_sib1). Les captures se suivent ; le
+        décodage de chaque cellule se fait en parallèle, puis les SIB2 à 5 de celles qui en ont besoin."""
         todo = sorted(((e, c) for e in result.get("nr_ssb") or [] for c in e["cells"] if c.get("mib")),
                       key=lambda t: -(t[1].get("snr_db") or -99))[:NR_SIB1_MAX]
         self.state["steps"] += len(todo)
-        for j, (e, c) in enumerate(todo):
+        ppm0 = ppm or 0.0
+        jobs = []
+        for e, c in todo:
             if self.stop_flag.is_set():
                 return
             ss = e["ss_ref_mhz"] * 1e6
@@ -644,64 +879,79 @@ class CellSurvey:
                        message=f"5G : lecture du SIB1 de la cellule {c['pci']} ({ss / 1e6:.2f} MHz)")
             raw, info = self._capture_auto(tmp / "s.cs8", fc, NR_SIB1_SECONDS, gain, amp)
             result["captures"].append(dict(fc=fc, band="n78", seconds=NR_SIB1_SECONDS, purpose="SIB1", **info))
-            x = raw.astype(np.float32).view(np.complex64) / 128
+            # toute la capture : plus de SSB, donc une horloge plus précise (24 SSB au plus, ≈ 2 s)
+            jobs.append((e, c, ss, fc, self._t(), pool.submit(_nr_sib1_job, raw, fc, ss, c["pci"], ppm0,
+                                                             e.get("period_ms") or 20.0)))
+        if jobs:
+            self._emit(message="5G : décodage des SIB1")
+        si_jobs = []
+        for e, c, ss, fc, t_cap, fut in jobs:
+            if self.stop_flag.is_set():
+                return
             try:
-                # toute la capture : plus de SSB, donc une horloge plus précise (24 SSB au plus, ≈ 2 s)
-                again = nr5g.scan(x, FS, fc, f_lo=ss - 1e3, f_hi=ss + 1e3, ppm=ppm or 0.0)
-                cc = next((k for a in again for k in a["cells"] if k["pci"] == c["pci"] and k.get("mib")), None)
-                if cc is None:
-                    c["sib1_read"] = dict(ok=False, why="SSB non relu dans la capture centrée")
-                    continue
-                self._nr_clock_point(c, e["ss_ref_mhz"], cc, ppm, fc, second=True)
-                r = nr_sib1.read_sib1(x, FS, fc, ss, cc, ppm or 0.0, period_ms=e.get("period_ms") or 20.0)
+                cc, r = fut.result()
             except Exception as ex:    # une cellule illisible ne doit pas arrêter la recherche
                 c["sib1_read"] = dict(ok=False, why=f"{type(ex).__name__}: {ex}")
                 continue
+            if cc is None:
+                c["sib1_read"] = dict(ok=False, why="SSB non relu dans la capture centrée")
+                continue
+            self._nr_clock_point(c, e["ss_ref_mhz"], cc, ppm, fc, second=True, t=t_cap)
             si = r.pop("si", None)
             c["sib1_read"] = {k: v for k, v in r.items() if k not in ("sib1", "geometry")}
             if r.get("sib1"):
                 c["sib1"] = r["sib1"]
                 need = nr_sib1.si_capture_s(r["sib1"])
                 missing = si is None or any(m.get("why") == "fenêtre hors de la capture" for m in si.get("messages", []))
-                if need and missing and not self.stop_flag.is_set():
+                if need and missing:
                     if need > NR_SI_MAX_SECONDS:
                         si = dict(ok=False, messages=[], why=f"période des SI trop longue ({need:.2f} s)")
                     else:
-                        si = self._nr_si(result, tmp, fc, ss, c, r["sib1"], need, gain, amp, ppm, e) or si
-            if si is not None:
-                c["si_read"] = dict(si, messages=[{k: v for k, v in m.items() if k not in ("hex", "content")}
-                                                  for m in si.get("messages", [])])
-                if si.get("sibs"):
-                    c["nr_si"] = si.pop("sibs")
-                    c["si_read"].pop("sibs", None)
+                        self._emit(message=f"5G : lecture des SIB2 à 5 de la cellule {c['pci']} ({need:.2f} s)")
+                        raw, info = self._capture_auto(tmp / "si.cs8", fc, need, gain, amp)
+                        result["captures"].append(dict(fc=fc, band="n78", seconds=need, purpose="SI", **info))
+                        si_jobs.append((e, c, fc, si, self._t(), pool.submit(
+                            _nr_si_job, raw, fc, ss, c["pci"], ppm0, r["sib1"], e.get("period_ms") or 20.0)))
+                        continue
+            self._nr_si_store(c, si)
+            self._emit(nr_ssb=result["nr_ssb"])
+        if si_jobs:
+            self._emit(message="5G : décodage des SIB2 à 5")
+        for e, c, fc, si0, t_cap, fut in si_jobs:
+            if self.stop_flag.is_set():
+                return
+            try:
+                cc, si = fut.result()
+                if cc is None:
+                    si = dict(ok=False, messages=[], why="SSB non relu dans la capture des SI")
+                else:
+                    self._nr_clock_point(c, e["ss_ref_mhz"], cc, ppm, fc, second=True, t=t_cap)
+            except Exception as ex:
+                si = dict(ok=False, messages=[], why=f"{type(ex).__name__}: {ex}")
+            self._nr_si_store(c, si or si0)
             self._emit(nr_ssb=result["nr_ssb"])
 
-    def _nr_clock_point(self, c, ss_mhz, meas, ppm, fc, second=False):
-        """Horloge apparente d'une cellule 5G (ppm) = erreur du HackRF supposée + écart mesuré sur ses SSB."""
+    @staticmethod
+    def _nr_si_store(c, si):
+        if si is None:
+            return
+        c["si_read"] = dict(si, messages=[{k: v for k, v in m.items() if k not in ("hex", "content")}
+                                          for m in si.get("messages", [])])
+        if si.get("sibs"):
+            c["nr_si"] = si.pop("sibs")
+            c["si_read"].pop("sibs", None)
+
+    def _nr_clock_point(self, c, ss_mhz, meas, ppm, fc, second=False, t=None):
+        """Horloge apparente d'une cellule 5G (ppm) = erreur du HackRF supposée + écart mesuré sur ses SSB.
+        t : instant de la capture (pas du décodage, fait plus tard sur un autre cœur)."""
         if meas.get("cfo_hz") is None:
             return
         ss = ss_mhz * 1e6
         err = meas.get("cfo_err_hz")
         c.setdefault("clock", []).append(dict(
-            t=round(time.time() - getattr(self, "_t0", time.time()), 2), fc=fc, f_mhz=ss_mhz, n=meas.get("cfo_n"),
+            t=self._t() if t is None else t, fc=fc, f_mhz=ss_mhz, n=meas.get("cfo_n"),
             ppm=round((ppm or 0.0) + meas["cfo_hz"] / ss * 1e6, 4),
             err_ppm=None if err is None else round(err / ss * 1e6, 4), **({"second": True} if second else {})))
-
-    def _nr_si(self, result, tmp, fc, ss, c, sib1, seconds, gain, amp, ppm, e):
-        """Capture assez longue pour contenir une fenêtre de chaque message SI (SIB2 à 5), puis lecture."""
-        self._emit(message=f"5G : lecture des SIB2 à 5 de la cellule {c['pci']} ({seconds:.2f} s)")
-        raw, info = self._capture_auto(tmp / "si.cs8", fc, seconds, gain, amp)
-        result["captures"].append(dict(fc=fc, band="n78", seconds=seconds, purpose="SI", **info))
-        x = raw.astype(np.float32).view(np.complex64) / 128
-        try:
-            again = nr5g.scan(x, FS, fc, f_lo=ss - 1e3, f_hi=ss + 1e3, ppm=ppm or 0.0)
-            cc = next((k for a in again for k in a["cells"] if k["pci"] == c["pci"] and k.get("mib")), None)
-            if cc is None:
-                return dict(ok=False, messages=[], why="SSB non relu dans la capture des SI")
-            self._nr_clock_point(c, e["ss_ref_mhz"], cc, ppm, fc, second=True)
-            return nr_sib1.read_si(x, FS, fc, ss, cc, ppm or 0.0, sib1, period_ms=e.get("period_ms") or 20.0)
-        except Exception as ex:
-            return dict(ok=False, messages=[], why=f"{type(ex).__name__}: {ex}")
 
     def _clock_bracket(self, result, gain, amp, ppm):
         """Après la passe 5G : nouvelle mesure de l'horloge de la cellule 4G la plus stable, pour que les mesures
@@ -742,63 +992,48 @@ class CellSurvey:
                 return
             note["why"] = "mesure fine impossible"
 
-    def _recheck(self, result, tmp, c, gain, amp, ppm):
-        """Contre-vérification d'une horloge suspecte : nouvelle capture, centre décalé de 3 MHz."""
+    def _recheck(self, result, tmp, c, gain, amp, ppm, pool):
+        """Contre-vérification d'une horloge suspecte : nouvelle capture, centre décalé de 3 MHz. → futur."""
         f = c["f_dl_hz"]
         prev = {cap["fc"] for cap in result["captures"]}
         fc2 = next((f + d for d in (3.1e6, -3.1e6, 5.3e6, -5.3e6) if all(abs(f + d - p) > 1e6 for p in prev)), f + 3.1e6)
         raw, info = self._capture_auto(tmp / "c.cs8", fc2, 0.35, gain, amp)
         result["captures"].append(dict(fc=fc2, band="horloge", seconds=0.35, **info))
-        x = raw.astype(np.float32).view(np.complex64) / 128
-        res = lte.scan(x[:int(FS * 0.3)], FS, fc2, f_lo=f - 0.15e6, f_hi=f + 0.15e6, ppm=ppm, x_full=x, want_sib1=False)
-        same = [o for o in res["cells"] if o.get("confirmed") and o.get("pci") == c.get("pci")]
-        if not same:
+        return pool.submit(_lte_recheck_job, raw, fc2, f, c.get("pci"), ppm, self._t())
+
+    @staticmethod
+    def _recheck_take(c, fut):
+        try:
+            o = fut.result()
+        except Exception:
+            o = False
+        if o is None:
             c["clock_check"] = "absente"
             c["ghost"] = True       # vue avec un seul centre de capture : sans doute un artefact du HackRF
             return
-        o = same[0]
         n0 = len(c.get("clock") or [])
-        self._clock(x, o, fc2)
-        if o.get("clock"):
-            m = dict(o["clock"][-1], recheck=True)
-            c.setdefault("clock", []).append(m)
+        if o and o.get("clock"):
+            c.setdefault("clock", []).append(dict(o["clock"][-1], recheck=True))
         c["clock_check"] = "mesurée" if len(c.get("clock") or []) > n0 else "sans mesure"
 
-    def _centered(self, result, tmp, f, dur, gain, amp, ppm, si, keep, store, antenna, rf_filter, sensitive=False):
-        """Capture centrée sur une porteuse : cellules, SIB1 et, si demandé, autres SIB. → nb de cellules confirmées."""
+    def _centered(self, result, tmp, f, dur, gain, amp, ppm, si, keep, store, antenna, rf_filter, pool,
+                  sensitive=False):
+        """Capture centrée sur une porteuse ; cellules, SIB1 et, si demandé, autres SIB lus sur un autre cœur.
+        → futur (_centered_take donne le nombre de cellules confirmées)."""
         raw, info = self._capture_auto(tmp / "c.cs8", f, dur, gain, amp)
         result["captures"].append(dict(fc=f, band="SIB" if not sensitive else "ciblée", seconds=round(dur, 2), **info))
-        x = raw.astype(np.float32).view(np.complex64) / 128
-        n_ok = 0
-        # mode sensible : seuils abaissés et trois débuts différents (la synchro n'est cherchée que sur 20 ms)
-        starts = [0, int(FS * 0.33), int(FS * 0.66)] if sensitive else [0]
-        for s0 in starts:
-            if s0 and s0 + int(FS * 0.3) > len(x):
-                break
-            kw = dict(min_score=0.01, min_ratio=5.0) if sensitive else {}
-            res = lte.scan(x[s0:s0 + int(FS * 0.3)], FS, f, f_lo=f - 0.15e6, f_hi=f + 0.15e6, ppm=ppm,
-                           x_full=x[s0:], **kw)
-            for c in res["cells"]:
-                rng = lte_rrc.range_of(c["f_dl_hz"])
-                c["band_tag"] = rng[2] if rng else "?"
-                c["capture_fc"] = f
-                self._clock(x[s0:], c, f)
-                if sensitive:
-                    c["found_by"] = "SIB5"
-                if si and c.get("sib1") and c.get("_sync"):
-                    self._emit(message=f"autres SIB : {f / 1e6:.1f} MHz")
-                    try:
-                        c["si"] = lte.read_si(x[s0:], FS, c)
-                    except Exception as e:  # une lecture ratée ne doit pas arrêter la recherche
-                        c["si_error"] = f"{type(e).__name__}: {e}"
-                    self._paging(x[s0:], c)
-                n_ok += bool(c.get("confirmed"))
-                if c.get("confirmed") or not sensitive:
-                    self._merge(result, c)
-            if n_ok:
-                break
         if keep and store is not None:
             self._keep(store, raw, f, gain, amp, ("", "", "SIB1", f"{f / 1e6:.1f} MHz"), antenna, rf_filter)
+        return pool.submit(_lte_centered_job, raw, f, ppm, si, sensitive, self._t())
+
+    def _centered_take(self, result, fut):
+        try:
+            found, n_ok = fut.result()
+        except Exception as e:      # une capture illisible ne doit pas arrêter la recherche
+            result.setdefault("lte_errors", []).append(f"capture centrée : {type(e).__name__}: {e}")
+            return 0
+        for c in found:
+            self._merge(result, c)
         self._emit(cells=result["cells"])
         return n_ok
 
