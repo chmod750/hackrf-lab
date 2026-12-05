@@ -103,16 +103,23 @@ class Plot {
     this.hoverFmt = opt.hoverFmt || null;
     this.mouse = null;
     new ResizeObserver(() => this.render()).observe(this.el);
-    this.cv.addEventListener("mousemove", (e) => { this.mouse = this._pos(e); this.render(); });
+    this.cv.addEventListener("mousemove", (e) => { this.mouse = this._pos(e); this.requestRender(); });
     this.cv.addEventListener("mouseleave", () => { this.mouse = null; this.render(); if (this.readout) this.readout.textContent = ""; });
   }
   _pos(e) {
     const r = this.cv.getBoundingClientRect();
     return { px: e.clientX - r.left, py: e.clientY - r.top };
   }
-  get area() {
+  // zone de tracé : mesurée une fois par rendu (lire clientWidth/clientHeight à chaque point coûtait 13 % du Live)
+  measureArea() {
     const w = this.cv.clientWidth, h = this.cv.clientHeight, p = this.pad;
-    return { x: p.l, y: p.t, w: Math.max(10, w - p.l - p.r), h: Math.max(10, h - p.t - p.b) };
+    return (this._a = { x: p.l, y: p.t, w: Math.max(10, w - p.l - p.r), h: Math.max(10, h - p.t - p.b) });
+  }
+  get area() { return this._a || this.measureArea(); }
+  // un seul rendu par image d'écran, quel que soit le nombre de messages reçus entre-temps (et aucun si l'onglet est caché)
+  requestRender() {
+    if (this._raf) return;
+    this._raf = requestAnimationFrame(() => { this._raf = 0; this.render(); });
   }
   xPx(v) { const a = this.area; return a.x + ((v - this.x0) / (this.x1 - this.x0)) * a.w; }
   pxX(px) { const a = this.area; return this.x0 + ((px - a.x) / a.w) * (this.x1 - this.x0); }
@@ -135,7 +142,7 @@ class Plot {
     const c = this.ctx;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.clearRect(0, 0, w, h);
-    const a = this.area;
+    const a = this.measureArea();
     // grille
     c.font = "11px ui-monospace, monospace";
     c.strokeStyle = "#1f2833"; c.fillStyle = "#7d8a9b"; c.lineWidth = 1;
@@ -197,13 +204,17 @@ class Waterfall {
     this.off = document.createElement("canvas");
     this.octx = this.off.getContext("2d");
     this.n = 0;
+    this.head = 0;   // tampon circulaire : la ligne la plus récente est à l'indice head (rien n'est recopié à chaque ligne)
     plot.drawFn = (c, a) => {
       if (!this.n) return;
       c.imageSmoothingEnabled = true;
       // sx..sw : portion des colonnes correspondant à la plage x affichée
       const sx = ((plot.x0 - this.f0) / (this.f1 - this.f0)) * this.n;
       const sw = ((plot.x1 - plot.x0) / (this.f1 - this.f0)) * this.n;
-      c.drawImage(this.off, sx, 0, sw, this.rows, a.x, a.y, a.w, a.h);
+      // lignes head…fin (les plus récentes) en haut, puis 0…head-1 dessous
+      const top = this.rows - this.head, hTop = (top / this.rows) * a.h;
+      c.drawImage(this.off, sx, this.head, sw, top, a.x, a.y, a.w, hTop);
+      if (this.head) c.drawImage(this.off, sx, 0, sw, this.head, a.x, a.y + hTop, a.w, a.h - hTop);
     };
   }
   reset() { this.n = 0; }
@@ -214,13 +225,13 @@ class Waterfall {
       this.n = n; this.f0 = f0; this.f1 = f1;
       this.row = this.octx.createImageData(n, 1);
     }
-    this.octx.drawImage(this.off, 0, 0, n, this.rows - 1, 0, 1, n, this.rows - 1);
+    this.head = (this.head + this.rows - 1) % this.rows;
     const d = this.row.data, k = 255 / (hi - lo);
     for (let i = 0; i < n; i++) {
       const v = Math.max(0, Math.min(255, (db[i] - lo) * k)) | 0;
       d[i * 4] = LUT[v * 3]; d[i * 4 + 1] = LUT[v * 3 + 1]; d[i * 4 + 2] = LUT[v * 3 + 2]; d[i * 4 + 3] = 255;
     }
-    this.octx.putImageData(this.row, 0, 0);
+    this.octx.putImageData(this.row, 0, this.head);
   }
 }
 

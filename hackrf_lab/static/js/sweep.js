@@ -66,7 +66,7 @@ const Sweep = {
     else for (let i = 0; i < db.length; i++) this.hold[i] = Math.max(this.hold[i], db[i]);
     if (!this.autoDone) { this.autoDone = true; this.autoScale(); }
     this.wf.add(db, m.f0, m.f1, this.dbMin, this.dbMax);
-    this.spec.render(); this.wfPlot.render();
+    this.spec.requestRender(); this.wfPlot.requestRender();
     this.peaks();
   },
   xs(i, n) { return this.last.f0 + (i / (n - 1)) * (this.last.f1 - this.last.f0); },

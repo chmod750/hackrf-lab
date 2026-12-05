@@ -407,26 +407,27 @@ const Caps = {
       const pct = Object.entries(b.stats).filter(([, v]) => v).map(([k, v]) =>
         `<span class="dx-c dx-${CLS[k]}" title="${HELP[k]}">${k} ${Math.round(100 * v / b.nbits)} %</span>`).join("");
       const strip = b.fields.map((f, i) => f.b == null ? "" :
-        `<span class="dx-chip dx-${CLS[f.cert]}" data-i="${i}" title="${esc(f.name)}${f.value ? " : " + esc(f.value) : ""}">${esc(f.raw)}</span>`).join("");
+        `<span class="dx-chip dx-${CLS[f.cert]}" data-i="${i}" title="${esc(L(f.name))}${f.value ? " : " + esc(L(String(f.value))) : ""}">${esc(f.raw)}</span>`).join("");
       const rows = b.fields.map((f, i) => `<tr data-i="${i}" class="dx-f-${CLS[f.cert]}"><td>${pos(f)}</td>
-        <td class="bits">${esc(f.raw.length > 48 ? f.raw.slice(0, 47) + "…" : f.raw)}</td><td><b>${esc(f.name)}</b></td>
-        <td>${esc(f.value)}</td><td class="hint">${esc(f.info)}</td><td><span class="dx-c dx-${CLS[f.cert]}">${f.cert}</span></td></tr>`).join("");
-      return `<div class="dx-block"><div class="dx-head"><b>${esc(b.title)}</b>${b.nbits ? ` <span class="hint">${b.nbits / 8} octets</span> ${pct}` : ""}</div>
+        <td class="bits">${esc(f.raw.length > 48 ? f.raw.slice(0, 47) + "…" : f.raw)}</td><td><b>${esc(L(f.name))}</b></td>
+        <td>${esc(L(String(f.value ?? "")))}</td><td class="hint">${esc(L(f.info || ""))}</td><td><span class="dx-c dx-${CLS[f.cert]}">${f.cert}</span></td></tr>`).join("");
+      return `<div class="dx-block"><div class="dx-head"><b>${esc(L(b.title))}</b>${b.nbits ? ` <span class="hint">${b.nbits / 8} octets</span> ${pct}` : ""}</div>
         ${strip ? `<div class="dx-strip">${strip}</div>` : ""}
         <table class="dx-table"><thead><tr><th>Octet(s)</th><th>Brut</th><th>Champ</th><th>Valeur</th><th>Explication</th><th>Certitude</th></tr></thead><tbody>${rows}</tbody></table></div>`;
     }).join("")}<div class="dx-legend hint">Certitude : ${legend} · survole un morceau de la bande pour voir son champ.</div></div>`;
   },
   autoNote(r) {
     const names = { ook: "OOK / ASK", fsk: "FSK", zigbee: "Zigbee", adsb: "ADS-B / Mode S", lora: "LoRa", lte: "LTE / 4G" };
+    // chaque morceau traduit à part (L) : assemblés, ils ne correspondent plus à aucune entrée du catalogue
     const tried = r.auto.steps.map((s) => s.mode === "zone"
-      ? `zone active la plus forte : ${fmtHz(s.f_hz)}, largeur ${fmtHz(s.bw_hz, 1)}`
-      : `${names[s.mode]} : ${s.found} ${s.found > 1 ? s.what : s.what.replace(/s$/, "")}`);
+      ? L(`zone active la plus forte : ${fmtHz(s.f_hz)}, largeur ${fmtHz(s.bw_hz, 1)}`)
+      : `${names[s.mode]} : ${s.found} ${L(s.found > 1 ? s.what : s.what.replace(/s$/, ""))}`);
     let why = "";
     if (r.auto.dip !== undefined)
-      why = r.mode === "fsk"
-        ? " La fréquence instantanée saute entre deux valeurs (creux au milieu de son histogramme), donc FSK."
-        : " La fréquence instantanée reste sur une seule valeur, donc OOK.";
-    return `<p class="hint">Auto → <b>${names[r.mode]}</b>.${why}${tried.length ? ` Essais : ${tried.join(" · ")}.` : ""}</p>`;
+      why = " " + (r.mode === "fsk"
+        ? L("La fréquence instantanée saute entre deux valeurs (creux au milieu de son histogramme), donc FSK.")
+        : L("La fréquence instantanée reste sur une seule valeur, donc OOK."));
+    return `<p class="hint">Auto → <b>${names[r.mode]}</b>.<span>${why}</span>${tried.length ? `<span> ${L("Essais :")} ${tried.join(" · ")}.</span>` : ""}</p>`;
   },
   renderSummary() {
     if (this.res.mode === "zigbee") return this.renderZigbee();

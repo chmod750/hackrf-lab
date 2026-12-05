@@ -100,6 +100,11 @@ const I18N = (() => {
     if (r == null && /\n/.test(m[2])) r = pieces(m[2].split(/(\n+)/), depth);
     // morceaux joints par le code (« a · b », « a ; b », « a — b »)
     if (r == null) { const p = body.split(/( · | ; | — )/); if (p.length > 1) r = pieces(p, depth); }
+    // identifiant hexadécimal en tête (« 0x0402 Température », « be f0 = commande… », « 97 78 : proche de… »)
+    if (r == null) {
+      const p = /^((?:0x[0-9A-Fa-f]+|[0-9a-f]{2}(?: [0-9a-f]{2})+)(?: [=:])? )([\s\S]*[A-Za-zÀ-ÿ][\s\S]*)$/.exec(body);
+      if (p) { const t = core(p[2], depth + 1); if (t !== p[2]) r = p[1] + t; }
+    }
     // symboles en tête (« — », « · », « : », pictogramme) : le reste à part
     if (r == null) {
       const p = /^([^A-Za-zÀ-ÿ0-9«(]+)([\s\S]+)$/.exec(body);
@@ -136,6 +141,8 @@ const I18N = (() => {
     }
     // valeur chiffrée en tête (« 775,5 MHz opérateur non lu », « 15 trames »)
     if (r == null) { const p = /^([-+−]?\d[\d.,]*(?:\s?(?:[kMG]Hz|dBm?|ppm|ms|s|%|o))?\s+)([^\d\s][\s\S]*)$/.exec(body); if (p) { const t = core(p[2], depth + 1); if (t !== p[2]) r = p[1] + t; } }
+    // « a → b » (« Rapport d'attributs → Température = 21,34 °C ») : après les virgules, qui gardent « appareil → contrôleur »
+    if (r == null) { const p = body.split(/( → )/); if (p.length > 1) r = pieces(p, depth); }
     // « libellé : valeur »
     if (r == null && body.includes(" : ")) {
       let best = null, score = french(body);
@@ -144,6 +151,11 @@ const I18N = (() => {
         if (sc < score) { best = t; score = sc; }
       }
       r = best;
+    }
+    // « libellé = valeur » (champs décodés : « Température = 21,34 °C »)
+    if (r == null && body.includes(" = ")) {
+      const i = body.indexOf(" = "), a = core(body.slice(0, i), depth + 1), b = core(body.slice(i + 3), depth + 1);
+      if (a !== body.slice(0, i) || b !== body.slice(i + 3)) r = a + " = " + b;
     }
     // nombre en fin de texte (« non confirmée ×1 », « chiffré 38 % »)
     if (r == null) { const p = /^(.*?[A-Za-zÀ-ÿ)])(\s*[×x]?[-+]?\d[\d\s.,%/]*)$/.exec(body); if (p) { const t = core(p[1], depth + 1); if (t !== p[1]) r = t + p[2]; } }

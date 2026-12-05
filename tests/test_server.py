@@ -154,3 +154,26 @@ def test_analyse_arretee_par_l_api(client, make_capture, monkeypatch):
     release.set()
     t.join(10)
     assert out["r"].status_code == 409
+
+
+def test_balayage_limite_et_fusionne_par_maximum(monkeypatch):
+    """Un balayage étroit produit > 80 spectres/s : au plus EMIT_HZ envois, les spectres sautés fusionnés par
+    maximum (une salve brève reste visible)."""
+    import struct
+    from hackrf_lab.engines import Hub, SweepEngine
+    sent = []
+    hub = Hub()
+    monkeypatch.setattr(hub, "send", lambda b: sent.append(b))
+    eng = SweepEngine(hub)
+    now = [1000.0]
+    monkeypatch.setattr("hackrf_lab.engines.time.time", lambda: now[0])
+    row = lambda peak_at: [(2400e6, 1e6, np.array([-80.0 if i != peak_at else -20.0 for i in range(5)], np.float32))]
+    eng._emit(row(None), 2400e6, 2405e6)                # premier : envoyé
+    for k in range(3):                                  # 3 balayages en 30 ms : retenus, fusionnés
+        now[0] += 0.01
+        eng._emit(row(k), 2400e6, 2405e6)
+    now[0] += 0.05
+    eng._emit(row(None), 2400e6, 2405e6)                # 80 ms après le premier envoi : envoyé, avec les maxima
+    assert len(sent) == 2 and eng.count == 5
+    v = np.frombuffer(sent[1][1 + struct.calcsize("<dd"):], np.float32)
+    assert list(v) == [-20.0, -20.0, -20.0, -80.0, -80.0]

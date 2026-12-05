@@ -1,5 +1,6 @@
 """Briques de traitement du signal (avec état, pour traiter un flux par blocs)."""
 import numpy as np
+from scipy import fft as sfft
 from scipy import signal
 
 TWO_PI = 2 * np.pi
@@ -24,7 +25,8 @@ def psd_db(x: np.ndarray, nfft: int) -> np.ndarray:
         n = 1
     w = signal.windows.blackmanharris(nfft).astype(np.float32)
     frames = x[: n * nfft].reshape(n, nfft) * w
-    p = np.mean(np.abs(np.fft.fft(frames, axis=1)) ** 2, axis=0) / (w.sum() ** 2)
+    f = sfft.fft(frames, axis=1, workers=-1 if frames.size >= 1 << 18 else 1)
+    p = np.mean(f.real ** 2 + f.imag ** 2, axis=0) / (w.sum() ** 2)
     return (10 * np.log10(np.fft.fftshift(p) + 1e-20)).astype(np.float32)
 
 
@@ -41,9 +43,18 @@ class Mixer:
     def __call__(self, x):
         if self.w == 0:
             return x
-        ph = self.phase + self.w * np.arange(len(x))
+        # phase calculée en double précision (ramenée à [0, 2π[), oscillateur en simple : ≈ 2× plus rapide
+        ph = np.arange(len(x), dtype=np.float64)
+        ph *= self.w
+        ph += self.phase
+        np.mod(ph, TWO_PI, out=ph)
         self.phase = float((self.phase + self.w * len(x)) % TWO_PI)
-        return x * np.exp(1j * ph).astype(np.complex64)
+        p32 = ph.astype(np.float32)
+        lo = np.empty(len(x), np.complex64)
+        lo.real = np.cos(p32)
+        lo.imag = np.sin(p32)
+        lo *= x
+        return lo
 
 
 class Sos:

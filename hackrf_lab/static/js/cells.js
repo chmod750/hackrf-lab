@@ -187,7 +187,7 @@ const Cells = {
     const F = this.opFilter, fr = (v) => String(v).replace(".", I18N.dec), rows = [];
     const glob = (d.vigie && d.vigie.global_findings) || [];
     const worst = (fs) => ["fort", "moyen", "faible"].find((lv) => fs.some((f) => f.level === lv));
-    const vig = (fs) => { const w = worst(fs); return w ? `<span class="tag lv-${w}" title="${cellsEsc(fs.filter((f) => f.level !== "info").map((f) => f.text).join(" · "))}">🛡️ ${w}</span>` : ""; };
+    const vig = (fs) => { const w = worst(fs); return w ? `<span class="tag lv-${w}" title="${cellsEsc(fs.filter((f) => f.level !== "info").map((f) => L(f.text)).join(" · "))}">🛡️ ${w}</span>` : ""; };
     const clk = (v, weak) => v == null ? "—" : weak ? `<span class="hint" title="mesurée sur moins de 3 SSB : indicative">≈ ${v > 0 ? "+" : ""}${fr(v.toFixed(2))}</span>`
       : `<span class="${Math.abs(v) > 0.1 ? "warnc" : ""}">${v > 0 ? "+" : ""}${fr(v.toFixed(3))}</span>`;
     for (const c of lte) {
@@ -276,7 +276,7 @@ const Cells = {
       if (sc["7"]) tags.push('<span class="tag" title="SIB7 : voisines 2G annoncées">2G</span>');
       if (sc["12"] || sc["10"] || sc["11"]) tags.push('<span class="tag warnc" title="SIB10/11/12 : message d\'alerte diffusé">⚠ alerte</span>');
       const vg = this.vigieOf(c, opts.vigie);
-      if (vg && vg.verdict !== "info") tags.push(`<span class="tag lv-${vg.verdict}" title="Vigie : ${cellsEsc(vg.findings.filter((x) => x.level !== "info").map((x) => x.text).join(" · "))}">🛡️ ${vg.verdict}</span>`);
+      if (vg && vg.verdict !== "info") tags.push(`<span class="tag lv-${vg.verdict}" title="${L("Vigie")} : ${cellsEsc(vg.findings.filter((x) => x.level !== "info").map((x) => L(x.text)).join(" · "))}">🛡️ ${vg.verdict}</span>`);
       if ((c.pci_twins || []).length) {
         // vu dans une seule des captures de la cellule : détection fortuite probable (pas une copie, qui émet en continu)
         const obs = c.twin_obs, once = obs && obs.length >= 2 && c.pci_twins.every((t) => obs.filter((o) => o.some((u) => Math.abs(u.dt_us - t.dt_us) <= 10)).length < 2);
@@ -474,7 +474,7 @@ const Cells = {
     const worst = ["fort", "moyen", "faible"].find((l) => flagged.some((c) => c.verdict === l) || gWorst === l);
     const fmt = (t) => new Date(t * 1000).toLocaleDateString(I18N.locale, { day: "numeric", month: "short" });
     const ref = v.reference || {};
-    const li = (x) => `<li><span class="lv-${x.level}">${x.level}</span> — ${cellsEsc(x.text)}</li>`;
+    const li = (x) => `<li><span class="lv-${x.level}">${x.level}</span> — ${cellsEsc(L(x.text))}</li>`;
     let h = `<div class="cl-vigie lvb-${worst || "ok"}"><h3>🛡️ Vigie <span class="hint">(fausses antennes relais, « IMSI catchers »)</span>
       ${worst ? `<span class="tag lv-${worst}">${lvName[worst]}</span>` : '<span class="tag ok">rien d\'anormal</span>'}</h3>
       <p class="hint">Référence : ${ref.n_searches ? `${ref.n_searches} recherche(s) plus ancienne(s), du ${fmt(ref.first)} au ${fmt(ref.last)}, ${ref.n_cells} cellules` : "aucune recherche plus ancienne : seules les règles sans référence s'appliquent (PLMN de test, 2G annoncée…). Refais des recherches à des jours et heures différents."}
@@ -484,7 +484,7 @@ const Cells = {
     const gl = glob.filter((g) => g.level !== "info"), gi = glob.filter((g) => g.level === "info");
     if (gl.length) h += `<ul>${gl.map(li).join("")}</ul>`;
     if (gi.length || infos.length) {
-      h += `<details><summary class="hint">Informations (${gi.length + infos.length})</summary><ul>${gi.map(li).join("")}${infos.map((c) => c.findings.map((x) => `<li><span class="lv-info">info</span> — ${frNum(c.f_mhz, 1)} MHz ${cellsEsc(c.operator)} : ${cellsEsc(x.text)}</li>`).join("")).join("")}</ul></details>`;
+      h += `<details><summary class="hint">Informations (${gi.length + infos.length})</summary><ul>${gi.map(li).join("")}${infos.map((c) => c.findings.map((x) => `<li><span class="lv-info">info</span> — ${frNum(c.f_mhz, 1)} MHz ${cellsEsc(L(c.operator))} : ${cellsEsc(L(x.text))}</li>`).join("")).join("")}</ul></details>`;
     }
     h += `<p class="hint">Réception seule : la vigie juge ce que les antennes diffusent (identité, zone, configuration, balises 2G), pas ce qu'une antenne fait à un téléphone. Aucun signe n'est une preuve (nouvelle antenne, travaux) ; un intercepteur ne tourne souvent que quelques minutes, d'où l'intérêt de recherches régulières. Deux signes moyens comptent comme un fort.</p></div>`;
     return h;
@@ -628,7 +628,7 @@ const Veille = {
     if (d.signs.length) {
       h += `<h4>🛡️ Signes de la vigie (${d.signs.length})</h4><table><thead><tr><th>Niveau</th><th>Signe</th><th>Recherches</th><th>Détail</th></tr></thead><tbody>`;
       for (const s of d.signs) h += `<tr><td><span class="tag lv-${s.level}">${s.level}</span></td><td>${cellsEsc(s.code)}${s.where ? `<br><span class="hint">${cellsEsc(s.where)}</span>` : ""}</td>
-        <td class="num">${s.n}/${d.n_searches}${s.persistent ? "" : ' <span class="hint">(isolé)</span>'}</td><td class="hint">${cellsEsc(s.text)}</td></tr>`;
+        <td class="num">${s.n}/${d.n_searches}${s.persistent ? "" : ' <span class="hint">(isolé)</span>'}</td><td class="hint">${cellsEsc(L(s.text))}</td></tr>`;
       h += `</tbody></table><p class="hint">Un signe vu dans une seule recherche est souvent une mesure perturbée ; un signe qui revient mérite d'ouvrir les recherches concernées.</p>`;
     } else h += `<p class="ok">Aucun signe de la vigie sur la période.</p>`;
     const loads = d.loads.filter((l) => l.operator !== Cells.UNKNOWN);
@@ -651,10 +651,10 @@ const Veille = {
     this.showStatus(st);
   },
   showStatus(st) {
-    let t = st.running ? `<b>en marche</b> · ${st.rounds} tour(s) · ${cellsEsc(st.message || "")}` : "arrêtée";
+    let t = st.running ? `<b>en marche</b> · ${st.rounds} tour(s) · ${cellsEsc(L(st.message || ""))}` : "arrêtée";
     if (st.running && st.next_at) {
       const s = Math.max(0, Math.round(st.next_at - Date.now() / 1000));
-      t += ` · prochain tour ${s > 0 ? `dans ${Math.floor(s / 60)} min ${s % 60} s` : "maintenant"}`;
+      t += " · " + (s > 0 ? L(`prochain tour dans ${Math.floor(s / 60)} min ${s % 60} s`) : L("prochain tour maintenant"));
     }
     $("#vl-status").innerHTML = t;
   },

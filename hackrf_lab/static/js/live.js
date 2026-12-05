@@ -196,7 +196,7 @@ const Live = {
     this.lastFc = m.fc; this.lastSr = m.sr;
     if (!this.autoDone) { this.autoDone = true; this.autoScale(); }
     this.wf.add(db, m.fc - m.sr / 2, m.fc + m.sr / 2, this.dbMin, this.dbMax);
-    this.spec.render(); this.wfPlot.render();
+    this.spec.requestRender(); this.wfPlot.requestRender();
   },
   autoScale() {
     if (!this.smooth) return;

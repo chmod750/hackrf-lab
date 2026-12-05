@@ -8,16 +8,13 @@ Rappels de la norme (IEEE 802.15.4, PHY O-QPSK 2450 MHz) :
 - trame : préambule (4 octets 0x00 = 8 symboles « 0 »), SFD 0xA7, PHR (longueur, 7 bits),
   PSDU (en-tête MAC + données + FCS CRC-16) ; octets émis poids faible en premier.
 
-Méthode : on isole le canal, on rééchantillonne à 4 échantillons par chip (8 Méch/s), on calcule
+Méthode : on isole le canal par FFT, directement à 4 échantillons par chip (8 Méch/s), on calcule
 la fréquence instantanée, on se cale sur le préambule par corrélation, puis on compare chaque
 bloc de 32 chips aux 16 suites possibles (« désétalement »).
 """
-from fractions import Fraction
-
 import numpy as np
+from scipy import fft as sfft
 from scipy import signal
-
-from .dsp import Mixer, Sos, lowpass_sos
 
 CHIP_RATE = 2e6
 SPC = 4                    # échantillons par chip
@@ -111,13 +108,6 @@ REFS_BODY = REFS[:, 1:]  # le 1er chip dépend du symbole précédent : on l'ign
 
 
 # ------------------------------------------------------------------ décodage
-def _resample_to_fs(x, sr):
-    fr = Fraction(FS / sr).limit_denominator(200)
-    if fr == 1:
-        return x
-    return signal.resample_poly(x, fr.numerator, fr.denominator).astype(np.complex64)
-
-
 def _bursts(y, min_us=300):
     """Zones où le canal est occupé (méthode d'Otsu sur la puissance lissée)."""
     p = np.convolve(np.abs(y) ** 2, np.ones(SPS) / SPS, mode="same")  # lissage sur 1 symbole (16 µs)
@@ -285,15 +275,42 @@ def parse_mac(psdu):
     return out
 
 
-def decode(x, sr, offset_hz, t0_s=0.0):
+class Channelizer:
+    """Isole les canaux d'un bloc par FFT : une seule FFT du bloc, puis pour chaque canal les raies à ±FS/2
+    autour de sa fréquence, un passe-bas à bords doux (plat jusqu'à 1,1 MHz, moitié à 1,4 MHz, nul au-delà
+    de 1,7 MHz) et une FFT inverse de taille réduite, qui donne directement le canal à FS (8 Méch/s).
+    Remplace translation + passe-bas d'ordre 8 + rééchantillonnage, qui coûtaient ~5 fois plus par canal."""
+
+    F_PASS, F_STOP = 1.1e6, 1.7e6
+
+    def __init__(self, x, sr):
+        self.sr, self.n = float(sr), len(x)
+        self.L = sfft.next_fast_len(max(1, len(x)))
+        self.X = sfft.fft(np.asarray(x, np.complex64), n=self.L, workers=-1)
+        self.nb = int(round(self.L * FS / self.sr))
+        j = sfft.fftfreq(self.nb, 1 / self.nb).astype(np.int64)       # indices signés des raies de sortie
+        f = np.abs(j) * (self.sr / self.L)                             # Hz
+        mask = np.clip((self.F_STOP - f) / (self.F_STOP - self.F_PASS), 0, 1)
+        self.mask = (0.5 - 0.5 * np.cos(np.pi * mask)).astype(np.float32)
+        if self.nb > self.L:                                           # sr < FS : pas de raies au-delà de ±sr/2
+            self.mask[np.abs(j) >= self.L // 2] = 0
+        self.j = j
+
+    def channel(self, offset_hz):
+        sh = int(round(offset_hz * self.L / self.sr))                  # reste < sr/(2L) Hz : négligeable
+        Y = self.X[(sh + self.j) % self.L] * self.mask
+        y = sfft.ifft(Y, workers=-1, overwrite_x=True)
+        y *= np.float32(self.nb / self.L)
+        return y[:int(self.n * FS / self.sr)].astype(np.complex64, copy=False)
+
+
+def decode(x, sr, offset_hz, t0_s=0.0, chan=None):
     """Décode toutes les trames d'un canal Zigbee.
 
     x : IQ complexe à sr éch/s ; offset_hz : position du canal par rapport au centre de x.
+    chan : Channelizer déjà calculé sur x (plusieurs canaux d'un même bloc : une seule FFT).
     """
-    mix = Mixer(offset_hz, sr)
-    y = mix(x)
-    y = Sos(lowpass_sos(1.4e6, sr, 8))(y).astype(np.complex64) if sr > 3.2e6 else y
-    y = _resample_to_fs(y, sr)
+    y = (chan or Channelizer(x, sr)).channel(offset_hz)
     bursts, contrast = _bursts(y)
     frames, n_fail = [], 0
     for a, b in bursts:

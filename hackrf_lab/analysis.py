@@ -6,6 +6,7 @@ import wave
 import zipfile
 
 import numpy as np
+from scipy import fft as sfft
 
 from . import adsb, calib, dissect, lora, lorawan, lte, lte_rrc, zigbee, zigbee_sec
 from .dsp import Channel, Demodulator, psd_db
@@ -57,8 +58,10 @@ def _frames_power(x, nfft):
     if len(x) < nfft:
         x = np.pad(x, (0, nfft - len(x)))
     w = _window(nfft)
-    f = np.fft.fft(x[: n * nfft].reshape(n, nfft) * w, axis=1)
-    return np.fft.fftshift(np.abs(f) ** 2, axes=1) / (w.sum() ** 2)
+    # complexe 64 bits ; tous les cœurs pour les grands blocs (pour les petits, coordonner les fils coûte plus)
+    f = sfft.fft(x[: n * nfft].reshape(n, nfft) * w, axis=1, workers=-1 if n * nfft >= 1 << 18 else 1)
+    p = f.real ** 2 + f.imag ** 2
+    return np.fft.fftshift(p, axes=1) / (w.sum() ** 2)
 
 
 _WIN = {}
@@ -408,20 +411,21 @@ def zigbee_scan(store, meta, s0, s1, centers):
     """Décode les trames Zigbee sur chaque canal, par blocs qui se chevauchent."""
     sr, fc = meta["sr"], meta["fc"]
     step, overlap = int(0.2 * sr), int(0.01 * sr)  # 200 ms + 10 ms (> trame la plus longue : 4,3 ms)
-    out = []
-    for f in centers:
-        frames, bursts, failed = [], 0, 0
-        for start in range(s0, s1, step):
-            x = store.read(meta, start, min(step + overlap, s1 - start))
-            if len(x) < 1000:
-                continue
-            r = zigbee.decode(x, sr, f - fc, t0_s=start / sr)
-            limit = (start + step) / sr * 1e3
-            frames += [fr for fr in r["frames"] if fr["t_ms"] < limit]
-            bursts += r["bursts"]
-            failed += r["failed"]
-        out.append(dict(channel=zigbee.channel_of(f), freq_hz=f, bursts=bursts, failed=failed,
-                        frames=frames, fcs_ok=sum(fr["fcs_ok"] for fr in frames)))
+    acc = {f: dict(frames=[], bursts=0, failed=0) for f in centers}
+    for start in range(s0, s1, step):   # une lecture et une FFT par bloc, partagées par tous les canaux
+        x = store.read(meta, start, min(step + overlap, s1 - start))
+        if len(x) < 1000:
+            continue
+        chan = zigbee.Channelizer(x, sr)
+        limit = (start + step) / sr * 1e3
+        for f in centers:
+            r = zigbee.decode(x, sr, f - fc, t0_s=start / sr, chan=chan)
+            a = acc[f]
+            a["frames"] += [fr for fr in r["frames"] if fr["t_ms"] < limit]
+            a["bursts"] += r["bursts"]
+            a["failed"] += r["failed"]
+    out = [dict(channel=zigbee.channel_of(f), freq_hz=f, bursts=acc[f]["bursts"], failed=acc[f]["failed"],
+                frames=acc[f]["frames"], fcs_ok=sum(fr["fcs_ok"] for fr in acc[f]["frames"])) for f in centers]
     # déchiffrement de la couche réseau si la clé du réseau est disponible (.env : ZIGBEE_NETWORK_KEY)
     dec = zigbee_sec.Decryptor()
     if dec:
