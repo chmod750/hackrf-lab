@@ -85,7 +85,7 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 ![Inventaire de 1 à 6000 MHz](docs/img/inventaire.webp)
 
 - **Balayage** : choisir une plage (jusqu'à 1–6000 MHz) et une résolution, puis **▶ Balayer**. Le spectre balayé conserve le maximum en jaune (max-hold) ; la cascade et la liste des pics se remplissent. Un clic sur une fréquence la transmet à l'onglet Live.
-- **Inventaire** : choisir une plage, un nombre de passes et une note (« nuit », « ANT500 »), puis **📋 Lancer l'inventaire**. Le résultat est un tableau par bande indiquant la **crête** (dBFS), la **marge** au-dessus du bruit, la part **occupée** de la bande et son **activité** (part des passes où elle émet). Les inventaires sont conservés ; la liste **Comparer avec** permet d'en comparer deux (jour / nuit, antenne A / B). Les artefacts du balayage (pic au bord d'un pas de 20 MHz, à une position récurrente) sont écartés.
+- **Inventaire** : choisir une plage, un nombre de passes et une note (« nuit », « ANT500 »), puis **📋 Lancer l'inventaire**. Le résultat est un tableau par bande indiquant la **crête** (dBFS), la **marge** au-dessus du bruit, la part **occupée** de la bande et son **activité** (part des passes où elle émet). Les inventaires sont conservés ; la liste **Comparer avec** permet d'en comparer deux (jour / nuit, antenne A / B), et **🗑 Supprimer cet inventaire** efface celui qui est affiché (après confirmation). Les artefacts du balayage (pic au bord d'un pas de 20 MHz, à une position récurrente) sont écartés.
 
 ### Antennes relais : identification des antennes 2G, 4G et 5G environnantes
 
@@ -273,7 +273,7 @@ La clé reste sur la machine locale : elle n'est ni transmise à l'assistant Cla
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # une seule fois
-.venv/bin/python -m pytest                      # 184 tests, environ 3 min, sans HackRF
+.venv/bin/python -m pytest                      # 185 tests, environ 3 min, sans HackRF
 .venv/bin/python -m hackrf_lab.reference enregistrer   # facultatif : captures réelles de référence (HackRF requis)
 ```
 

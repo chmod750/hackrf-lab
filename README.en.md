@@ -87,7 +87,7 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 ![Survey from 1 to 6000 MHz](docs/img/inventaire.webp)
 
 - **Sweep**: choose a range (up to 1–6000 MHz) and a resolution, then **▶ Balayer** (sweep). The swept spectrum keeps the maximum in yellow (max-hold); the waterfall and the peak list fill up. Clicking a frequency sends it to the Live tab.
-- **Inventaire** (survey): choose a range, a number of passes and a note ("night", "ANT500"), then **📋 Lancer l'inventaire** (run survey). The result is a per-band table showing the **crête** (peak, dBFS), the **marge** (margin above noise), the **occupée** (occupied) share of the band and its **activité** (activity: share of passes in which it transmits). Surveys are saved; the **Comparer avec** (compare with) list compares two of them (day / night, antenna A / B). Sweep artifacts (a peak at the edge of a 20 MHz step, at a recurring position) are discarded.
+- **Inventaire** (survey): choose a range, a number of passes and a note ("night", "ANT500"), then **📋 Lancer l'inventaire** (run survey). The result is a per-band table showing the **crête** (peak, dBFS), the **marge** (margin above noise), the **occupée** (occupied) share of the band and its **activité** (activity: share of passes in which it transmits). Surveys are saved; the **Comparer avec** (compare with) list compares two of them (day / night, antenna A / B), and **🗑 Supprimer cet inventaire** (delete this survey) removes the one shown (after confirmation). Sweep artifacts (a peak at the edge of a 20 MHz step, at a recurring position) are discarded.
 
 ### Antennes relais (Cell towers): identifying nearby 2G, 4G and 5G towers
 
@@ -275,7 +275,7 @@ The key stays on the local machine: it is neither sent to the Claude assistant n
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once
-.venv/bin/python -m pytest                      # 184 tests, about 3 min, no HackRF needed
+.venv/bin/python -m pytest                      # 185 tests, about 3 min, no HackRF needed
 .venv/bin/python -m hackrf_lab.reference enregistrer   # optional: real reference captures (HackRF required)
 ```
 

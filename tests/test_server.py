@@ -96,3 +96,15 @@ def test_journal_de_veille_recherche_supprimee(client, tmp_path, monkeypatch):
                                     global_findings=[], appeared=[], gone=[])) + "\n")
     rows = {r["id"]: r["exists"] for r in client.get("/api/veille").json()["journal"]}
     assert rows == {"20261201-100000": True, "20261201-110000": False}
+
+
+def test_inventaire_supprime(client, tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(server, "INV_DIR", tmp_path)
+    for iid in ("20260101-000000", "20260102-000000"):
+        (tmp_path / f"{iid}.json").write_text(json.dumps(dict(id=iid, created=1.0, params=dict(f0=1, f1=6000))))
+    assert client.delete("/api/inventory/20260101-000000").status_code == 200
+    assert [x["id"] for x in client.get("/api/inventory").json()] == ["20260102-000000"]
+    assert client.delete("/api/inventory/20260101-000000").status_code == 404
+    assert client.delete("/api/inventory/..%2Fcalibration").status_code in (404, 405)
+    assert client.delete("/api/inventory/calibration").status_code == 404

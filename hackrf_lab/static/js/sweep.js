@@ -35,6 +35,7 @@ const Sweep = {
     $("#inv-go").onclick = () => this.runInventory();
     $("#inv-list").onchange = () => this.showInventory();
     $("#inv-cmp").onchange = () => this.showInventory();
+    $("#inv-del").onclick = () => this.deleteInventory();
     this.loadInventories();
     WS.on("sweep", (m) => this.onSweep(m));
     WS.on("sweep_error", (m) => { toast("Balayage : " + m.error, true); this.markStopped(); });
@@ -113,7 +114,19 @@ const Sweep = {
         `<option value="${x.id}">${new Date(x.created * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })} · ${x.params.f0}–${x.params.f1} MHz${x.note ? " · " + x.note.replace(/[<>&]/g, "") : ""}</option>`).join("");
       el.value = keep;
     }
+    $("#inv-del").disabled = !$("#inv-list").value;
     if (select) { $("#inv-list").value = select; this.showInventory(); }
+  },
+  async deleteInventory() {
+    const el = $("#inv-list"), id = el.value;
+    if (!id) return;
+    const label = el.options[el.selectedIndex].textContent;
+    if (!confirm(`Supprimer définitivement cet inventaire ?\n\n${label}`)) return;
+    await api(`/api/inventory/${id}`, { method: "DELETE" });
+    toast("Inventaire supprimé.");
+    $("#inv-out").hidden = true;
+    await this.loadInventories();     // le choix « Comparer avec » est vidé s'il visait cet inventaire
+    if ($("#inv-list").value) this.showInventory();
   },
   async runInventory() {
     const [a, b] = $("#inv-range").value === "cur" ? [+$("#sw-f0").value, +$("#sw-f1").value] : $("#inv-range").value.split(":").map(Number);
@@ -129,6 +142,7 @@ const Sweep = {
   },
   async showInventory() {
     const id = $("#inv-list").value, box = $("#inv-out");
+    $("#inv-del").disabled = !id;
     if (!id) { box.hidden = true; return; }
     const cmp = $("#inv-cmp").value && $("#inv-cmp").value !== id ? $("#inv-cmp").value : "";
     const d = await api(`/api/inventory/${id}${cmp ? "?compare_to=" + cmp : ""}`);
