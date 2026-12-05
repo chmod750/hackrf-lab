@@ -110,6 +110,7 @@ NR_CLOCK_MIN_CELLS = 3     # sans 4G : référence = médiane des cellules 5G (r
 # 5G : fréquence mesurée sur les seuls SSB (quelques dizaines de µs de signal par SSB) : ±0,03 à 0,06 ppm d'une
 # capture à l'autre sur de vraies cellules (erreur annoncée souvent trop optimiste) → seuil plus large qu'en 4G
 NR_CLOCK_SUSPECT_PPM = 0.2
+NR_CLOCK_MIN_SSB = 3       # mesure principale sur moins de SSB : indicative seulement (réel : un SSB à −2,6 dB → +0,49 ppm)
 NR_CLOCK_ERR_FLOOR = 0.03
 NR_DRIFT_PPM_S = 0.0015    # dérive du HackRF au-delà de la plage de temps des mesures 4G (échauffement ≈ 0,2 ppm / 3 min)
 
@@ -140,12 +141,13 @@ def nr_clock(result, co, t_range=None):
         again = [m["ppm"] - ref_of(m) for m in rest]
         first = [dev]
         err = main.get("err_ppm")
-        if (main.get("n") or 0) < 3:
+        if (main.get("n") or 0) < NR_CLOCK_MIN_SSB:
             err = max(err or 0.0, 2 * NR_CLOCK_ERR_FLOOR)
         c["clock_dev_ppm"] = round(dev, 4)
         c["clock_dev_hz"] = round(dev * e["ss_ref_mhz"], 1)
         c["clock_err_ppm"] = err
         c["clock_ref"] = "4G" if co is not None else "5G"
+        c["clock_weak"] = (main.get("n") or 0) < NR_CLOCK_MIN_SSB
         slack = abs(main["t"] - clamp(main["t"])) * NR_DRIFT_PPM_S if co is not None else 0.0
         thr = max(NR_CLOCK_SUSPECT_PPM, 4 * max(err or 0.0, NR_CLOCK_ERR_FLOOR)) + slack
         c["clock_thr_ppm"] = round(thr, 3)
@@ -460,6 +462,8 @@ class CellSurvey:
                 # temps au plus), invisibles en puissance moyenne (réel : aucun bloc au balayage, une cellule lue)
                 if not self.stop_flag.is_set():
                     self._nr_pass(result, dict(gain), amp, ppm if ppm is not None else hint)
+                    if not self.stop_flag.is_set():
+                        self._clock_bracket(result, gain, amp, ppm)
                     clock_analysis(result)
             conf_ppm = [c["ppm"] for c in result["cells"] if c.get("confirmed") and c.get("ppm") is not None]
             result["ppm"] = round(float(np.median(conf_ppm)), 2) if conf_ppm else ppm
@@ -685,6 +689,45 @@ class CellSurvey:
             return nr_sib1.read_si(x, FS, fc, ss, cc, ppm or 0.0, sib1, period_ms=e.get("period_ms") or 20.0)
         except Exception as ex:
             return dict(ok=False, messages=[], why=f"{type(ex).__name__}: {ex}")
+
+    def _clock_bracket(self, result, gain, amp, ppm):
+        """Après la passe 5G : nouvelle mesure de l'horloge de la cellule 4G la plus stable, pour que les mesures
+        5G tombent dans la plage de temps de la dérive du HackRF au lieu d'être extrapolées (réel : 40 à 50 s
+        après la dernière mesure 4G, HackRF en train de chauffer → +0,2 ppm attribués à tort à une cellule 5G)."""
+        if not any(k.get("clock") for e in result.get("nr_ssb") or [] for k in e.get("cells") or []):
+            return
+        best = [c for c in result.get("cells", []) if c.get("confirmed") and not c.get("ghost") and c.get("clock")]
+        if not best:
+            result["clock_bracket"] = dict(ok=False, why="aucune cellule 4G mesurée")
+            return
+        c = max(best, key=lambda c: c.get("snr_db") or -99)
+        f = c["f_dl_hz"]
+        note = result["clock_bracket"] = dict(ok=False, pci=c.get("pci"), f_mhz=round(f / 1e6, 1))
+        self._emit(message=f"horloge du HackRF après la 5G : cellule {c['pci']} ({f / 1e6:.1f} MHz)")
+        with tempfile.TemporaryDirectory(prefix="hackrf-cells-") as tmp:
+            self._bracket_capture(result, Path(tmp), c, f, note, gain, amp, ppm)
+
+    def _bracket_capture(self, result, tmp, c, f, note, gain, amp, ppm):
+        for attempt in range(2):
+            try:
+                raw, info = self._capture_auto(tmp / "b.cs8", f, 0.35, gain, amp)
+            except RuntimeError as ex:
+                note["why"] = str(ex)
+                continue
+            result["captures"].append(dict(fc=f, band="horloge", seconds=0.35, **info))
+            x = raw.astype(np.float32).view(np.complex64) / 128
+            res = lte.scan(x[:int(FS * 0.3)], FS, f, f_lo=f - 0.15e6, f_hi=f + 0.15e6, ppm=ppm, x_full=x,
+                           want_sib1=False)
+            o = next((o for o in res["cells"] if o.get("confirmed") and o.get("pci") == c.get("pci")), None)
+            if o is None:
+                note["why"] = "cellule non retrouvée"
+                continue
+            self._clock(x, o, f)
+            if o.get("clock"):
+                c["clock"].append(dict(o["clock"][-1], bracket=True))
+                note.update(ok=True, why=None)
+                return
+            note["why"] = "mesure fine impossible"
 
     def _recheck(self, result, tmp, c, gain, amp, ppm):
         """Contre-vérification d'une horloge suspecte : nouvelle capture, centre décalé de 3 MHz."""

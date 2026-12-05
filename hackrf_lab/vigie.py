@@ -200,7 +200,7 @@ def nr_clock_findings(ssb):
             if dev is None:
                 continue
             thr = c.get("clock_thr_ppm") or C.NR_CLOCK_SUSPECT_PPM
-            if abs(dev) <= thr:
+            if abs(dev) <= thr or c.get("clock_weak"):     # moins de 3 SSB : mesure indicative, pas un indice
                 continue
             ref = "la dérive du HackRF mesurée sur les cellules 4G" if c.get("clock_ref") == "4G" else "les autres cellules 5G"
             tail = f"{dev:+.3f} ppm ({c.get('clock_dev_hz') or 0:+.0f} Hz)".replace(".", ",")

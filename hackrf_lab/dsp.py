@@ -159,3 +159,63 @@ class Demodulator:
         if self.squelch_db is not None and power < self.squelch_db:
             a[:] = 0
         return np.clip(a, -1, 1), power
+
+
+# --- Raies parasites du récepteur ----------------------------------------------------------------------------------
+# Le HackRF ajoute des porteuses pures et stables (fuite de l'oscillateur au centre, raies de ses synthétiseurs sur
+# une grille de 625 kHz au-dessus de 2,74 GHz), jusqu'à 35 dB au-dessus du bruit dans une case de 300 Hz. Sur un
+# signal OFDM faible, une telle raie domine une ou deux sous-porteuses et fausse la mesure de fréquence par la phase
+# (5G : jusqu'à 0,17 ppm, selon le centre de capture). Une porteuse pure se retire sans toucher au reste du signal.
+
+def spur_lines(x, fs, band=None, nfft=1 << 16, thr_db=15.0, max_lines=12):
+    """Raies étroites et permanentes d'une capture : fréquences (Hz, relatives au centre), plus fortes d'abord.
+    band = (f_min, f_max) relatives : ne garder que celles-là."""
+    from scipy.ndimage import median_filter
+    n = min(len(x) // nfft, 24)
+    if n < 2:
+        return []
+    step = len(x) // n
+    w = np.hanning(nfft).astype(np.float32)
+    p = np.zeros(nfft)
+    for i in range(n):
+        p += np.abs(np.fft.fft(x[i * step:i * step + nfft] * w)) ** 2
+    pd = 10 * np.log10(np.fft.fftshift(p) + 1e-20)
+    f = (np.arange(nfft) - nfft // 2) * fs / nfft
+    ex = pd - median_filter(pd, 201, mode="nearest")
+    ok = (ex > thr_db) & (ex >= np.roll(ex, 1)) & (ex > np.roll(ex, -1))
+    if band is not None:
+        ok &= (f >= band[0]) & (f <= band[1])
+    out = []
+    for i in sorted(np.flatnonzero(ok), key=lambda i: -ex[i])[:max_lines]:
+        if 0 < i < nfft - 1:      # sommet affiné (parabole sur le spectre en dB)
+            a, b, c = pd[i - 1], pd[i], pd[i + 1]
+            d = 0.5 * (a - c) / (a - 2 * b + c) if (a - 2 * b + c) != 0 else 0.0
+            out.append(float(f[i] + max(-0.5, min(0.5, d)) * fs / nfft))
+    return out
+
+
+def remove_tones(x, fs, freqs, block_s=0.005):
+    """Retire des porteuses pures (fréquences relatives, Hz) : amplitude complexe estimée par blocs de block_s
+    (encoche d'environ 1/block_s Hz de large), puis soustraite. Rend une copie."""
+    y = np.array(x, np.complex64)
+    if not freqs:
+        return y
+    blk = max(1, int(fs * block_s))
+    nb = len(y) // blk
+    t = np.arange(len(y), dtype=np.float64)
+    for f0 in freqs:
+        e = np.exp(2j * np.pi * (f0 / fs) * t).astype(np.complex64)
+        z = y * np.conj(e)
+        a = np.empty(len(y), np.complex64)
+        if nb:
+            a[:nb * blk] = np.repeat(z[:nb * blk].reshape(nb, blk).mean(axis=1), blk)
+        if nb * blk < len(y):
+            a[nb * blk:] = z[nb * blk:].mean() if nb == 0 or len(y) - nb * blk > blk // 4 else a[nb * blk - 1]
+        y -= a * e
+    return y
+
+
+def remove_spurs(x, fs, band=None, **kw):
+    """Raies parasites trouvées (spur_lines) puis retirées (remove_tones). → (copie nettoyée, fréquences)."""
+    lines = spur_lines(x, fs, band=band, **kw)
+    return remove_tones(x, fs, lines), lines

@@ -19,6 +19,7 @@ import numpy as np
 import scipy.fft as sfft
 from scipy.signal import resample_poly
 
+from . import dsp
 from .lte import Spectrum, gold
 from .nr_tables import P, PI_IL, Q
 
@@ -505,7 +506,7 @@ def read_ssb(y, t0, nid2, list_size=8, decode=True, f_rf=None):
 SSS_UNAMBIGUOUS = 2.0      # 1er score SSS / 2e : en dessous, plusieurs cellules synchronisées se superposent
 
 
-def scan(x, fs, fc, f_lo=None, f_hi=None, ppm=0.0, min_q=0.4, list_size=8):
+def scan(x, fs, fc, f_lo=None, f_hi=None, ppm=0.0, min_q=0.4, list_size=8, clean=True):
     """SSB NR d'une capture (IQ, fs, centre fc) sur la grille GSCN → une entrée par fréquence SSB :
     {ss_ref_mhz, gscn, nid2, ssb (instants, faisceaux), beams, period_ms, cells: [{pci, ssb_indices, snr_db, mib}],
     ambiguous}. En TDD, les cellules d'un opérateur sont synchronisées : leurs SSB tombent au même instant ; si
@@ -515,6 +516,9 @@ def scan(x, fs, fc, f_lo=None, f_hi=None, ppm=0.0, min_q=0.4, list_size=8):
     hi = (fc + fs / 2 - 4e6) if f_hi is None else min(f_hi, fc + fs / 2 - 4e6)
     out = []
     cand = gscn_ref(lo, hi)
+    if clean and cand:
+        # raies parasites du HackRF dans la bande des SSB candidats : retirées (sinon, mesure de fréquence faussée)
+        x, _ = dsp.remove_spurs(x, fs, band=(lo - fc - 3.7e6, hi - fc + 3.7e6))
     spec = Spectrum(x, fs) if len(cand) > 1 else None   # une FFT pour toutes les positions SSB candidates
     for ss_ref, gscn in cand:
         f_rel = ss_ref * (1 + ppm * 1e-6) - fc

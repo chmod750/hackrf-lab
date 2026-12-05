@@ -182,7 +182,8 @@ const Cells = {
     const glob = (d.vigie && d.vigie.global_findings) || [];
     const worst = (fs) => ["fort", "moyen", "faible"].find((lv) => fs.some((f) => f.level === lv));
     const vig = (fs) => { const w = worst(fs); return w ? `<span class="tag lv-${w}" title="${cellsEsc(fs.filter((f) => f.level !== "info").map((f) => f.text).join(" · "))}">🛡️ ${w}</span>` : ""; };
-    const clk = (v) => v == null ? "—" : `<span class="${Math.abs(v) > 0.1 ? "warnc" : ""}">${v > 0 ? "+" : ""}${fr(v.toFixed(3))}</span>`;
+    const clk = (v, weak) => v == null ? "—" : weak ? `<span class="hint" title="mesurée sur moins de 3 SSB : indicative">≈ ${v > 0 ? "+" : ""}${fr(v.toFixed(2))}</span>`
+      : `<span class="${Math.abs(v) > 0.1 ? "warnc" : ""}">${v > 0 ? "+" : ""}${fr(v.toFixed(3))}</span>`;
     for (const c of lte) {
       const s = c.sib1 || {}, p = (s.plmn || [])[0] || {}, vg = this.vigieOf(c, d.vigie);
       rows.push({ g: "4G", f: c.f_dl_hz / 1e6, op: this.opOf(c), plmn: p.mcc ? `${p.mcc}-${p.mnc}` : "", id: `PCI ${c.pci}`,
@@ -200,7 +201,7 @@ const Cells = {
         const p = ((c.sib1 || {}).plmn || [])[0] || {}, key = `${fr(e.ss_ref_mhz.toFixed(1))} MHz (PCI ${c.pci}`;
         rows.push({ g: "5G", f: e.ss_ref_mhz, op: e.operator || this.UNKNOWN, plmn: p.mcc ? `${p.mcc}-${p.mnc}` : "", id: `PCI ${c.pci}`,
           zone: p.tac != null ? `TAC ${p.tac}` : "—", cell: p.nci != null ? `NCI ${p.nci}` : "—", snr: c.snr_db,
-          clock: c.clock_dev_ppm, vig: vig(glob.filter((f) => f.code.startsWith("nr") && f.text.includes(key))), band: "n78",
+          clock: c.clock_dev_ppm, weak: c.clock_weak, vig: vig(glob.filter((f) => f.code.startsWith("nr") && f.text.includes(key))), band: "n78",
           load: ((c.sib1_read || {}).load || {}).ok ? `<span title="Vue partielle : ${c.sib1_read.load.rb} RB de la porteuse">≈ ${Math.round(c.sib1_read.load.load_pct)} %</span><br><span class="hint">vue partielle</span>` : "" });
       }
     }
@@ -212,7 +213,7 @@ const Cells = {
     for (const r of shown) {
       h += `<tr><td><span class="tag">${r.g}</span></td><td>${fr(r.f.toFixed(r.g === "5G" ? 2 : 1))} MHz <span class="hint">${r.band}</span></td>
         <td>${r.op === this.UNKNOWN ? '<span class="hint">non lu</span>' : `<b>${cellsEsc(r.op)}</b>`}${r.plmn ? `<br><span class="hint">${cellsEsc(r.plmn)}</span>` : ""}</td>
-        <td>${cellsEsc(r.id)}</td><td>${cellsEsc(r.zone)}</td><td>${cellsEsc(r.cell)}</td><td>${r.snr != null ? fr(r.snr) + " dB" : "—"}</td><td>${clk(r.clock)}</td><td>${r.load || '<span class="hint">—</span>'}</td><td>${r.vig || '<span class="hint">—</span>'}</td></tr>`;
+        <td>${cellsEsc(r.id)}</td><td>${cellsEsc(r.zone)}</td><td>${cellsEsc(r.cell)}</td><td>${r.snr != null ? fr(r.snr) + " dB" : "—"}</td><td>${clk(r.clock, r.weak)}</td><td>${r.load || '<span class="hint">—</span>'}</td><td>${r.vig || '<span class="hint">—</span>'}</td></tr>`;
     }
     return h + "</tbody></table></details>";
   },
@@ -423,8 +424,8 @@ const Cells = {
   nrClockHtml(c) {
     if (c.clock_dev_ppm == null) return "";
     const fr = (v) => String(v).replace(".", ",");
-    const d = c.clock_dev_ppm, bad = Math.abs(d) > (c.clock_thr_ppm || 0.2);
-    return `⏱️ horloge <span class="${bad ? "warnc" : "ok"}">${d > 0 ? "+" : ""}${fr(d.toFixed(3))} ppm</span> <span class="hint">(${d > 0 ? "+" : ""}${Math.round(c.clock_dev_hz)} Hz, par rapport ${c.clock_ref === "4G" ? "à la dérive du HackRF mesurée en 4G" : "aux autres cellules 5G"}${c.clock_err_ppm != null ? `, ± ${fr(c.clock_err_ppm.toFixed(3))} ppm` : ""}${c.clock_check ? ` · 2e capture : ${cellsEsc(c.clock_check)}` : ""} ; seuil de la vigie ${fr((c.clock_thr_ppm || 0.2).toFixed(2))} ppm ; station de base : ±0,05 ppm)</span>`;
+    const d = c.clock_dev_ppm, bad = !c.clock_weak && Math.abs(d) > (c.clock_thr_ppm || 0.2);
+    return `⏱️ horloge <span class="${bad ? "warnc" : "ok"}">${d > 0 ? "+" : ""}${fr(d.toFixed(3))} ppm</span> <span class="hint">(${d > 0 ? "+" : ""}${Math.round(c.clock_dev_hz)} Hz, par rapport ${c.clock_ref === "4G" ? "à la dérive du HackRF mesurée en 4G" : "aux autres cellules 5G"}${c.clock_err_ppm != null ? `, ± ${fr(c.clock_err_ppm.toFixed(3))} ppm` : ""}${c.clock_check ? ` · 2e capture : ${cellsEsc(c.clock_check)}` : ""}${c.clock_weak ? " · mesurée sur moins de 3 SSB : indicative, ignorée par la vigie" : ""} ; seuil de la vigie ${fr((c.clock_thr_ppm || 0.2).toFixed(2))} ppm ; station de base : ±0,05 ppm)</span>`;
   },
   // Contenu du SIB1 5G d'une cellule (ou raison de l'échec)
   nrSib1Html(c, sr) {

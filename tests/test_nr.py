@@ -321,7 +321,8 @@ def test_nr_clock_against_lte_drift_and_vigie():
     good = _nr_cell(1, clock=[dict(t=60, ppm=-2.15, n=2), dict(t=70, ppm=-2.05, n=24, err_ppm=0.005, second=True)])
     bad = _nr_cell(2, clock=[dict(t=61, ppm=-1.6, n=2), dict(t=75, ppm=-1.61, n=24, err_ppm=0.005, second=True)])
     once = _nr_cell(3, clock=[dict(t=40, ppm=-1.7, n=20, err_ppm=0.005)])
-    r = _nr_result("r", 10, [(3680.0, good), (3690.0, bad), (3700.0, once)])
+    single = _nr_cell(4, clock=[dict(t=41, ppm=-1.5, n=1)])        # un seul SSB : indicatif, pas un indice
+    r = _nr_result("r", 10, [(3680.0, good), (3690.0, bad), (3700.0, once), (3710.0, single)])
     r["cells"] = lte_cells
     cells.clock_analysis(r)
     assert abs(good["clock_dev_ppm"] + 0.05) < 0.01 and good["clock_ref"] == "4G" and "clock_check" not in good
@@ -330,6 +331,7 @@ def test_nr_clock_against_lte_drift_and_vigie():
     assert bad["clock_check"] == "confirmée" and abs(bad["clock_dev_hz"] - 0.39 * 3690) < 5
     got = sorted((f["level"], "3690" in f["text"].replace(" ", "").replace(",", "")) for f in vigie.nr_clock_findings(r["nr_ssb"]))
     assert got == [("fort", True), ("moyen", False)]
+    assert single["clock_weak"] and abs(single["clock_dev_ppm"] - 0.5) < 0.01 and not bad["clock_weak"]
     # sans 4G : médiane des cellules 5G (3 cellules au moins)
     r2 = _nr_result("r2", 10, [(3680.0, _nr_cell(1, clock=[dict(t=1, ppm=-2.0)])),
                                (3690.0, _nr_cell(2, clock=[dict(t=2, ppm=-2.02)])),
@@ -353,3 +355,27 @@ def test_vigie_nr_history_and_si_rules():
     assert ("nr_nouvelle", "moyen") in codes and ("nr_tac", "moyen") in codes
     assert ("nr_minimale", "faible") in codes and ("nr_sans_4g", "faible") in codes
     assert vigie.nr_history_findings(h[1], h[:1]) == []     # même cellule, mêmes réglages, une seule recherche avant
+
+
+
+def test_spur_removal_keeps_ssb_frequency():
+    """Raie parasite du HackRF dans la bande du SSB (réel : +0,17 ppm à certains centres de capture, mesuré au
+    HackRF) : trouvée et retirée sans toucher au SSB (même fréquence et même MIB que sans la raie)."""
+    from hackrf_lab import dsp
+    fs, fc = 20e6, 3550e6
+    ss = _ss(fc)
+    y = nr_tx.burst(pci=212, beams=(0, 1, 2, 3), sfn=40, ms=100, period_ms=20, f_rf=ss)
+    x = nr_tx.to_capture(y, fs, ss - fc, snr_db=10, seed=4)
+    p = float(np.mean(np.abs(x) ** 2))
+    f_spur = ss - fc - 880e3 + 37.0                      # ni sur une sous-porteuse, ni au centre
+    xs = (x + np.sqrt(p * 0.1) * np.exp(2j * np.pi * f_spur / fs * np.arange(len(x)))).astype(np.complex64)
+    lines = dsp.spur_lines(xs, fs)
+    assert any(abs(f - f_spur) < 50 for f in lines)
+    clean = dsp.remove_tones(xs, fs, lines)
+    assert not any(abs(f - f_spur) < 50 for f in dsp.spur_lines(clean, fs))
+    assert abs(float(np.mean(np.abs(clean - x) ** 2))) < 0.01 * p      # le reste du signal est intact
+    assert dsp.spur_lines(x, fs) == []                                  # pas de fausse raie sur un SSB seul
+    (ref,) = nr.scan(x, fs, fc, clean=False)
+    (got,) = nr.scan(xs, fs, fc)
+    assert got["cells"][0]["mib"]["sfn"] == ref["cells"][0]["mib"]["sfn"]
+    assert abs(got["cells"][0]["cfo_hz"] - ref["cells"][0]["cfo_hz"]) < 5
