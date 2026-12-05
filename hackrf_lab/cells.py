@@ -808,6 +808,7 @@ class CellSurvey:
         """Une même cellule vue dans deux captures : garder la mieux décodée (et le dernier
         diagnostic du SIB1 s'il n'a pas pu être lu)."""
         key = (round(c["f_dl_hz"] / 1e5), c.get("pci"))
+        c.setdefault("twin_obs", [c.get("pci_twins") or []])   # jumeaux de PCI vus dans chaque capture
         for i, o in enumerate(result["cells"]):
             if (round(o["f_dl_hz"] / 1e5), o.get("pci")) == key:
                 score = lambda d: (bool(d.get("sib1")), bool(d.get("mib")), d.get("snr_db") or -99)  # noqa: E731
@@ -825,6 +826,7 @@ class CellSurvey:
                     best["paging"] = other["paging"]
                 if other.get("pci_twins") and not best.get("pci_twins"):
                     best["pci_twins"] = other["pci_twins"]
+                best["twin_obs"] = (o.get("twin_obs") or []) + c["twin_obs"]
                 for k in ("clock_check", "ghost"):
                     if k in other and k not in best:
                         best[k] = other[k]

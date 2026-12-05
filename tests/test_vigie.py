@@ -368,6 +368,14 @@ def test_pci_twin_found_and_not_confused():
     c = _cell(1830.0, 77)
     c["pci_twins"] = tw
     assert vigie.twin_findings(c)[0]["level"] == "fort"
+    # deux captures de la cellule (fusion de la recherche) : jumeau dans les deux → fort ; dans une seule → faible
+    from hackrf_lab import cells as CS
+    for twins2, level in ((tw, "fort"), ([], "faible")):
+        r = dict(cells=[])
+        CS.CellSurvey._merge(r, dict(_cell(1830.0, 77), pci_twins=tw))
+        CS.CellSurvey._merge(r, dict(_cell(1830.0, 77), pci_twins=twins2))
+        (m,) = r["cells"]
+        assert len(m["twin_obs"]) == 2 and [f["level"] for f in vigie.twin_findings(m)] == [level]
 
 
 def test_tac_alone_within_one_search():

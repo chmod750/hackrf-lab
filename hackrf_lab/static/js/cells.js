@@ -270,7 +270,12 @@ const Cells = {
       if (sc["12"] || sc["10"] || sc["11"]) tags.push('<span class="tag warnc" title="SIB10/11/12 : message d\'alerte diffusé">⚠ alerte</span>');
       const vg = this.vigieOf(c, opts.vigie);
       if (vg && vg.verdict !== "info") tags.push(`<span class="tag lv-${vg.verdict}" title="Vigie : ${cellsEsc(vg.findings.filter((x) => x.level !== "info").map((x) => x.text).join(" · "))}">🛡️ ${vg.verdict}</span>`);
-      if ((c.pci_twins || []).length) tags.push('<span class="tag warnc" title="Un second émetteur de même PCI, à un autre instant de trame : trace d\'une copie de cellule">👯 même PCI ×2</span>');
+      if ((c.pci_twins || []).length) {
+        // vu dans une seule des captures de la cellule : détection fortuite probable (pas une copie, qui émet en continu)
+        const obs = c.twin_obs, once = obs && obs.length >= 2 && c.pci_twins.every((t) => obs.filter((o) => o.some((u) => Math.abs(u.dt_us - t.dt_us) <= 10)).length < 2);
+        tags.push(once ? `<span class="tag" title="Second émetteur de même PCI vu dans une seule capture sur ${obs.length} : détection fortuite probable">👯 même PCI ×2 (une fois)</span>`
+          : '<span class="tag warnc" title="Un second émetteur de même PCI, à un autre instant de trame : trace d\'une copie de cellule">👯 même PCI ×2</span>');
+      }
       if (c.ghost) tags.push('<span class="tag" title="Fantôme du récepteur : absente d\'une capture décalée de 3 MHz (image ou raie du HackRF, pas un émetteur)">👻 fantôme</span>');
       if (c.found_by === "SIB5") tags.push('<span class="tag" title="Trouvée par la recherche ciblée, grâce à l\'annonce d\'une autre cellule (SIB5)">ciblée</span>');
       if (tags.length) st += "<br>" + tags.join(" ");

@@ -499,11 +499,23 @@ def paging_findings(c, others):
     return out
 
 
+TWIN_DT_TOL_US = 10.0     # même jumeau d'une capture à l'autre : même décalage de trame, à 10 µs près
+
+
 def twin_findings(c):
     """Second émetteur de même PCI sur la même porteuse, à un autre instant de trame (lte.pci_twins) :
     un réseau planifié n'en a jamais deux à portée d'un même point ; c'est la trace d'une copie de cellule."""
     out = []
+    obs = c.get("twin_obs")      # une liste par capture (recherches antérieures : absent)
     for t in c.get("pci_twins") or []:
+        seen = sum(1 for o in obs if any(abs(u["dt_us"] - t["dt_us"]) <= TWIN_DT_TOL_US for u in o)) if obs else 1
+        if obs and len(obs) >= 2 and seen < 2:
+            # réel : un « jumeau » à −14 dB vu dans une seule capture sur deux, puis jamais en 8 captures
+            out.append(_finding("faible", "pci_jumeau", f"Second émetteur de même identité (PCI) vu une seule fois "
+                                f"({seen} capture sur {len(obs)}), trames décalées de {t['dt_us']:.0f} µs, à "
+                                f"{t['rel_db']:.0f} dB : une copie de cellule émettrait en continu ; sans doute "
+                                "une détection fortuite."))
+            continue
         lvl = "fort" if t["rel_db"] >= -6 else "moyen"
         out.append(_finding(lvl, "pci_jumeau", f"Deux émetteurs de même identité (PCI) sur cette porteuse, trames décalées de "
                             f"{t['dt_us']:.0f} µs, le second à {t['rel_db']:.0f} dB : un réseau planifié n'en a jamais deux à "
