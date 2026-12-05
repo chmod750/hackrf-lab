@@ -31,6 +31,7 @@ GSM_BANDS = ("B8", "B3")   # 900 et 1800 MHz : bandes partagées avec la 2G
 # logicielle sans GPS (USRP, bladeRF…) dérive d'un ppm ou plus. On compare chaque cellule à la dérive du HackRF,
 # commune à toutes les cellules (mesurée à ±0,01–0,02 ppm sur de vraies recherches).
 CLOCK_FRAMES = 20
+LOAD_FRAMES = 20           # charge (RB occupés) mesurée sur 200 ms
 CLOCK_SUSPECT_PPM = 0.1     # deux fois la tolérance de la norme
 # Sous-porteuse centrale : vide chez une station de base, raie de fuite d'oscillateur chez beaucoup de SDR.
 # Mesurée seulement si la porteuse tient entière dans la capture (sinon le repliement remplit le centre) et
@@ -495,6 +496,15 @@ class CellSurvey:
                                               ppm=round(ppm, 5), std_hz=r["std_hz"], frames=r["frames"]))
         off = abs(c["f_dl_hz"] - fc)
         bw = ((c.get("mib") or {}).get("bw_mhz") or 20) * 1e6
+        occ = ((c.get("mib") or {}).get("n_rb") or 100) * 90e3      # demi-largeur occupée (RB de 180 kHz)
+        if off + occ < FS / 2 - 0.2e6:          # porteuse entière dans la capture : charge (RB occupés)
+            try:
+                ld = lte.rb_load(x, FS, c, max_frames=LOAD_FRAMES)
+            except Exception:
+                ld = None
+            if ld:
+                c.setdefault("load", []).append(dict(ld, t=round(time.time() - getattr(self, "_t0", time.time()), 2), fc=fc,
+                                                     snr_db=c.get("snr_db")))
         if off > 100e3 and off + bw / 2 < FS / 2 - 0.5e6:
             try:
                 d = lte.dc_leak(x, FS, c, max_frames=CLOCK_FRAMES)
@@ -765,6 +775,9 @@ class CellSurvey:
                 dc = (o.get("dc") or []) + (c.get("dc") or [])
                 if dc:
                     best["dc"] = dc
+                ld = (o.get("load") or []) + (c.get("load") or [])
+                if ld:
+                    best["load"] = ld
                 if "paging" in other and "paging" not in best:
                     best["paging"] = other["paging"]
                 if other.get("pci_twins") and not best.get("pci_twins"):
@@ -870,6 +883,13 @@ def compare(a, b):
 
 
 UNKNOWN_OP = "opérateur non lu"
+
+
+def load_of(c):
+    """Charge retenue d'une cellule 4G : la mesure au meilleur RSB, puis sur le plus de RB et de sous-trames."""
+    ms = c.get("load") or []
+    key = lambda m: (m.get("snr_db") or -99, int(str(m.get("rb_used", "0/1")).split("/")[0]), m.get("subframes") or 0)  # noqa: E731
+    return max(ms, key=key) if ms else None
 
 
 def operator_of(c):

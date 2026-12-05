@@ -2,7 +2,7 @@
 
 🇫🇷 [Version française](README.md)
 
-HackRF Lab is a local web laboratory for learning and radio analysis with a **HackRF One** (and, optionally, a PortaPack): real-time display and listening, recording, signal analysis, identification of 2G, 4G and 5G cell towers and detection of fake cell towers ("IMSI catchers").
+HackRF Lab is a local web laboratory for learning and radio analysis with a **HackRF One** (and, optionally, a PortaPack): real-time display and listening, recording, signal analysis, identification of 2G, 4G and 5G cell towers, measurement of their activity (4G load) and detection of fake cell towers ("IMSI catchers").
 
 > The interface and the **Apprendre** (Learn) guide are in French. In this document, interface labels are quoted in French as they appear on screen, with an English translation in parentheses.
 
@@ -93,7 +93,7 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
 **Search.** Tick the bands (700, 800, 900, 1800, 2100, 2600 MHz, and 3.5 GHz for 5G), set the antenna setup in use (📡, top right), then start **▶ Chercher** (search). The tool captures each band in 20 MHz slices (12 MHz for 5G) to detect cells, then takes a capture centred on each carrier to read its messages. The VGA gain adjusts automatically. A full search takes 4 to 5 minutes (1 to 1.5 minutes of it for 5G). Searches are saved; the **Comparer avec** (compare with) list compares two searches cell by cell (antenna A / B, location).
 
-**Overview.** At the top of the results, the 🪪 **Vue d'ensemble** (overview) card gathers all cells, 2G, 4G and 5G, in one table: operator, radio identifier (BSIC or PCI), area (LAC or TAC), cell identity, SNR, clock offset and watch verdict. The following sections (2G beacons, 5G, 4G table) give the details.
+**Overview.** At the top of the results, the 🪪 **Vue d'ensemble** (overview) card gathers all cells, 2G, 4G and 5G, in one table: operator, radio identifier (BSIC or PCI), area (LAC or TAC), cell identity, SNR, clock offset, load (4G) and watch verdict. The following sections (2G beacons, 5G, 4G table) give the details.
 
 ![Watch and overview of a search (fictitious data: a 5G test station is flagged)](docs/img/cells-overview.webp)
 
@@ -102,7 +102,8 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 - **MIB**: carrier bandwidth (1.4 to 20 MHz), number of antennas (1, 2 or 4);
 - **SIB1**: **operator** (**PLMN** = **MCC**, country code, + **MNC**, network number, for example 208-15; a shared tower announces several), tracking area **TAC**, cell identity (**ECI** = base station number × 256 + sector number), band;
 - **other SIBs** ("Lire aussi les autres SIB" option, enabled by default), with pycrate: SIB2 (transmit power, **5G NSA**, access restrictions), SIB3 and SIB5 (priorities, the operator's **other carriers**), SIB4 (number of neighbouring cells, without their identifiers), SIB6 and SIB7 (**3G** and **2G** still announced), SIB24 (**standalone 5G**), SIB10 to 12 (FR-Alert / ETWS **warnings**). Without pycrate: SIB list and raw bytes;
-- **paging**: counted, never identified.
+- **paging**: counted, never identified;
+- **load**: share of the data channel's resource blocks (RBs) that carry signal, over 200 ms, with the peak and the average size of the control region (CFI). Measured from energy only, without decoding anything or telling any phone apart, when a capture holds the whole carrier. Neighbouring cells of the same operator on the same frequency add their energy: the value is an upper bound, marked "≤" when the signal is weak (SNR < 6 dB).
 
 **2G.** In the 900 and 1800 MHz bands, **GSM beacons** (2G) are detected then read from a 2 s capture: synchronisation (BSIC, frame number), system information SI1 to SI4 (**operator**, **LAC** area, cell identity, neighbours, reselection parameters, access restrictions) and paging (counted).
 
@@ -116,15 +117,15 @@ If the SIB1 remains unreadable, the operator is inferred from the frequency bloc
 
 ![5G section: SIB1, SIB2 to 5 and clock of each cell (fictitious data)](docs/img/cells-5g.webp)
 
-The 4G table is sorted by frequency; the 🔍 button displays a cell's details (decoded messages, transmitter clock, centre subcarrier, software signature, paging).
+The 4G table is sorted by frequency; the 🔍 button displays a cell's details (decoded messages, transmitter clock, centre subcarrier, software signature, load, paging).
 
 **Operator summary and targeted search.** The cards at the top of the results summarise each operator (cells, carriers, PLMN); clicking a card, or using the **Opérateur** (operator) menu, filters the whole page. The "📣 Ce que le réseau annonce" (what the network announces) section lists the 4G carriers declared by each operator (✓ received, ✗ not found) and whether it announces 5G, 3G or 2G. With the "Chercher ensuite les porteuses annoncées" option (enabled by default), each carrier announced but not found is captured again for one second with more sensitive detection. A carrier that is still missing is usually not transmitted locally: operators often announce the same list across a whole region.
 
 **HackRF clock.** Base stations are GPS-synchronised: their apparent frequency offset measures the **HackRF clock error** (in ppm) and its drift during the search (indicator at the top of the results). This value is saved as a **calibration** (`captures/calibration.json`); the Live tab uses it to correct the tuning ("Corriger l'horloge du HackRF" option) and LTE capture analysis takes it into account. The same 4G decoder is used in capture analysis (**LTE / 4G** mode, or **Auto** in a 4G band).
 
-**Vigie (watch) and Veille (periodic watch).** The **vigie** (🛡️, at the top of the results) examines each search for indicators of a fake cell tower ("IMSI catcher"); each indicator is explained and graded strong, medium, weak or informational (two medium indicators count as a strong one). In the table, 🛡️ marks the cells concerned, 👯 a duplicate PCI and 👻 a receiver ghost (HackRF artifact, discarded). Some checks rely on previous searches, others do not; details are given in [IMSI catchers: what is detected, what is not](#imsi-catchers-what-is-detected-what-is-not). The **veille** (🛡️ Veille card in the left panel) re-runs the search every 5 minutes to 1 hour. Its log opens with a chart (number of cells at each round, rounds where the watch found indicators) and records, for each round, the verdict, the indicators and the cells that appeared or disappeared (a click opens the corresponding search); an alert, together with a browser notification if permitted, is raised on any medium or strong indicator. The periodic watch never uses the HackRF during a Live session or a sweep: the round is postponed, or interrupted if a Live session starts. Each round is saved in `captures/cells/` (about 0.2 MB); the watch runs as long as the server is running.
+**Vigie (watch) and Veille (periodic watch).** The **vigie** (🛡️, at the top of the results) examines each search for indicators of a fake cell tower ("IMSI catcher"); each indicator is explained and graded strong, medium, weak or informational (two medium indicators count as a strong one). In the table, 🛡️ marks the cells concerned, 👯 a duplicate PCI and 👻 a receiver ghost (HackRF artifact, discarded). Some checks rely on previous searches, others do not; details are given in [IMSI catchers: what is detected, what is not](#imsi-catchers-what-is-detected-what-is-not). The **veille** (🛡️ Veille card in the left panel) re-runs the search every 5 minutes to 1 hour. Its log opens with two charts: the number of cells at each round (with the rounds where the watch found indicators), then each operator's average 4G load (per-cell detail on hover). It records, for each round, the verdict, the indicators and the cells that appeared or disappeared (a click opens the corresponding search); an alert, together with a browser notification if permitted, is raised on any medium or strong indicator. The periodic watch never uses the HackRF during a Live session or a sweep: the round is postponed, or interrupted if a Live session starts. Each round is saved in `captures/cells/` (about 0.2 MB); the watch runs as long as the server is running.
 
-![Watch log: chart of the rounds and watch verdicts (fictitious data)](docs/img/veille.webp)
+![Watch log: cells and watch verdicts at each round, 4G load per operator (fictitious data)](docs/img/veille.webp)
 
 > ⚠️ The TAC and ECI (in 2G: the LAC and cell identity; in 5G: the TAC and NCI) make it possible to locate the towers precisely on public maps, and therefore approximately the reception site: these results must not be published. For the same reason, the Claude assistant never receives the PCI, TAC or ECI.
 
@@ -230,6 +231,7 @@ An "IMSI catcher" (fake cell tower) presents itself as an operator tower, more p
 - **Centre subcarrier**: power of the centre bin compared with the expected noise, only when the carrier fits entirely in the capture and away from its centre.
 - **Software signature**: about twenty SIB2/SIB3 settings compared with the example files published with srsRAN 4G and OpenAirInterface.
 - **Paging**: read for ≈ 1 s at the occasions announced in SIB2; only counts are kept.
+- **4G load**: power of each RB (excluding the CRS, after the control region), subframe by subframe. Each RB is judged against itself, because the channel and the HackRF's filter make the level vary by a factor of 10 from one end of the carrier to the other. Its floor is the 10th percentile of its power (capped at 3 times the noise estimated on the CRS). It is occupied if it exceeds that floor by a quarter of the local CRS power. RBs that are too weak and the central RBs of the synchronisation subframes are excluded.
 - **Duplicate PCI**: synchronisation-signal correlation accumulated over 5 ms, search for a second peak outside ±62 µs, confirmed by the SSS.
 - **5G**: the transmitter resets the phase at the start of each OFDM symbol (TS 38.211 § 5.4); seen from the receiver, the phase rotates from one symbol to the next (up to 180°), which is compensated before any measurement. The SIB1 is read again using the SSB timing (frame, half-frame, beam) and the HackRF clock error. SIB2 to 5 are searched for in the window the SIB1 assigns to them (period and length), in the SI search space; their reference signals are counted from the carrier's point A, not from the CORESET#0 as for the SIB1 (TS 38.211 § 7.4.1.1.2). The clock of a 5G cell is the median of the frequencies measured on its SSBs; from one capture to another it varies by ±0.03 to 0.06 ppm on real cells, hence a 0.2 ppm threshold.
 - **GSM beacons**: FCCH tone at +67.7 kHz at the exact multiframe rhythm; their clock is measured burst by burst (precision ±0.02 to 0.07 ppm); GMSK demodulation with an equaliser (MLSE), block decoding (convolutional code, interleaving, Fire code), neighbour frequency lists.
@@ -272,15 +274,15 @@ The key stays on the local machine: it is neither sent to the Claude assistant n
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once
-.venv/bin/python -m pytest                      # 172 tests, about 2.5 min, no HackRF needed
+.venv/bin/python -m pytest                      # 177 tests, about 2.5 min, no HackRF needed
 ```
 
 The tests (`tests/` folder) use synthetic signals and a test Zigbee key, with no HackRF. Several reproduce fixed defects to prevent regressions. They cover:
 - reception and captures: automatic gain, cropping and capture size, markers, signal processing (FFT, NFM/AM demodulation), spectrogram and statistics;
 - sweep: surveys (hackrf_sweep format, artifacts);
 - decoders: OOK/FSK, packet comparison and voting between repetitions (synthetic X3D frames), Zigbee (channels, frequency offset, inverted spectrum, Thread) and its decryption, ADS-B, LoRa (identification, full decoding, weak bursts);
-- LTE: convolutional and turbo codes, rate matching, cell search, MIB and SIB1 with 1, 2 or 4 antennas, DCI 1A and 1C, 1.4 to 20 MHz carriers, aliases, SIB content, targeted search;
-- watch (vigie) and periodic watch (veille): synthetic fake cell, offset clock, ghosts, centre spur, srsRAN signature, paging, cloned cell, isolated area, GSM beacons (detection, clock, full decoding of a synthetic beacon, rules), watch log (including a round whose search was deleted), 5G NSA indicator compared per band;
+- LTE: convolutional and turbo codes, rate matching, cell search, MIB and SIB1 with 1, 2 or 4 antennas, DCI 1A and 1C, 1.4 to 20 MHz carriers, aliases, SIB content, targeted search, load (occupied RBs, synthetic cell with known load);
+- watch (vigie) and periodic watch (veille): synthetic fake cell, offset clock, ghosts, centre spur, srsRAN signature, paging, cloned cell, isolated area, GSM beacons (detection, clock, full decoding of a synthetic beacon, rules), watch log (including a round whose search was deleted), 5G NSA indicator compared per band, cell loads kept at each round;
 - 5G: polar (PBCH, DCI) and LDPC codes, reading synthetic SSBs (PCI, beams, MIB, inter-symbol phase rotation, noise at −3 dB), synthetic SIB1 (24 or 48 RB CORESET#0, 1 or 2 symbols, combined repetitions), synthetic SIB2 and SIB5 read in their window, LDPC with several code blocks, 5G pass of the search up to the operator read, 5G clock (4G drift, median of the 5G cells, cross-check), 5G watch rules (contents, clock, reference);
 - web API and WebSocket.
 
@@ -309,7 +311,7 @@ hackrf_lab/
   zigbee_sec.py   Zigbee network-layer decryption (AES-128-CCM*), APS / ZDO / ZCL decoding
   inventory.py    survey (multi-pass sweep, bands, transmitters, artifacts, comparison)
   lte.py          LTE receiver: cell search (PSS/SSS), MIB (PBCH), PCFICH, PDCCH (DCI 1A/1C), PDSCH,
-                  convolutional code + Viterbi, turbo code (max-log-MAP), rate matching, SFBC diversity
+                  convolutional code + Viterbi, turbo code (max-log-MAP), rate matching, SFBC diversity, load (occupied RBs)
   lte_rrc.py      bands, operators, MIB and SIB1 message parsing (ASN.1 UPER), other SIB content (pycrate)
   lte_tx.py       synthetic LTE transmitter, for tests only (nothing is transmitted)
   cells.py        cell-tower search: 4G band by band (captures, gain, SIB1 and other SIBs, announced carriers and targeted search, aliases),

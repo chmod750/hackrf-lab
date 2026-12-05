@@ -1431,6 +1431,69 @@ def dc_leak(x, fs, cell, max_frames=20):
             "excess_db": round(10 * np.log10(rel / noise + 1e-12), 1), "symbols": cnt}
 
 
+LOAD_REL = 0.25          # un RB est occupé s'il dépasse son plancher d'au moins ¼ (−6 dB) du CRS local
+LOAD_FLOOR_CAP = 3.0     # plancher d'un RB plafonné à 3 × le bruit estimé (cellule pleine en permanence)
+LOAD_MIN_RATIO = 1.5     # RB exploitable : CRS local au moins 1,5 × son plancher (sinon creux, bord filtré)
+LOAD_MIN_SNR_DB = 0.0
+
+
+def rb_load(x, fs, cell, max_frames=20):
+    """Charge descendante d'une cellule : part des blocs de ressources (RB) du canal de données qui portent
+    du signal, sous-trame par sous-trame, et taille de la zone de contrôle (CFI, 1 à 3 symboles : plus il y a
+    de téléphones servis à l'instant, plus elle grandit). Énergie seulement : rien n'est décodé, aucun
+    téléphone n'est distingué.
+
+    Chaque RB est jugé par rapport à lui-même, car le canal et le filtre du HackRF font varier le niveau
+    d'un facteur 10 d'un bout à l'autre de la porteuse : plancher = 10e centile de sa puissance (hors CRS,
+    après la zone de contrôle) au fil des sous-trames, plafonné à LOAD_FLOOR_CAP × le bruit estimé sur le
+    CRS ; il est occupé s'il dépasse ce plancher de LOAD_REL × la puissance du CRS local. Les RB trop
+    faibles (creux, bords) et les 6 RB centraux des sous-trames 0 et 5 (synchronisation, PBCH) sont exclus.
+    Une cellule voisine sur la même porteuse ajoute son énergie : la mesure est un majorant.
+    → {"load_pct" (moyenne), "peak_pct" (sous-trame la plus chargée), "cfi_mean", "subframes", "rb_used"
+    (RB exploitables sur le total)} ou None (signal trop faible)."""
+    mib, sync = cell.get("mib"), cell.get("_sync")
+    if not mib or not sync or cell.get("snr_db") is None or cell["snr_db"] < LOAD_MIN_SNR_DB:
+        return None
+    n_rb, ports, pci = mib["n_rb"], mib["ports"], cell["pci"]
+    fr = FullRate(x, fs, sync["f_shift"], n_rb, cell["nid2"])
+    K = 12 * n_rb
+    data = ~crs_mask(n_rb, pci, ports)
+    rb_of = np.arange(K) // 12
+    c0 = K // 2 - 36
+    centre = np.unique(rb_of[c0:c0 + 72])
+    P, S, cfis, noises = [], [], [], []
+    for n_fr, (sfn, pos) in enumerate(fr.frames(sync["frame_1920"] * fr.fso / FS_SEARCH, sync["sfn"])):
+        if n_fr >= max_frames:
+            break
+        for sf in range(10):
+            g = fr.subframe(pos, sf)
+            if g is None:
+                continue
+            H, pw, snr = channel_estimate(g, pci, n_rb, ports, sf_slot0=2 * sf)
+            cfi, _ = read_cfi(g, H, pci, sf, n_rb, ports)
+            m = data.copy()
+            m[:cfi + (n_rb <= 10)] = False
+            prb = np.bincount(rb_of, (np.abs(g) ** 2 * m).sum(axis=0), n_rb) / np.maximum(np.bincount(rb_of, m.sum(axis=0), n_rb), 1)
+            if sf in (0, 5):
+                prb[centre] = np.nan
+            P.append(prb)
+            S.append(np.bincount(rb_of, (np.abs(H) ** 2).mean(axis=(0, 1)), n_rb) / 12)
+            cfis.append(cfi)
+            noises.append(pw / 10 ** (snr / 10))
+    if len(P) < 20:
+        return None
+    P, S = np.array(P), np.median(np.array(S), axis=0)
+    floor = np.minimum(np.nanquantile(P, 0.1, axis=0), LOAD_FLOOR_CAP * float(np.median(noises)))
+    good = S >= LOAD_MIN_RATIO * floor
+    if good.sum() < max(3, n_rb // 2):
+        return None
+    P, floor, S = P[:, good], floor[good], S[good]
+    busy = P > floor + LOAD_REL * S
+    occ = np.array([float(np.mean(b[~np.isnan(p)])) for b, p in zip(busy, P)])
+    return {"load_pct": round(100 * float(occ.mean()), 1), "peak_pct": round(100 * float(occ.max()), 1),
+            "cfi_mean": round(float(np.mean(cfis)), 2), "subframes": len(occ), "rb_used": f"{int(good.sum())}/{n_rb}"}
+
+
 PAGING_NB = {"fourT": 4.0, "twoT": 2.0, "oneT": 1.0, "halfT": 0.5, "quarterT": 0.25, "oneEighthT": 0.125,
              "oneSixteenthT": 1 / 16, "oneThirtySecondT": 1 / 32}
 PO_SUBFRAMES = {1: (9,), 2: (4, 9), 4: (0, 4, 5, 9)}      # TS 36.304, FDD

@@ -19,6 +19,9 @@ from . import vigie
 ALERT_LEVELS = ("moyen", "fort")
 
 
+LOAD_WEAK_DB = 6.0      # sous ce RSB, la charge est un majorant (voisines sur la même porteuse)
+
+
 def cell_keys(result):
     """Cellules confirmées (hors fantômes) d'une recherche : clé (porteuse à 100 kHz, PCI) → description."""
     out = {}
@@ -53,7 +56,19 @@ def summarize(result, analysis, prev=None):
     appeared, gone = diff(prev, result)
     return dict(t=time.time(), id=result["id"], status="fait", duration_s=result.get("duration_s"),
                 n_cells=analysis.get("n_cells"), verdict=analysis.get("verdict"), flagged=flagged, global_findings=glob,
-                appeared=appeared, gone=gone, stopped=bool(result.get("stopped")))
+                appeared=appeared, gone=gone, stopped=bool(result.get("stopped")), loads=loads(result))
+
+
+def loads(result):
+    """Charge des cellules 4G mesurées à ce tour (pour le graphique de la veille)."""
+    out = []
+    for c in result.get("cells", []):
+        m = C.load_of(c) if c.get("confirmed") and not c.get("ghost") else None
+        if m:
+            out.append(dict(f_mhz=round(c["f_dl_hz"] / 1e5) / 10, pci=c.get("pci"), operator=C.operator_of(c),
+                            load_pct=m["load_pct"], peak_pct=m["peak_pct"], cfi=m["cfi_mean"],
+                            weak=(m.get("snr_db") if m.get("snr_db") is not None else 99) < LOAD_WEAK_DB))
+    return out
 
 
 class Veille:

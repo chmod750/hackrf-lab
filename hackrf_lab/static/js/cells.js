@@ -159,6 +159,23 @@ const Cells = {
     if (clr) clr.onclick = () => this.setOp("");
   },
   // Vue d'ensemble : une ligne par cellule, 2G, 4G et 5G dans le même format (détails dans les sections suivantes)
+  // Charge d'une cellule 4G : part des RB occupés (énergie seulement), mesure au meilleur RSB
+  loadOf(c) {
+    const ms = c.load || [], key = (m) => [m.snr_db ?? -99, parseInt(String(m.rb_used || "0/1"), 10), m.subframes || 0];
+    const better = (m, a) => { const x = key(m), y = key(a), i = x.findIndex((v, k) => v !== y[k]); return i >= 0 && x[i] > y[i]; };
+    return ms.length ? ms.reduce((a, m) => (better(m, a) ? m : a)) : null;
+  },
+  loadHtml(c, full) {
+    const m = this.loadOf(c), fr = (v) => String(v).replace(".", ",");
+    if (!m) return `<span class="hint" title="Non mesurée : aucune capture ne contenait toute la porteuse, ou signal trop faible">—</span>`;
+    const weak = (m.snr_db ?? 99) < LOAD_WEAK_DB;
+    const tip = `Part des blocs de ressources (RB) du canal de données qui portent du signal, sur ${m.subframes} sous-trames (${m.subframes} ms), ${m.rb_used} RB exploitables. Énergie seulement : aucun téléphone n'est distingué.`
+      + (weak ? " Signal faible : les cellules voisines sur la même porteuse ajoutent leur énergie, la valeur est un majorant." : "");
+    const v = `<span title="${tip}">${weak ? "≤ " : ""}${fr(Math.round(m.load_pct))} %</span>`;
+    return full ? `${v} en moyenne, ${fr(Math.round(m.peak_pct))} % dans la sous-trame la plus chargée ; zone de contrôle ${fr(m.cfi_mean)} symbole(s) en moyenne (CFI, 1 à 3)
+      <span class="hint">— ${m.subframes} sous-trames, ${m.rb_used} RB exploitables${weak ? " ; signal faible : majorant (cellules voisines sur la même porteuse)" : ""}</span>`
+      : `${v}<br><span class="hint">pointe ${fr(Math.round(m.peak_pct))} %</span>`;
+  },
   overviewHtml(d, lte) {
     const F = this.opFilter, fr = (v) => String(v).replace(".", ","), rows = [];
     const glob = (d.vigie && d.vigie.global_findings) || [];
@@ -169,7 +186,7 @@ const Cells = {
       const s = c.sib1 || {}, p = (s.plmn || [])[0] || {}, vg = this.vigieOf(c, d.vigie);
       rows.push({ g: "4G", f: c.f_dl_hz / 1e6, op: this.opOf(c), plmn: p.mcc ? `${p.mcc}-${p.mnc}` : "", id: `PCI ${c.pci}`,
         zone: s.tac != null ? `TAC ${s.tac}` : "—", cell: s.cell_identity != null ? `ECI ${s.cell_identity}` : "—", snr: c.snr_db,
-        clock: c.clock_dev_ppm, vig: vg ? vig(vg.findings) : "", band: c.band && c.band.band ? `B${c.band.band}` : "" });
+        clock: c.clock_dev_ppm, vig: vg ? vig(vg.findings) : "", band: c.band && c.band.band ? `B${c.band.band}` : "", load: this.loadHtml(c) });
     }
     for (const g of (d.gsm && d.gsm.carriers) || []) {
       const x = g.cell || {}, op = x.operator || (x.mcc ? `${x.mcc}-${x.mnc}` : this.UNKNOWN), key = `${fr(g.f_mhz.toFixed(1))} MHz`;
@@ -189,11 +206,11 @@ const Cells = {
     if (!shown.length) return "";
     const n = (g) => shown.filter((r) => r.g === g).length;
     let h = `<details class="cl-overview" open><summary><b>🪪 Vue d'ensemble</b> <span class="hint">: ${shown.length} cellule(s) — 2G ${n("2G")} · 4G ${n("4G")} · 5G ${n("5G")} ; détails dans les sections suivantes</span></summary>
-      <table class="lte"><thead><tr><th>Génération</th><th>Fréquence</th><th>Opérateur</th><th>Identifiant radio</th><th>Zone</th><th>Cellule</th><th>RSB</th><th title="Écart à la dérive du HackRF ; une station de base tient ±0,05 ppm">Horloge (ppm)</th><th>Vigie</th></tr></thead><tbody>`;
+      <table class="lte"><thead><tr><th>Génération</th><th>Fréquence</th><th>Opérateur</th><th>Identifiant radio</th><th>Zone</th><th>Cellule</th><th>RSB</th><th title="Écart à la dérive du HackRF ; une station de base tient ±0,05 ppm">Horloge (ppm)</th><th title="4G : part des blocs de ressources occupés (charge descendante)">Charge</th><th>Vigie</th></tr></thead><tbody>`;
     for (const r of shown) {
       h += `<tr><td><span class="tag">${r.g}</span></td><td>${fr(r.f.toFixed(r.g === "5G" ? 2 : 1))} MHz <span class="hint">${r.band}</span></td>
         <td>${r.op === this.UNKNOWN ? '<span class="hint">non lu</span>' : `<b>${cellsEsc(r.op)}</b>`}${r.plmn ? `<br><span class="hint">${cellsEsc(r.plmn)}</span>` : ""}</td>
-        <td>${cellsEsc(r.id)}</td><td>${cellsEsc(r.zone)}</td><td>${cellsEsc(r.cell)}</td><td>${r.snr != null ? fr(r.snr) + " dB" : "—"}</td><td>${clk(r.clock)}</td><td>${r.vig || '<span class="hint">—</span>'}</td></tr>`;
+        <td>${cellsEsc(r.id)}</td><td>${cellsEsc(r.zone)}</td><td>${cellsEsc(r.cell)}</td><td>${r.snr != null ? fr(r.snr) + " dB" : "—"}</td><td>${clk(r.clock)}</td><td>${r.load || '<span class="hint">—</span>'}</td><td>${r.vig || '<span class="hint">—</span>'}</td></tr>`;
     }
     return h + "</tbody></table></details>";
   },
@@ -232,7 +249,7 @@ const Cells = {
   table(cells, opts = {}) {
     if (!cells.length) return '<p class="hint">Aucune cellule.</p>';
     let t = `<table class="lte" style="margin-top:8px"><thead><tr><th>Fréquence</th><th>Bande</th><th>Largeur</th><th>PCI</th><th>Antennes</th>
-      <th>Opérateur</th><th>TAC</th><th>Station (eNB) · secteur</th><th>Signal</th><th>SIB1</th><th></th></tr></thead><tbody>`;
+      <th>Opérateur</th><th>TAC</th><th>Station (eNB) · secteur</th><th>Signal</th><th title="Part des blocs de ressources occupés (charge descendante)">Charge</th><th>SIB1</th><th></th></tr></thead><tbody>`;
     cells.forEach((c, i) => {
       const m = c.mib || {}, s = c.sib1 || {}, b = c.band || {};
       const plmn = (s.plmn || []).map((p, k) => `${p.operator ? `<b>${cellsEsc(p.operator)}</b>` : `<b>${cellsEsc(p.mcc)}-${cellsEsc(p.mnc)}</b> <span class="hint">(inconnu)</span>`}${k ? ' <span class="hint" title="PLMN supplémentaire : réseau partagé, ou code secondaire du même opérateur">+</span>' : ""}
@@ -263,9 +280,10 @@ const Cells = {
         <td>${s.tac != null ? s.tac : "—"}</td>
         <td>${s.enb_id != null ? `${s.enb_id} · ${s.local_cell_id}<br><span class="hint">ECI ${s.cell_identity}</span>` : "—"}</td>
         <td>${c.rsrp_dbfs != null ? `${c.rsrp_dbfs} dBFS<br><span class="hint">RSB ${c.snr_db} dB</span>` : "—"}</td>
+        <td>${c.confirmed ? this.loadHtml(c) : "—"}</td>
         <td>${st}</td>
         <td>${c.sib1 ? `<button data-cl="${i}" title="Détail du SIB1">🔍</button>` : ""}</td></tr>
-        <tr class="cl-detail" data-cld="${i}" hidden><td colspan="11">${this.detail(c)}</td></tr>`;
+        <tr class="cl-detail" data-cld="${i}" hidden><td colspan="12">${this.detail(c)}</td></tr>`;
     });
     return t + "</tbody></table>";
   },
@@ -290,6 +308,7 @@ const Cells = {
         + ' <span class="hint">— exemples fournis avec les stations de base logicielles ; un opérateur en partage peu (vraies cellules : 10 à 30 %)</span>' : '<span class="hint">SIB2 non lu</span>'],
       ["Autre émetteur de même PCI", (c.pci_twins || []).length ? c.pci_twins.map((t) => `trames décalées de ${String(t.dt_us).replace(".", ",")} µs, ${String(t.rel_db).replace(".", ",")} dB`).join(" · ")
         : '<span class="hint">aucun (recherché jusqu\'à −20 dB, hors ±62 µs de la cellule)</span>'],
+      ["Charge", this.loadHtml(c, true)],
       ["Appels de recherche", c.paging ? `${c.paging.records} appel(s) en ${String(c.paging.seconds).replace(".", ",")} s (${c.paging.s_tmsi} par identité temporaire, ${c.paging.imsi} par IMSI${c.paging.other ? ", " + c.paging.other + " autres" : ""})`
         + ` <span class="hint">— ${c.paging.occasions} occasions lues (nB ${cellsEsc(c.paging.nB)}, cycle ${c.paging.T} trames) ; aucune identité n'est gardée</span>` : '<span class="hint">non lus (SIB2 inconnu)</span>'],
       ["SIB1 brut (hex)", `<span class="bits">${cellsEsc(c.sib1_hex || "")}</span>`],
@@ -568,7 +587,7 @@ const Veille = {
     const tm = (t) => new Date(t * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
     const lv = (v) => v && v !== "info" ? `<span class="tag lv-${v}">${v}</span>` : '<span class="tag ok">rien</span>';
     const cl = (xs) => xs.map((c) => `${c.f_mhz.toFixed(1)} ${cellsEsc(c.operator)}`).join(", ");
-    let h = this.chart(rows) + `<table><thead><tr><th>Heure</th><th>Vigie</th><th>Cellules</th><th>Signes</th><th>Apparues</th><th>Disparues</th></tr></thead><tbody>`;
+    let h = this.chart(rows) + this.loadChart(rows) + `<table><thead><tr><th>Heure</th><th>Vigie</th><th>Cellules</th><th>Signes</th><th>Apparues</th><th>Disparues</th></tr></thead><tbody>`;
     for (const r of rows.slice(0, 100)) {
       if (r.status !== "fait") {
         h += `<tr><td>${tm(r.t)}</td><td colspan="5" class="hint">${cellsEsc(r.status)} : ${cellsEsc(r.reason || "")}</td></tr>`;
@@ -606,6 +625,55 @@ const Veille = {
     }
     return s + `</svg><p class="hint">Courbe : cellules confirmées à chaque tour (${pts.length} derniers tours) · points colorés : signes faibles, moyens ou forts relevés par la vigie.</p>`;
   },
+  // Charge 4G au fil des tours : une courbe par opérateur (moyenne de ses cellules mesurées), détail au survol.
+  // Teintes : palette catégorielle de référence (pas sombre), ordre fixe par opérateur, jamais selon le rang.
+  OP_COLORS: { "Bouygues Telecom": "#338ced", Orange: "#e76624", SFR: "#00a888", Free: "#d28e05" },
+  loadChart(rows) {
+    const pts = rows.filter((r) => r.status === "fait" && (r.loads || []).length).sort((a, b) => b.t - a.t).slice(0, 288).reverse();
+    if (pts.length < 2) return "";
+    const fr = (v) => String(v).replace(".", ",");
+    const tm = (t) => new Date(t * 1000).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    // par tour et par opérateur : moyenne des cellules au signal suffisant (les faibles seulement s'il n'y en a pas d'autre)
+    const series = new Map();
+    for (const r of pts) {
+      const by = new Map();
+      for (const c of r.loads) by.set(c.operator, [...(by.get(c.operator) || []), c]);
+      for (const [op, cs] of by) {
+        const use = cs.some((c) => !c.weak) ? cs.filter((c) => !c.weak) : cs;
+        const v = use.reduce((a, c) => a + c.load_pct, 0) / use.length;
+        series.set(op, [...(series.get(op) || []), { t: r.t, v, cs }]);
+      }
+    }
+    const ops = [...series.keys()].filter((op) => series.get(op).length >= 2)
+      .sort((a, b) => Object.keys(this.OP_COLORS).indexOf(a) - Object.keys(this.OP_COLORS).indexOf(b));
+    if (!ops.length) return "";
+    const color = (op) => this.OP_COLORS[op] || "#9887ef";
+    const W = 720, H = 150, L = 34, R = 120, T = 10, B = 22;
+    const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
+    const X = (t) => L + (W - L - R) * (t1 > t0 ? (t - t0) / (t1 - t0) : 0.5), Y = (v) => H - B - (H - T - B) * v / 100;
+    let s = `<svg class="vl-chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Charge 4G moyenne par opérateur au fil des tours">`;
+    for (const g of [0, 50, 100]) {
+      s += `<line x1="${L}" y1="${Y(g)}" x2="${W - R}" y2="${Y(g)}" stroke="currentColor" stroke-opacity="${g ? 0.12 : 0.3}"/>
+        <text x="${L - 4}" y="${Y(g) + 4}" text-anchor="end" font-size="10" fill="currentColor" opacity=".7">${g} %</text>`;
+    }
+    s += `<text x="${L}" y="${H - 6}" font-size="10" fill="currentColor" opacity=".7">${tm(t0)}</text>
+      <text x="${W - R}" y="${H - 6}" text-anchor="end" font-size="10" fill="currentColor" opacity=".7">${tm(t1)}</text>`;
+    const ends = [];
+    for (const op of ops) {
+      const sr = series.get(op);
+      s += `<polyline fill="none" stroke="${color(op)}" stroke-width="2" stroke-linejoin="round" points="${sr.map((p) => `${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`).join(" ")}"/>`;
+      for (const p of sr) {
+        const det = p.cs.map((c) => `${fr(c.f_mhz.toFixed(1))} MHz : ${c.weak ? "≤ " : ""}${fr(Math.round(c.load_pct))} %`).join("\n");
+        s += `<circle cx="${X(p.t).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="4" fill="${color(op)}" stroke="var(--panel)" stroke-width="2"><title>${tm(p.t)} — ${cellsEsc(op)} : ${fr(Math.round(p.v))} % en moyenne\n${det}</title></circle>`;
+      }
+      ends.push({ op, y: Y(sr[sr.length - 1].v) });
+    }
+    // étiquettes directes en bout de courbe, écartées d'au moins 12 px
+    ends.sort((a, b) => a.y - b.y).forEach((e, i, a) => { if (i && e.y - a[i - 1].y < 12) e.y = a[i - 1].y + 12; });
+    for (const e of ends) s += `<text x="${W - R + 8}" y="${(e.y + 4).toFixed(1)}" font-size="11" fill="var(--text)"><tspan fill="${color(e.op)}">●</tspan> ${cellsEsc(e.op)}</text>`;
+    const legend = ops.map((op) => `<span style="white-space:nowrap"><span style="color:${color(op)}">●</span> ${cellsEsc(op)}</span>`).join(" · ");
+    return s + `</svg><p class="hint">Charge 4G descendante : part moyenne des blocs de ressources occupés, par opérateur (${legend}). Survol d'un point : détail par cellule. Les cellules au signal faible (« ≤ », majorant) ne comptent que si l'opérateur n'en a pas d'autre.</p>`;
+  },
   alert(m) {
     const what = m.flagged.filter((c) => ["moyen", "fort"].includes(c.verdict)).map((c) => `${c.f_mhz.toFixed(1)} MHz ${c.operator} (${c.verdict})`)
       .concat(m.global_findings.filter((g) => ["moyen", "fort"].includes(g.level)).map((g) => g.text.slice(0, 80)));
@@ -614,4 +682,5 @@ const Veille = {
     if (window.Notification && Notification.permission === "granted") new Notification("HackRF Lab — vigie", { body: msg });
   },
 };
+const LOAD_WEAK_DB = 6;   // sous ce RSB, la charge est un majorant (voisines sur la même porteuse)
 function cellsEsc(v) { return String(v ?? "").replace(/[<>&"]/g, ""); }

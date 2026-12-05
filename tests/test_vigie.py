@@ -427,3 +427,14 @@ def test_veille_round_journal_alert_and_postpone(tmp_path):
     # cellules apparues / disparues entre deux tours
     app, gone = V.diff(results[0], results[1])
     assert [c["pci"] for c in app] == [99] and gone == []
+
+
+def test_veille_journal_keeps_cell_loads():
+    """Chaque tour garde la charge des cellules 4G mesurées (graphique de la veille), signal faible marqué."""
+    from hackrf_lab import veille as V
+    strong, weak = _cell(1810.0, 10), _cell(1830.0, 11, snr=4.0)
+    strong["load"] = [dict(load_pct=12.5, peak_pct=40.0, cfi_mean=1.2, subframes=200, rb_used="50/50", snr_db=8.0)]
+    weak["load"] = [dict(load_pct=35.0, peak_pct=90.0, cfi_mean=1.0, subframes=200, rb_used="48/50", snr_db=4.0)]
+    r = _search(1, [strong, weak, _cell(1850.0, 12)])
+    e = V.summarize(r, vigie.analyse(r, [r]))
+    assert [(c["f_mhz"], c["load_pct"], c["weak"]) for c in e["loads"]] == [(1810.0, 12.5, False), (1830.0, 35.0, True)]

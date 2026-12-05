@@ -379,3 +379,15 @@ def test_plmn_info_and_operator_filter_keys():
     assert res["cells"][0]["sib1"]["plmn"][0]["country"] == "réseau de test"
     sm = cells.summary(res)
     assert sm["001-01"]["plmns"] == ["001-01"] and cells.UNKNOWN_OP in sm
+
+
+@pytest.mark.parametrize("load,lo,hi", [(0.0, 0, 3), (0.3, 25, 36), (0.7, 64, 76), (True, 97, 100)])
+def test_rb_load_measures_synthetic_occupancy(load, lo, hi):
+    """Charge descendante : part des RB occupés, retrouvée sur une cellule synthétique (RB tirés au hasard)."""
+    enb = T.Enb(cell=123, n_rb=25, ports=2, load=load)
+    x = to_capture(enb.frames(101, 5), 25, 10e6, 0.3e6, cfo=1e3, snr_db=15)
+    c = [c for c in L.scan(x, 10e6, 800e6)["cells"] if c["confirmed"]][0]
+    r = L.rb_load(x, 10e6, c)
+    assert lo <= r["load_pct"] <= hi, r
+    assert r["cfi_mean"] == 2.0 and r["rb_used"] == "25/25"
+    assert cells.load_of(dict(load=[dict(r, snr_db=3.0), dict(r, snr_db=12.0, load_pct=-1)]))["load_pct"] == -1

@@ -217,11 +217,15 @@ class Enb:
             sym = L.qpsk_mod(b)
             sym[~valid.reshape(-1, 2)[:, 0]] = 0
             self._put_regs(g, regs, quad, L.txd_encode(sym, ports))
-        # remplissage aléatoire (charge) hors zone de contrôle
+        # remplissage aléatoire (charge) hors zone de contrôle : load=True remplit tout, load=0,3 environ 30 %
+        # des RB (tirés au hasard à chaque sous-trame)
         if self.load:
             l0 = self.cfi + 1 if n_rb <= 10 else self.cfi
             free = ~used
             free[:l0] = False
+            if self.load is not True:
+                off = np.repeat(self.rng.random(n_rb) >= float(self.load), 12)
+                free[:, off] = False
             n = int(free.sum())
             rnd = L.qpsk_mod(self.rng.integers(0, 2, 2 * n))
             g[0][free] = rnd * 0.8
