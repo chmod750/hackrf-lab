@@ -360,7 +360,8 @@ const Cells = {
       const pg = cc.decoded ? `${fr((cc.paging_ids / Math.max(cc.seconds || 1, 0.1)).toFixed(1))} /s<br><span class="hint">${cc.tmsi} TMSI, ${cc.imsi} IMSI · ${cc.decoded}/${cc.blocks} blocs</span>` : '<span class="hint">—</span>';
       const nb = x.neighbours ? `${x.neighbours.length}${x.ba_ext && !x.neighbours.length ? ' <span class="hint">(suite non lue)</span>' : ""}` : "—";
       const cro = x.cell_reselect_offset_db != null ? `CRO ${x.cell_reselect_offset_db} dB<br><span class="hint">accès ≥ ${x.rxlev_access_min_dbm} dBm</span>` : (x.rxlev_access_min_dbm != null ? `<span class="hint">accès ≥ ${x.rxlev_access_min_dbm} dBm</span>` : "—");
-      const clk = c.clock_dev_ppm != null ? `${c.clock_dev_ppm > 0 ? "+" : ""}${fr(c.clock_dev_ppm.toFixed(2))} ppm` : "—";
+      const clk = c.clock_dev_ppm != null ? `${c.clock_dev_ppm > 0 ? "+" : ""}${fr(c.clock_dev_ppm.toFixed(2))} ppm`
+        + (c.clock_recheck_ppm != null ? `<br><span class="hint">2e capture : ${c.clock_recheck_ppm > 0 ? "+" : ""}${fr(c.clock_recheck_ppm.toFixed(2))}</span>` : "") : "—";
       h += `<tr><td>${fr(c.f_mhz.toFixed(1))} MHz<br><span class="hint">ARFCN ${c.arfcn} · ${cellsEsc(c.band)}</span></td><td>${op}</td>
         <td>${x.lac ?? "—"}</td><td>${x.cell_id ?? "—"}</td><td>${x.bsic ?? "—"}</td>
         <td>${(x.si || []).map(cellsEsc).join(", ") || (c.cell_error ? `<span class="hint">${cellsEsc(c.cell_error)}</span>` : '<span class="hint">aucun (trop faible ?)</span>')}</td>
@@ -563,6 +564,7 @@ const Veille = {
     $("#vl-now").onclick = async () => this.show(await api("/api/veille/now", { method: "POST" }));
     WS.on("veille", (m) => this.show(m));
     WS.on("veille_round", () => this.load());
+    $("#vl-dg-h").onchange = () => this.digest();
     WS.on("veille_alert", (m) => this.alert(m));
     this.load();
     setInterval(() => this.st && this.st.running && this.showStatus(this.st), 15000);
@@ -582,6 +584,34 @@ const Veille = {
     if (!d) return;
     this.show(d.status);
     this.journal(d.journal);
+    this.digest();
+  },
+  // Résumé d'une période : cellules nouvelles, disparues, intermittentes (vues dans combien de recherches), signes
+  // de la vigie (persistants ou isolés), charge 4G par opérateur, comparés à la période précédente
+  async digest() {
+    const d = await api(`/api/veille/digest?hours=${$("#vl-dg-h").value}`).catch(() => null);
+    $("#vl-dg-card").hidden = !d || !d.n_searches;
+    if (!d || !d.n_searches) return;
+    const fr = (v) => String(v).replace(".", ",");
+    const per = { 1: "l'heure précédente", 6: "les 6 h précédentes", 24: "les 24 h précédentes", 168: "la semaine précédente" }[$("#vl-dg-h").value] || "la période précédente";
+    const ref = d.ref_kind === "aucune" ? "aucune recherche plus ancienne : rien à comparer"
+      : `comparé à ${d.ref_kind === "période précédente" ? per : "toutes les recherches plus anciennes"} (${d.n_ref} recherche${d.n_ref > 1 ? "s" : ""})`;
+    const row = (x, extra) => `<tr><td>${x.gen}</td><td>${fr(x.f_mhz.toFixed(x.gen === "5G" ? 2 : 1))} MHz</td><td>${cellsEsc(x.ident)}</td><td>${cellsEsc(x.operator)}</td>
+      <td class="num">${x.seen}/${x.covered}</td><td class="num">${extra}</td><td class="num">${x.snr_db != null ? fr(x.snr_db) + " dB" : "—"}</td></tr>`;
+    const table = (title, xs, col, val, hint) => !xs.length ? "" : `<h4>${title} (${xs.length})</h4><p class="hint">${hint}</p><table><thead><tr><th></th><th>Fréquence</th><th>Identité</th><th>Opérateur</th><th>Vue</th><th>${col}</th><th>RSB max</th></tr></thead><tbody>${xs.map((x) => row(x, val(x))).join("")}</tbody></table>`;
+    let h = `<p class="hint">${d.n_searches} recherche${d.n_searches > 1 ? "s" : ""} sur la période, ${ref} · ${d.n_steady} cellule(s) régulières sans changement. « Vue » : nombre de recherches où la cellule a été vue, sur celles qui exploraient sa bande.</p>`;
+    h += table("🆕 Nouvelles et régulières", d.new, "Avant", (x) => x.before || "—", "Vues dans au moins la moitié des recherches de la période, jamais avant : nouvel émetteur (ou nouveau réglage de l'opérateur). C'est la liste à regarder.");
+    h += table("👋 Disparues", d.gone, "Maintenant", (x) => x.now, "Régulières avant, plus vues du tout : arrêt (maintenance, veille nocturne) ou émetteur qui n'était que de passage.");
+    h += table("〰️ Intermittentes", d.intermittent, "Avant", (x) => x.before || "—", "Vues moins d'une fois sur deux : en général des cellules lointaines, à la limite de la réception. Ce sont elles qui « apparaissent » et « disparaissent » dans le journal.");
+    if (!d.new.length && !d.gone.length) h += `<p class="ok">Aucune cellule nouvelle ni disparue parmi les cellules régulières.</p>`;
+    if (d.signs.length) {
+      h += `<h4>🛡️ Signes de la vigie (${d.signs.length})</h4><table><thead><tr><th>Niveau</th><th>Signe</th><th>Recherches</th><th>Détail</th></tr></thead><tbody>`;
+      for (const s of d.signs) h += `<tr><td><span class="tag lv-${s.level}">${s.level}</span></td><td>${cellsEsc(s.code)}${s.where ? `<br><span class="hint">${cellsEsc(s.where)}</span>` : ""}</td>
+        <td class="num">${s.n}/${d.n_searches}${s.persistent ? "" : ' <span class="hint">(isolé)</span>'}</td><td class="hint">${cellsEsc(s.text)}</td></tr>`;
+      h += `</tbody></table><p class="hint">Un signe vu dans une seule recherche est souvent une mesure perturbée ; un signe qui revient mérite d'ouvrir les recherches concernées.</p>`;
+    } else h += `<p class="ok">Aucun signe de la vigie sur la période.</p>`;
+    if (d.loads.length) h += `<h4>📈 Charge 4G moyenne</h4><p>${d.loads.map((l) => `${cellsEsc(l.operator)} : <b>${fr(Math.round(l.load_pct))} %</b>${l.before_pct != null ? ` <span class="hint">(avant : ${fr(Math.round(l.before_pct))} %)</span>` : ""}`).join(" · ")}</p>`;
+    $("#vl-digest").innerHTML = h;
   },
   show(st) {
     this.st = st;

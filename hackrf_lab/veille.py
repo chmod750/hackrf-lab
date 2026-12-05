@@ -71,6 +71,148 @@ def loads(result):
     return out
 
 
+# --- Résumé sur une période ------------------------------------------------------------------------------------
+# Les cellules faibles (RSB autour de 0 dB) ne sont pas vues à chaque tour : le journal les montre « apparues »
+# puis « disparues » sans cesse (réel : 2 à 6 par tour). Le résumé compte donc, pour chaque cellule, dans combien
+# des recherches qui couvraient sa bande elle a été vue, sur la période et sur la période précédente.
+
+REGULAR_FRACTION = 0.5     # vue dans au moins la moitié des recherches qui couvraient sa bande : régulière
+DIGEST_MAX_SEARCHES = 300  # au plus, par période
+
+
+def _created(r):
+    return r.get("created") or 0.0
+
+
+def _observations(r):
+    """Cellules d'une recherche : clé → (description, bande à couvrir pour la voir)."""
+    out = {}
+    for c in r.get("cells", []):
+        if c.get("confirmed") and not c.get("ghost"):
+            f = round(c["f_dl_hz"] / 1e5) / 10
+            band = (C.lte_rrc.range_of(c["f_dl_hz"]) or ("", "", ""))[2]
+            out[("4G", f, c.get("pci"))] = (dict(gen="4G", f_mhz=f, ident=f"PCI {c.get('pci')}", operator=C.operator_of(c),
+                                                   snr_db=c.get("snr_db")), band)
+    for e in r.get("nr_ssb") or []:
+        for c in e.get("cells") or []:
+            out[("5G", e["ss_ref_mhz"], c.get("pci"))] = (dict(gen="5G", f_mhz=e["ss_ref_mhz"], ident=f"PCI {c.get('pci')}",
+                                                               operator=c.get("operator") or e.get("operator") or "opérateur non lu",
+                                                               snr_db=c.get("snr_db")), "n78")
+    g = r.get("gsm") or {}
+    for b in g.get("carriers", []):
+        op = ((b.get("cell") or {}).get("operator")) or "opérateur non lu"
+        out[("2G", b["arfcn"])] = (dict(gen="2G", f_mhz=b["f_mhz"], ident=f"canal {b['arfcn']}", operator=op,
+                                        snr_db=b.get("snr_db")), b.get("band") or "")
+    return out
+
+
+def _covered(r):
+    """Bandes explorées par une recherche (la 2G seulement si ses balises ont été cherchées)."""
+    bands = set(r.get("params", {}).get("bands", []))
+    return bands | {f"gsm:{b}" for b in (r.get("gsm") or {}).get("bands", [])}
+
+
+def _covers(r_bands, key, band):
+    return (f"gsm:{band}" if key[0] == "2G" else band) in r_bands
+
+
+def _tally(results):
+    """clé → dict(desc, seen, covered, snr max) sur un ensemble de recherches."""
+    obs = [(_covered(r), _observations(r)) for r in results]
+    keys = {}
+    for _, o in obs:
+        for k, (desc, band) in o.items():
+            keys.setdefault(k, (desc, band))
+    out = {}
+    for k, (desc, band) in keys.items():
+        cov = [o for b, o in obs if _covers(b, k, band)]
+        seen = [o[k][0] for o in cov if k in o]
+        snrs = [d["snr_db"] for d in seen if d.get("snr_db") is not None]
+        last = seen[-1] if seen else desc
+        out[k] = dict(last, seen=len(seen), covered=len(cov), snr_db=max(snrs) if snrs else None, _band=band)
+    return out
+
+
+def digest(results, hours=24.0, now=None, analyses=None):
+    """Ce qui a changé sur les `hours` dernières heures, par rapport aux `hours` heures d'avant (à défaut, à toutes
+    les recherches plus anciennes). results : recherches complétées (cells.enrich). analyses : id → vigie.analyse
+    (calculées ici si absentes). → dict pour l'interface."""
+    now = time.time() if now is None else now
+    t0 = now - hours * 3600
+    rs = sorted(results, key=_created)
+    win = [r for r in rs if t0 <= _created(r) <= now][-DIGEST_MAX_SEARCHES:]
+    ref = [r for r in rs if t0 - hours * 3600 <= _created(r) < t0][-DIGEST_MAX_SEARCHES:]
+    ref_kind = "période précédente"
+    if not ref:
+        ref = [r for r in rs if _created(r) < t0][-DIGEST_MAX_SEARCHES:]
+        ref_kind = "recherches plus anciennes" if ref else "aucune"
+    a, b = _tally(win), _tally(ref)
+    regular = lambda x: x["covered"] and x["seen"] / x["covered"] >= REGULAR_FRACTION  # noqa: E731
+    new, gone, intermittent, steady = [], [], [], []
+    ref_bands, win_bands = [_covered(r) for r in ref], [_covered(r) for r in win]
+    for k, x in a.items():
+        if not x["seen"]:
+            continue
+        y = b.get(k)
+        if y is None:
+            cov = sum(1 for rb in ref_bands if _covers(rb, k, x["_band"]))
+            if not cov:            # bande jamais explorée avant : rien à comparer
+                (steady if regular(x) else intermittent).append(dict(x, before=None))
+                continue
+            (new if regular(x) else intermittent).append(dict(x, before=f"0/{cov}"))
+        elif regular(x):
+            steady.append(x)
+        else:
+            intermittent.append(dict(x, before=f"{y['seen']}/{y['covered']}"))
+    for k, y in b.items():
+        x = a.get(k)
+        cov = sum(1 for rb in win_bands if _covers(rb, k, y["_band"]))
+        if regular(y) and (x is None or not x["seen"]) and cov:
+            gone.append(dict(y, now=f"0/{cov}"))
+    # signes de la vigie : chaque recherche de la période jugée contre celles d'avant (comme le fait la veille)
+    signs = {}
+    for i, r in enumerate(win):
+        an = (analyses or {}).get(r["id"])
+        if an is None:
+            older = [o for o in rs if _created(o) < _created(r)][-60:]
+            an = vigie.analyse(r, older)
+        items = [(f, f"{vigie._mhz(c['f_mhz'])} MHz PCI {c['pci']}") for c in an.get("cells", []) for f in c["findings"]]
+        items += [(f, "") for f in an.get("global_findings", [])]
+        for f, where in items:
+            if f["level"] == "info":
+                continue
+            key = (f["code"], where or f["text"][:60])
+            s = signs.setdefault(key, dict(code=f["code"], where=where, level=f["level"], n=0, text=f["text"],
+                                           first=_created(r), last=_created(r)))
+            s["n"] += 1
+            s["last"] = _created(r)
+            if vigie.LEVELS.index(f["level"]) > vigie.LEVELS.index(s["level"]):
+                s["level"], s["text"] = f["level"], f["text"]
+    sign_list = sorted(signs.values(), key=lambda s: (-vigie.LEVELS.index(s["level"]), -s["n"]))
+    for s in sign_list:
+        s["persistent"] = s["n"] >= 2
+    order = lambda x: (x["gen"], x["f_mhz"], x["ident"])  # noqa: E731
+    for x in new + gone + intermittent + steady:
+        x.pop("_band", None)
+    return dict(hours=hours, start=t0, end=now, n_searches=len(win), n_ref=len(ref), ref_kind=ref_kind,
+                new=sorted(new, key=order), gone=sorted(gone, key=order), intermittent=sorted(intermittent, key=order),
+                n_steady=len(steady), signs=sign_list, loads=_load_change(win, ref))
+
+
+def _load_change(win, ref):
+    """Charge 4G moyenne par opérateur (cellules au signal suffisant), sur la période et sur la référence."""
+    def avg(rs):
+        by = {}
+        for r in rs:
+            for m in loads(r):
+                if not m["weak"]:
+                    by.setdefault(m["operator"], []).append(m["load_pct"])
+        return {op: sum(v) / len(v) for op, v in by.items()}
+    a, b = avg(win), avg(ref)
+    return [dict(operator=op, load_pct=round(a[op], 1), before_pct=None if op not in b else round(b[op], 1))
+            for op in sorted(a)]
+
+
 class Veille:
     """busy() → raison (texte) si le HackRF est pris par l'utilisateur, sinon None.
     load_all() → toutes les recherches enregistrées (pour la référence de la vigie)."""

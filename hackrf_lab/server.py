@@ -130,6 +130,14 @@ async def veille_now():
     return veille.status()
 
 
+@app.get("/api/veille/digest")
+async def veille_digest(hours: float = 24.0):
+    """Ce qui a changé sur la période (cellules nouvelles, disparues, intermittentes ; signes ; charge)."""
+    if not 0.1 <= hours <= 24 * 31:
+        _err("Période : 6 min à 31 jours")
+    return await run_in_threadpool(lambda: veille_mod.digest(_all_cells(), hours))
+
+
 @app.get("/api/veille")
 async def veille_get(limit: int = 200):
     rows = veille.journal(max(1, min(limit, 2000)))

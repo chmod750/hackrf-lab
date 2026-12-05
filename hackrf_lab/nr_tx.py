@@ -78,12 +78,13 @@ def to_capture(y, fs, f_rel, snr_db=20.0, seed=0):
 
 # ------------------------------------------------------------------ SIB1 : PDCCH + PDSCH (chemin inverse de nr_sib1)
 
-def _ofdm_slot(grid, t0, f_center):
-    """14 × n_sc → échantillons d'un créneau à 30,72 Méch/s ; phase remise à zéro au début utile de chaque symbole."""
+def _ofdm_slot(grid, t0, f_center, sc_shift=0):
+    """14 × n_sc → échantillons d'un créneau à 30,72 Méch/s ; phase remise à zéro au début utile de chaque symbole.
+    sc_shift : grille décalée d'autant de sous-porteuses (CORESET autre que le #0)."""
     from . import nr_sib1 as S
     n_sc = grid.shape[1]
     out = np.zeros(S.SLOT2, complex)
-    bins = (np.arange(n_sc) - n_sc // 2) % S.N2
+    bins = (np.arange(n_sc) - n_sc // 2 + sc_shift) % S.N2
     for l in range(14):
         if not np.any(grid[l]):
             continue
@@ -98,13 +99,15 @@ def _ofdm_slot(grid, t0, f_center):
 
 
 def sib1_grid(pci, geo, slot_nr, first, sib1, mcs=1, rb=(4, 24), rv=0, al=8, cce=0, dmrs_pos=2, tdra_row=0,
-              si_flag=0, alloc=None, crb0=0, paging=None):
+              si_flag=0, alloc=None, crb0=0, paging=None, cs=None, rb_start=0, n_grid_rb=None):
     """Grille d'un créneau portant le DCI SI-RNTI et le SIB1 (octets, complétés par des zéros jusqu'au TBS).
     Autres SI : si_flag = 1, alloc = (S, L, type) de la liste du SIB1, DMRS repérés depuis le point A (crb0).
-    paging = dict(indicator, short, scale_code) : DCI au P-RNTI et message PCCH (octets dans sib1)."""
+    paging = dict(indicator, short, scale_code) : DCI au P-RNTI et message PCCH (octets dans sib1).
+    cs (nr_sib1.coreset_view) : DCI dans un autre CORESET ; grille de n_grid_rb RB, PDSCH à partir de rb_start,
+    crb0 = RB commun du RB 0 de la grille."""
     from . import nr_ldpc, nr_sib1 as S
     n_rb, n_sym = geo["n_rb"], geo["n_sym"]
-    g = np.zeros((14, 12 * n_rb), complex)
+    g = np.zeros((14, 12 * (n_grid_rb or n_rb)), complex)
     # DCI 1_0
     nf = math.ceil(math.log2(n_rb * (n_rb + 1) / 2))
     if paging:
@@ -116,16 +119,21 @@ def sib1_grid(pci, geo, slot_nr, first, sib1, mcs=1, rb=(4, 24), rv=0, al=8, cce
         fields = [(S.riv_encode(rb[0], rb[1], n_rb), nf), (tdra_row, 4), (0, 1), (mcs, 5), (rv, 2), (si_flag, 1), (0, 15)]
     a = np.array([int(b) for v, n in fields for b in format(v, f"0{n}b")], np.uint8)
     E = al * 108
-    e = nr.dci_encode(a, rnti, E) ^ gold(pci, E)
+    nid = pci if cs is None else cs["nid"]
+    e = nr.dci_encode(a, rnti, E) ^ gold(nid, E)
     q = ((1 - 2 * e[0::2].astype(float)) + 1j * (1 - 2 * e[1::2].astype(float))) / np.sqrt(2)
-    regs = S.cce_to_rbs(range(cce, cce + al), n_rb, n_sym, pci)
-    res = sorted((first + li, 12 * r + k) for r, li in regs for k in S.PDCCH_DATA_SC)
+    if cs is None:
+        regs = [(r, li, r) for r, li in S.cce_to_rbs(range(cce, cce + al), n_rb, n_sym, pci)]
+    else:
+        regs = [(cs["rbs"][r], li, cs["crbs"][r]) for r, li in
+                S.cce_regs(range(cce, cce + al), len(cs["rbs"]), cs["n_sym"], cs["L"], cs["R"], cs["shift"], cs["interleaved"])]
+    res = sorted((first + li, 12 * r + k) for r, li, _ in regs for k in S.PDCCH_DATA_SC)
     for (l, k), v in zip(res, q):
         g[l, k] = v
-    for r, li in regs:
+    for r, li, d in regs:
         l = first + li
-        ref = S.gold_qpsk(S.dmrs_cinit(slot_nr, l, pci), 3 * n_rb)
-        g[l, 12 * r + S.PDCCH_DMRS_SC] = ref[3 * r:3 * r + 3]
+        ref = S.gold_qpsk(S.dmrs_cinit(slot_nr, l, nid), 3 * (d + 1))
+        g[l, 12 * r + S.PDCCH_DMRS_SC] = ref[3 * d:3 * d + 3]
     # PDSCH
     Sx, L, typ = alloc if alloc else S.tdra(tdra_row, dmrs_pos)
     dm = S.dmrs_symbols(Sx, L, typ, dmrs_pos)
@@ -139,12 +147,12 @@ def sib1_grid(pci, geo, slot_nr, first, sib1, mcs=1, rb=(4, 24), rv=0, al=8, cce
     for l in range(Sx, Sx + L):
         if l in dm:
             continue
-        for v in range(rb[0], rb[0] + rb[1]):
+        for v in range(rb[0] + rb_start, rb[0] + rb_start + rb[1]):
             g[l, 12 * v:12 * v + 12] = sy[i:i + 12]
             i += 12
     for l in dm:
-        ref = S.gold_qpsk(S.dmrs_cinit(slot_nr, l, pci), 6 * (n_rb + crb0))
-        ks = (12 * np.arange(rb[0], rb[0] + rb[1])[:, None] + np.arange(0, 12, 2)).reshape(-1)
+        ks = (12 * np.arange(rb[0] + rb_start, rb[0] + rb_start + rb[1])[:, None] + np.arange(0, 12, 2)).reshape(-1)
+        ref = S.gold_qpsk(S.dmrs_cinit(slot_nr, l, pci), int(ks.max()) // 2 + 6 * crb0 + 1)
         g[l, ks] = np.sqrt(2) * ref[ks // 2 + 6 * crb0]
     return g, A
 
@@ -223,9 +231,17 @@ def sib1_signal(pci, ss_ref, sib1, coreset0=12, ss0=5, k_ssb=12, beams=(0, 1), s
                 if s0 + S.SLOT2 > n:
                     break
                 alloc = si["tdra"][si["row"]]
-                g, _ = sib1_grid(pci, geo, slot, sp["symbols"][0], si["payload"], mcs=si["mcs"], rb=si["rb"], rv=0, al=4,
-                                 tdra_row=si["row"], si_flag=1, alloc=alloc, crb0=si["crb0"])
-                y[s0:s0 + S.SLOT2] += _ofdm_slot(g, s0 / S.FS2, geo["f_center"])
+                if si.get("view"):      # autre CORESET (nr_sib1.coreset_view) : grille élargie
+                    cs, lo, hi, rb_start = si["view"]
+                    g, _ = sib1_grid(pci, geo, slot, sp["symbols"][0], si["payload"], mcs=si["mcs"], rb=si["rb"], rv=0,
+                                     al=si.get("al", 4), cce=si.get("cce", 0), tdra_row=si["row"], si_flag=1, alloc=alloc,
+                                     crb0=si["crb0"] + lo, cs=cs, rb_start=rb_start, n_grid_rb=hi - lo)
+                    n0 = 12 * geo["n_rb"]
+                    y[s0:s0 + S.SLOT2] += _ofdm_slot(g, s0 / S.FS2, geo["f_center"], 12 * lo - n0 // 2 + 12 * (hi - lo) // 2)
+                else:
+                    g, _ = sib1_grid(pci, geo, slot, sp["symbols"][0], si["payload"], mcs=si["mcs"], rb=si["rb"], rv=0,
+                                     al=4, tdra_row=si["row"], si_flag=1, alloc=alloc, crb0=si["crb0"])
+                    y[s0:s0 + S.SLOT2] += _ofdm_slot(g, s0 / S.FS2, geo["f_center"])
                 sent += 1
     return y, geo
 

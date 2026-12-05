@@ -15,9 +15,11 @@ Les tables viennent de la norme, vérifiées sur srsRAN Project.
 """
 from __future__ import annotations
 
+import json
 import math
 import threading
 from fractions import Fraction
+from functools import lru_cache
 
 import numpy as np
 from scipy.signal import resample_poly
@@ -155,21 +157,33 @@ def vrb_to_prb(vrbs, N, interleaved):
     return [2 * f(v // 2) + v % 2 for v in vrbs]
 
 
-def cce_to_rbs(cces, n_rb, n_sym, pci):
-    """CCE du CORESET#0 → REG (RB, symbole) : paquets de 6 REG entrelacés (R = 2, décalage = PCI)."""
+def cce_regs(cces, n_rb, n_sym, L=6, R=2, shift=0, interleaved=True):
+    """CCE → REG (indice de RB dans le CORESET, symbole), TS 38.211 § 7.3.2.2 : REG numérotés d'abord dans le
+    temps ; paquets de L REG ; entrelacés (R lignes, décalage shift) ou non (L = 6)."""
     nreg = n_rb * n_sym
-    nb = nreg // 6
-    C = nreg // 12
+    nb = nreg // L
+    C = nreg // (L * R) if interleaved else 0
     out = []
     for j in cces:
-        b = ((j % 2) * C + j // 2 + pci) % nb
-        out += [(g // n_sym, g % n_sym) for g in range(6 * b, 6 * b + 6)]
+        for i in range(6 // L):
+            x = 6 * j // L + i
+            b = ((x % R) * C + x // R + shift) % nb if interleaved else x
+            out += [(g // n_sym, g % n_sym) for g in range(L * b, L * b + L)]
     return out
 
 
-def candidates(n_cce):
+def cce_to_rbs(cces, n_rb, n_sym, pci):
+    """CCE du CORESET#0 → REG (RB, symbole) : paquets de 6 REG entrelacés (R = 2, décalage = PCI)."""
+    return cce_regs(cces, n_rb, n_sym, 6, 2, pci, True)
+
+
+TYPE0_CANDIDATES = ((4, 4), (8, 2), (16, 1))
+
+
+def candidates(n_cce, table=TYPE0_CANDIDATES):
+    """Candidats PDCCH d'un espace de recherche commun (Y = 0) : (agrégation, premier CCE)."""
     out = []
-    for L, M in ((4, 4), (8, 2), (16, 1)):
+    for L, M in table:
         if n_cce < L:
             continue
         for m in range(M):
@@ -241,7 +255,9 @@ class Demod:
     """Capture → symboles OFDM de la grille du CORESET#0, à des instants vrais (horloge de l'émetteur).
     k = 1 + ppm·1e-6 : fréquences apparentes = vraies × k, durées en échantillons = vraies × fs / k."""
 
-    def __init__(self, x, fs, fc, f_center, n_sc, ppm):
+    def __init__(self, x, fs, fc, f_center, n_sc, ppm, sc_shift=0):
+        """sc_shift : grille de n_sc sous-porteuses décalée de sc_shift par rapport à une grille centrée sur
+        f_center (autre CORESET, plus large que le #0) ; la phase des symboles reste repérée sur f_center."""
         self.k = 1 + ppm * 1e-6
         self.f_center, self.n_sc = f_center, n_sc
         f_sh = f_center * self.k - fc
@@ -249,8 +265,8 @@ class Demod:
         y = x * np.exp(-2j * np.pi * ((f_sh / fs * n) % 1.0)).astype(np.complex64)
         r = Fraction(FS2 / fs).limit_denominator(1000)
         self.y = resample_poly(y, r.numerator, r.denominator).astype(np.complex64)
-        self.bins = (np.arange(n_sc) - n_sc // 2) % N2
-        self.b = np.arange(n_sc) - n_sc // 2
+        self.b = np.arange(n_sc) - n_sc // 2 + sc_shift
+        self.bins = self.b % N2
 
     def symbol(self, t_u):
         """Symbole dont le début utile (temps vrai depuis le début de la capture) est t_u → n_sc sous-porteuses."""
@@ -284,22 +300,35 @@ def _fit(h_pos, h_val, pos):
     return co[0] + co[1] * (pos - h_pos.mean()), nv
 
 
-def pdcch_try(sym, slot_nr, first, geo, pci, A, list_size=1, rnti=SI_RNTI):
+def pdcch_try(sym, slot_nr, first, geo, pci, A, list_size=1, rnti=SI_RNTI, cs=None):
     """Grille des symboles du CORESET → DCI (bits, CRC masqué par rnti : SI-RNTI par défaut) ou None, avec
-    l'agrégation et le RSB."""
-    n_rb, n_sym = geo["n_rb"], geo["n_sym"]
-    ref = {l: gold_qpsk(dmrs_cinit(slot_nr, first + i, pci), 3 * n_rb) for i, l in enumerate(range(first, first + n_sym))}
-    for L, s in candidates(n_rb * n_sym // 6):
-        regs = cce_to_rbs(range(s // 1, s + L), n_rb, n_sym, pci)
+    l'agrégation et le RSB. cs : autre CORESET que le #0 (coreset_view) ; sinon CORESET#0 (geo)."""
+    if cs is None:
+        n_rb, n_sym, nid = geo["n_rb"], geo["n_sym"], pci
+        grid_rb, dm_rb = list(range(n_rb)), list(range(n_rb))     # DMRS repérés depuis le début du CORESET#0
+        regmap = lambda cc: cce_to_rbs(cc, n_rb, n_sym, pci)      # noqa: E731
+        cands = candidates(n_rb * n_sym // 6)
+    else:
+        n_rb, n_sym, nid = len(cs["rbs"]), cs["n_sym"], cs["nid"]
+        grid_rb, dm_rb = cs["rbs"], cs["crbs"]                     # DMRS repérés depuis le RB commun 0
+        regmap = lambda cc: cce_regs(cc, n_rb, n_sym, cs["L"], cs["R"], cs["shift"], cs["interleaved"])  # noqa: E731
+        cands = candidates(n_rb * n_sym // 6, cs["candidates"])
+    n_ref = 3 * (max(dm_rb) + 1)
+    ref = {l: gold_qpsk(dmrs_cinit(slot_nr, first + i, nid), n_ref) for i, l in enumerate(range(first, first + n_sym))}
+    for L, s in cands:
+        regs = [(grid_rb[r], li, dm_rb[r]) for r, li in regmap(range(s, s + L))]
         # canal par paquet de 6 REG et par symbole
         z, nv_all, re = {}, [], []
-        for i in range(0, len(regs), 6):
-            bundle = regs[i:i + 6]
+        bsz = 6 if cs is None else cs["L"]
+        for i in range(0, len(regs), bsz):
+            bundle = regs[i:i + bsz]
             for li in sorted({b[1] for b in bundle}):
                 l = first + li
-                rbs = np.array(sorted(b[0] for b in bundle if b[1] == li))
+                pairs = sorted((b[0], b[2]) for b in bundle if b[1] == li)
+                rbs = np.array([p[0] for p in pairs])
+                drb = np.array([p[1] for p in pairs])
                 kd = (12 * rbs[:, None] + PDCCH_DMRS_SC).reshape(-1)
-                h = sym[l][kd] * np.conj(ref[l][(3 * rbs[:, None] + np.arange(3)).reshape(-1)])
+                h = sym[l][kd] * np.conj(ref[l][(3 * drb[:, None] + np.arange(3)).reshape(-1)])
                 kk = (12 * rbs[:, None] + PDCCH_DATA_SC).reshape(-1)
                 hk, nv = _fit(kd.astype(float), h, kk.astype(float))
                 nv_all.append(nv)
@@ -312,7 +341,7 @@ def pdcch_try(sym, slot_nr, first, geo, pci, A, list_size=1, rnti=SI_RNTI):
         e = y * np.conj(h) / nv * 2 * np.sqrt(2)
         llr = np.empty(2 * len(e))
         llr[0::2], llr[1::2] = e.real, e.imag
-        llr *= 1 - 2 * gold(pci, len(llr)).astype(float)
+        llr *= 1 - 2 * gold(nid, len(llr)).astype(float)
         bits = nr.dci_decode(llr, A, rnti, list_size=list_size)
         if bits is not None:
             snr = 10 * np.log10(max(np.mean(np.abs(h) ** 2) / nv, 1e-6))
@@ -331,11 +360,14 @@ def sliv(v):
     return None
 
 
-def pdsch_llr(sym, slot_nr, geo, pci, dci, dmrs_pos, ssb_rbs=(), tdra_list=None, crb0=0, rnti=SI_RNTI, scale=1.0):
+def pdsch_llr(sym, slot_nr, geo, pci, dci, dmrs_pos, ssb_rbs=(), tdra_list=None, crb0=0, rnti=SI_RNTI, scale=1.0,
+              rb_start=0):
     """Symboles du créneau → LLR du PDSCH (désembrouillées), paramètres du bloc de transport.
     tdra_list : allocations en temps du SIB1 (pdsch-ConfigCommon, [(S, L, type)]) pour les autres SI ; sinon table A.
     crb0 : RB commun du début du CORESET#0. La séquence des DMRS part du CORESET#0 pour le SIB1 (espace de type 0),
-    du RB commun 0 (point A) pour les autres messages système (TS 38.211 § 7.4.1.1.2)."""
+    du RB commun 0 (point A) pour les autres messages système (TS 38.211 § 7.4.1.1.2).
+    rb_start : RB de la grille où commence le CORESET qui a porté le DCI (les RB du PDSCH en partent, sur la largeur
+    du CORESET#0 : TS 38.214 § 5.1.2.2.2) ; crb0 est alors le RB commun du RB 0 de la grille."""
     n_rb = geo["n_rb"]
     s_l = riv_decode(dci["riv"], n_rb)
     if s_l is None or dci["mcs"] > 28:
@@ -350,7 +382,9 @@ def pdsch_llr(sym, slot_nr, geo, pci, dci, dmrs_pos, ssb_rbs=(), tdra_list=None,
     dm = dmrs_symbols(S, L, typ, dmrs_pos)
     if not dm:
         return None
-    prbs = vrb_to_prb(range(rb0, rb0 + nrb), n_rb, dci["vrb_interleaved"])
+    prbs = [p + rb_start for p in vrb_to_prb(range(rb0, rb0 + nrb), n_rb, dci["vrb_interleaved"])]
+    if min(prbs) < 0 or 12 * (max(prbs) + 1) > len(next(iter(sym.values()))):
+        return None                                   # PDSCH hors de la grille (hors de la capture)
     cdm2 = not (typ == "B" and L == 2)
     # canal sur les DMRS (sous-porteuses paires, renforcées de 3 dB si 2 groupes CDM sans données)
     beta = np.sqrt(2) if cdm2 else 1.0
@@ -358,7 +392,7 @@ def pdsch_llr(sym, slot_nr, geo, pci, dci, dmrs_pos, ssb_rbs=(), tdra_list=None,
     kd = (12 * prb_sorted[:, None] + np.arange(0, 12, 2)).reshape(-1)
     hs, nvs = {}, []
     for l in dm:
-        r = gold_qpsk(dmrs_cinit(slot_nr, l, pci), 6 * (n_rb + crb0))
+        r = gold_qpsk(dmrs_cinit(slot_nr, l, pci), int(kd.max()) // 2 + 6 * crb0 + 1)
         h = sym[l][kd] * np.conj(r[kd // 2 + 6 * crb0]) / beta
         # lissage sur 3 DMRS voisins dans chaque groupe de RB contigus, puis interpolation
         sm = np.convolve(h, np.ones(3) / 3, mode="same")
@@ -460,13 +494,15 @@ def parse_sib1(data: bytes) -> dict | None:
     tdd = scc.get("tdd-UL-DL-ConfigurationCommon")
     if tdd:
         p1 = tdd.get("pattern1") or {}
-        out["tdd"] = dict(period=str(p1.get("dl-UL-TransmissionPeriodicity")), dl_slots=p1.get("nrofDownlinkSlots"),
-                          ul_slots=p1.get("nrofUplinkSlots"), dl_symbols=p1.get("nrofDownlinkSymbols"),
-                          ul_symbols=p1.get("nrofUplinkSymbols"))
+        def pat(p):
+            per = p.get("dl-UL-TransmissionPeriodicity-v1530") or p.get("dl-UL-TransmissionPeriodicity")
+            return dict(period=str(per), dl_slots=p.get("nrofDownlinkSlots"), ul_slots=p.get("nrofUplinkSlots"),
+                        dl_symbols=p.get("nrofDownlinkSymbols"), ul_symbols=p.get("nrofUplinkSymbols"))
+        out["tdd"] = pat(p1)
+        out["tdd"]["ref_scs_khz"] = int(str(tdd.get("referenceSubcarrierSpacing") or "kHz30")[3:] or 30)
         p2 = tdd.get("pattern2")
-        if p2:       # second motif (lu et affiché ; la charge et le paging ne s'appuient que sur le premier)
-            out["tdd"]["pattern2"] = dict(period=str(p2.get("dl-UL-TransmissionPeriodicity")),
-                                          dl_slots=p2.get("nrofDownlinkSlots"), ul_slots=p2.get("nrofUplinkSlots"))
+        if p2:       # second motif : suit le premier (TS 38.213 § 11.1), période totale ≤ 20 ms
+            out["tdd"]["pattern2"] = pat(p2)
     si = (s.get("si-SchedulingInfo") or {}).get("schedulingInfoList") or []
     out["sibs"] = sorted({int(str(m.get("type", "")).replace("sibType", "")) for x in si
                           for m in x.get("sib-MappingInfo") or [] if str(m.get("type", "")).startswith("sibType")
@@ -489,9 +525,28 @@ def parse_sib1(data: bytes) -> dict | None:
             if sp.get("searchSpaceId") == ss_id:
                 per, off = sp.get("monitoringSlotPeriodicityAndOffset") or ("sl1", 0)
                 bm, n = sp.get("monitoringSymbolsWithinSlot") or (1 << 13, 14)
+                nc = sp.get("nrofCandidates") or {}
+                cands = tuple((L, int(str(nc.get(f"aggregationLevel{L}", "n0"))[1:] or 0)) for L in (1, 2, 4, 8, 16))
                 return dict(id=ss_id, coreset=sp.get("controlResourceSetId", 0), period=int(per[2:]), offset=int(off or 0),
-                            duration=sp.get("duration", 1), symbols=[i for i in range(n) if (bm >> (n - 1 - i)) & 1])
+                            duration=sp.get("duration", 1), symbols=[i for i in range(n) if (bm >> (n - 1 - i)) & 1],
+                            candidates=[[L, M] for L, M in cands if M])
         return None
+    # CORESET commun autre que le #0 (TS 38.331 ControlResourceSet) et partie de bande initiale
+    cs = pc.get("commonControlResourceSet")
+    if cs:
+        v, nb = cs.get("frequencyDomainResources") or (0, 45)
+        mt = cs.get("cce-REG-MappingType") or ("nonInterleaved", None)
+        il = mt[1] if mt[0] == "interleaved" and isinstance(mt[1], dict) else {}
+        out["coreset1"] = dict(id=cs.get("controlResourceSetId"), groups=[i for i in range(nb) if (v >> (nb - 1 - i)) & 1],
+                               n_sym=cs.get("duration", 1), interleaved=mt[0] == "interleaved",
+                               L=int(str(il.get("reg-BundleSize", "n6"))[1:]) if il else 6,
+                               R=int(str(il.get("interleaverSize", "n2"))[1:]) if il else 1,
+                               shift=il.get("shiftIndex"), nid=cs.get("pdcch-DMRS-ScramblingID"))
+    loc = (bwp.get("genericParameters") or {}).get("locationAndBandwidth")
+    if loc is not None:
+        se = riv_decode(loc, 275)
+        if se:
+            out["bwp"] = list(se)
     ss_id = pc.get("searchSpaceOtherSystemInformation")
     if ss_id is not None:
         sp = space(ss_id)
@@ -624,8 +679,21 @@ def _timing(x, fs, fc, ss_ref, cell, ppm):
     t_pss = mib["t_ms"] * 1e-3 * k
     # début (temps vrai) de la trame du SSB qui a donné le MIB
     t_frame = t_pss - ((L0 // 14) * SLOT2 + sym_offset(L0 % 14)) / FS2 - mib["half_frame"] * 5e-3
+    def wide(lo, hi):
+        """Grille des RB lo … hi − 1 (relatifs au début du CORESET#0 ; autre CORESET), réduite à ce que contient la
+        capture → (Demod, lo, hi) ou None."""
+        f_rb = lambda r: (geo["f_center"] + (12 * r - n_sc // 2) * SCS) * k - fc          # noqa: E731 (bord bas du RB r)
+        lim = fs / 2 - 0.3e6
+        while lo < hi and f_rb(lo) < -lim:
+            lo += 1
+        while hi > lo and f_rb(hi) > lim:
+            hi -= 1
+        if hi - lo < 1:
+            return None
+        n2 = 12 * (hi - lo)
+        return Demod(x, fs, fc, geo["f_center"], n2, ppm_eff, 12 * lo - n_sc // 2 + n2 // 2), lo, hi
     return dict(geo=geo, dm=Demod(x, fs, fc, geo["f_center"], n_sc, ppm_eff), t_frame=t_frame, sfn0=mib["sfn"],
-                t_end=len(x) / fs * k, mib=mib)
+                t_end=len(x) / fs * k, mib=mib, wide=wide)
 
 
 def _ssb_rbs(T, cell, fr, slot, period_ms):
@@ -742,14 +810,57 @@ def parse_pcch(data: bytes) -> dict:
 NR_LOAD_REL = 1.0          # RB occupé : plus de (1 + 1) × son plancher, soit +3 dB
 
 
-def _dl_slot(sib1, slot):
-    """Créneau entièrement descendant (DL) de la trame TDD annoncée ; sans trame connue, tous le sont."""
-    tdd = sib1.get("tdd") or {}
+def _period_ms(per):
+    """« ms2p5 » → 2,5 ; « ms0p625 » → 0,625 ; illisible → None."""
     try:
-        P = int(round(float(str(tdd.get("period") or "")[2:].replace("p", ".")) * 2))
+        return float(str(per or "")[2:].replace("p", "."))
     except ValueError:
-        return True
-    return not P or slot % P < (tdd.get("dl_slots") or P)
+        return None
+
+
+def tdd_symbols(tdd):
+    """Motif TDD (TS 38.213 § 11.1) à 30 kHz, symbole par symbole, sur sa période totale : chaîne de « D »
+    (descendant), « U » (montant), « F » (flexible). Motif 1 puis motif 2 s'il existe ; les nombres de créneaux et de
+    symboles sont donnés à l'espacement de référence (15, 30 ou 60 kHz) et convertis. Illisible → None."""
+    if not tdd:
+        return None
+    ref = tdd.get("ref_scs_khz") or 30
+    out = ""
+    for p in [tdd] + ([tdd["pattern2"]] if tdd.get("pattern2") else []):
+        ms = _period_ms(p.get("period"))
+        if not ms:
+            return None
+        n = int(round(ms * 2 * 14))                       # symboles à 30 kHz dans la période
+        f = 30 / ref                                      # symboles à 30 kHz par symbole de référence
+        n_ref_slot = 14 * f
+        d = int(round(((p.get("dl_slots") or 0) * n_ref_slot) + (p.get("dl_symbols") or 0) * f))
+        u = int(round(((p.get("ul_slots") or 0) * n_ref_slot) + (p.get("ul_symbols") or 0) * f))
+        if d + u > n or n % 14:
+            return None
+        out += "D" * d + "F" * (n - d - u) + "U" * u
+    total_ms = len(out) / 28
+    if total_ms <= 0 or (20 / total_ms) % 1 > 1e-9:       # la période totale doit diviser 20 ms
+        return None
+    return out
+
+
+@lru_cache(maxsize=64)
+def _tdd_cached(key):
+    return tdd_symbols(json.loads(key)) or ""
+
+
+def _slot_kind(sib1, slot, sfn=0):
+    """Symboles (14 lettres D/U/F) du créneau `slot` (0–19) de la trame `sfn` ; sans motif connu : tout D."""
+    pat = _tdd_cached(json.dumps(sib1.get("tdd"), sort_keys=True))
+    if not pat:
+        return "D" * 14
+    g = ((sfn % 1024) * 20 + slot) % (len(pat) // 14)    # le motif repart au début de chaque trame paire
+    return pat[g * 14:(g + 1) * 14]
+
+
+def _dl_slot(sib1, slot, sfn=0):
+    """Créneau entièrement descendant (DL) du motif TDD annoncé ; sans motif connu, tous le sont."""
+    return _slot_kind(sib1, slot, sfn) == "D" * 14
 
 
 def read_load(T, cell, sib1, period_ms):
@@ -768,7 +879,7 @@ def read_load(T, cell, sib1, period_ms):
             t_slot = T["t_frame"] + fr * 10e-3 + slot * 0.5e-3
             if t_slot < 0 or t_slot + 0.5e-3 > T["t_end"]:
                 continue
-            down, up = _dl_slot(sib1, slot), _ul_slot(sib1, slot)
+            down, up = _dl_slot(sib1, slot, T["sfn0"] + fr), _ul_slot(sib1, slot, T["sfn0"] + fr)
             if not (down or up):
                 continue                       # créneau mixte (S)
             sym = dm.slot(t_slot, range(2, 14))
@@ -792,16 +903,15 @@ def read_load(T, cell, sib1, period_ms):
                 slots=len(dl), ul_slots=len(ul), rb=n_rb, carrier_rb=sib1.get("carrier_prb"))
 
 
-def _ul_slot(sib1, slot):
-    """Créneau entièrement montant (UL) de la trame TDD annoncée (motif 1, 30 kHz) : pas d'occasion de paging."""
-    tdd = sib1.get("tdd") or {}
-    per = str(tdd.get("period") or "")
-    try:
-        P = int(round(float(per[2:].replace("p", ".")) * 2))
-    except ValueError:
-        return False
-    ul = tdd.get("ul_slots") or 0
-    return P > 0 and ul > 0 and slot % P >= P - ul
+def _ul_slot(sib1, slot, sfn=0):
+    """Créneau entièrement montant (UL) du motif TDD annoncé."""
+    return _slot_kind(sib1, slot, sfn) == "U" * 14
+
+
+def _hits_ul(sib1, slot, sfn, first, n_sym):
+    """L'occasion de surveillance (symboles first … first + n_sym − 1) touche-t-elle un symbole montant ? Une telle
+    occasion n'est pas comptée (TS 38.304 § 7.1)."""
+    return "U" in _slot_kind(sib1, slot, sfn)[first:first + n_sym]
 
 
 def _read_paging(T, cell, sib1, period_ms):
@@ -853,7 +963,7 @@ def _read_paging(T, cell, sib1, period_ms):
         for fr in pfs:
             mon = [divmod(fr * 20 + j, 20) for j in range(20 * 2)
                    if ((((T["sfn0"] + fr + j // 20) % 1024) * 20 + j % 20 - sp["offset"]) % sp["period"]) < sp["duration"]
-                   and not _ul_slot(sib1, j % 20)]
+                   and not _hits_ul(sib1, j % 20, T["sfn0"] + fr + j // 20, firsts[0], geo["n_sym"])]
             for i_s in range(ns):
                 m = i_s * S_ + k
                 if m < len(mon):
@@ -910,6 +1020,30 @@ def read_si(x, fs, fc, ss_ref, cell, ppm, sib1, period_ms=20.0):
     return _read_si(T, cell, sib1, period_ms)
 
 
+def coreset_view(sib1, geo, pci, sp):
+    """CORESET des SI quand ce n'est pas le #0 → (cs pour pdcch_try, lo, hi, rb_start) en RB relatifs au début du
+    CORESET#0 ; lo … hi : grille qui couvre les deux CORESET et le PDSCH (largeur du CORESET#0 depuis le début du
+    CORESET qui porte le DCI). Ou (None, raison)."""
+    c1 = sib1.get("coreset1")
+    if not c1 or c1.get("id") != sp.get("coreset"):
+        return None, f"CORESET {sp.get('coreset')} non décrit dans le SIB1"
+    if sib1.get("bwp") is None or sib1.get("offset_to_point_a") is None:
+        return None, "partie de bande initiale ou point A inconnus"
+    crb_c0 = sib1["offset_to_point_a"] // 2 - geo["offset"]          # RB commun du début du CORESET#0
+    g0 = 6 * -(-sib1["bwp"][0] // 6)                                 # groupes de 6 RB alignés dans la BWP
+    crbs = [g0 + 6 * g + i for g in c1["groups"] for i in range(6)]
+    if not crbs or c1["n_sym"] not in (1, 2, 3) or (len(crbs) * c1["n_sym"]) % (c1["L"] * c1["R"]):
+        return None, "CORESET des SI incohérent"
+    rel = [c - crb_c0 for c in crbs]
+    lo = min(0, rel[0])
+    hi = max(geo["n_rb"], rel[-1] + 1, rel[0] + geo["n_rb"])
+    cs = dict(rbs=[r - lo for r in rel], crbs=crbs, n_sym=c1["n_sym"], L=c1["L"], R=c1["R"],
+              shift=pci if c1.get("shift") is None else c1["shift"], interleaved=c1["interleaved"],
+              nid=pci if c1.get("nid") is None else c1["nid"],
+              candidates=tuple(tuple(x) for x in sp.get("candidates") or TYPE0_CANDIDATES))
+    return (cs, lo, hi, rel[0] - lo), None
+
+
 def _read_si(T, cell, sib1, period_ms):
     """Fenêtres SI (TS 38.331 § 5.2.2.3.2) : message n → x = (n − 1)·w ; début au créneau x mod 20 de la trame
     où SFN mod T = ⌊x / 20⌋, pendant w créneaux. PDCCH dans l'espace de recherche des SI (CORESET#0), DCI SI-RNTI
@@ -922,13 +1056,28 @@ def _read_si(T, cell, sib1, period_ms):
     if sp is None:
         out["why"] = "espace de recherche des SI non annoncé"
         return out
-    if isinstance(sp, dict) and sp.get("coreset", 0) != 0:
-        out["why"] = "CORESET propre aux SI (non pris en charge)"
-        return out
     if sib1.get("offset_to_point_a") is None:
         out["why"] = "point A inconnu"
         return out
     crb0 = sib1["offset_to_point_a"] // 2 - geo["offset"]
+    cs, rb_start, shift_ssb = None, 0, 0
+    if isinstance(sp, dict) and sp.get("coreset", 0) != 0:
+        # autre CORESET (TS 38.213 § 10.1) : grille élargie si besoin, DMRS du PDCCH repérés depuis le point A
+        view, why = coreset_view(sib1, geo, cell["pci"], sp)
+        if view is None:
+            out["why"] = why
+            return out
+        cs, lo, hi, rb_start = view
+        wd = T["wide"](lo, hi)
+        rel = [r + lo for r in cs["rbs"]]
+        if wd is None or min(rel) < wd[1] or max(rel) >= wd[2]:
+            out["why"] = "CORESET des SI hors de la capture"
+            return out
+        dm, lo2, _ = wd
+        cs = dict(cs, rbs=[r - lo2 for r in rel])
+        rb_start += lo - lo2
+        crb0, shift_ssb = crb0 + lo2, -lo2
+        out["coreset"] = sp["coreset"]
     tl = sib1.get("pdsch_tdra")
     A_dci = dci_size(geo["n_rb"])
     if isinstance(sp, dict):
@@ -965,15 +1114,16 @@ def _read_si(T, cell, sib1, period_ms):
                 if sym is None:
                     continue
                 for first in firsts:
-                    r = pdcch_try(sym, slot, first, geo, pci=cell["pci"], A=A_dci)
+                    r = pdcch_try(sym, slot, first, geo, pci=cell["pci"], A=A_dci, cs=cs)
                     if r is None:
                         continue
                     d = parse_dci(r[0], geo["n_rb"])
                     if d["si"] != 1:
                         continue
                     out["pdcch"] += 1
-                    p = pdsch_llr(sym, slot, geo, cell["pci"], d, mib.get("dmrs_typeA_pos", 2),
-                                  _ssb_rbs(T, cell, f2, slot, period_ms), tdra_list=tl, crb0=crb0)
+                    ssb = {l: {b + shift_ssb for b in rbs} for l, rbs in _ssb_rbs(T, cell, f2, slot, period_ms).items()}
+                    p = pdsch_llr(sym, slot, geo, cell["pci"], d, mib.get("dmrs_typeA_pos", 2), ssb, tdra_list=tl,
+                                  crb0=crb0, rb_start=rb_start)
                     if p is None:
                         why = "allocation du PDSCH non prise en charge"
                         continue

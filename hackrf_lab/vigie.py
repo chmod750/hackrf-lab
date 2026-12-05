@@ -659,9 +659,19 @@ def analyse(result, history_results):
                 continue
             where = f"{_mhz(g['f_mhz'])} MHz (canal {g['arfcn']})"
             tail = f"{dev:+.3f} ppm ({g['clock_dev_hz']:+.0f} Hz)".replace(".", ",")
-            lvl = "fort" if abs(dev) > 1.0 else "moyen"
+            d2 = g.get("clock_recheck_ppm")
+            thr = max(0.5, 4 * (g.get("ppm_std") or 0.1))
+            # fort seulement si la 2e capture (autre centre, 2 s) retrouve le même écart : une raie du HackRF
+            # près du ton FCCH fausserait une mesure isolée
+            if d2 is None:
+                lvl, chk = "moyen", " (une seule mesure)"
+            elif abs(d2) > thr and abs(d2 - dev) < max(0.2, 0.3 * abs(dev)):
+                lvl = "fort" if abs(dev) > 1.0 else "moyen"
+                chk = f", retrouvé sur une 2e capture ({d2:+.2f} ppm)".replace(".", ",")
+            else:
+                lvl, chk = "faible", f", pas retrouvé sur la 2e capture ({d2:+.2f} ppm : mesure perturbée ?)".replace(".", ",")
             glob.append(_finding(lvl, "gsm_horloge", f"Balise GSM {where} : horloge décalée de {tail} par rapport aux "
-                                 "cellules 4G (une station GSM tient ±0,05 ppm ; une station logicielle 2G sur SDR, "
+                                 f"cellules 4G{chk} (une station GSM tient ±0,05 ppm ; une station logicielle 2G sur SDR, "
                                  "type OpenBTS/Osmocom, dérive bien plus)."))
         glob += gsm_cell_findings(gsm.get("carriers", []))
         if not gsm.get("carriers"):

@@ -176,8 +176,9 @@ def test_vigie_nr_sib1_rules():
     assert vigie.nr_findings(r["nr_ssb"][:1]) == []
 
 
-def _sib1_full(period_rf=8, window=20, ss_offset=2):
-    """SIB1 complet : programmation d'un message SI (SIB2 et SIB5), espace de recherche des SI, allocations."""
+def _sib1_full(period_rf=8, window=20, ss_offset=2, coreset1=None):
+    """SIB1 complet : programmation d'un message SI (SIB2 et SIB5), espace de recherche des SI, allocations.
+    coreset1 : ControlResourceSet commun n° 1, porteur de l'espace de recherche des SI."""
     from pycrate_asn1dir import RRCNR
     m = RRCNR.NR_RRC_Definitions.BCCH_DL_SCH_Message
     cands = {"aggregationLevel1": "n0", "aggregationLevel2": "n0", "aggregationLevel4": "n2", "aggregationLevel8": "n0",
@@ -200,7 +201,8 @@ def _sib1_full(period_rf=8, window=20, ss_offset=2):
                     "genericParameters": {"locationAndBandwidth": 28875, "subcarrierSpacing": "kHz30"},
                     "pdcch-ConfigCommon": ("setup", {
                         "controlResourceSetZero": 12, "searchSpaceZero": 5,
-                        "commonSearchSpaceList": [{"searchSpaceId": 1, "controlResourceSetId": 0,
+                        **({"commonControlResourceSet": coreset1} if coreset1 else {}),
+                        "commonSearchSpaceList": [{"searchSpaceId": 1, "controlResourceSetId": 1 if coreset1 else 0,
                                                    "monitoringSlotPeriodicityAndOffset": ("sl10", ss_offset), "duration": 7,
                                                    "monitoringSymbolsWithinSlot": (8192, 14), "nrofCandidates": cands,
                                                    "searchSpaceType": ("common", {"dci-Format0-0-AndFormat1-0": {}})}],
@@ -251,6 +253,37 @@ def test_sib1_then_other_si_synthetic():
     (eu,) = s["sibs"]["sib5"]
     assert eu["earfcn"] == 6300 and eu["band"] == 20 and eu["priority"] == 4
     json.dumps(s)
+
+
+def test_other_si_on_own_coreset():
+    """SI dans un CORESET commun autre que le #0 (n° 1 : groupes de 6 RB depuis la BWP, 2 symboles, paquets de 2 REG
+    entrelacés R = 3, décalage 5, DMRS embrouillés par un identifiant propre et repérés depuis le point A), qui
+    déborde du CORESET#0 d'un RB vers le bas : grille élargie, PDSCH à partir du début de ce CORESET."""
+    ss = _ss(3550e6, 0)
+    c1 = {"controlResourceSetId": 1, "frequencyDomainResources": (0b1111 << 41, 45), "duration": 2,
+          "cce-REG-MappingType": ("interleaved", {"reg-BundleSize": "n2", "interleaverSize": "n3", "shiftIndex": 5}),
+          "precoderGranularity": "sameAsREG-bundle", "pdcch-DMRS-ScramblingID": 777}
+    sib1 = _sib1_full(coreset1=c1)
+    d = nr_sib1.parse_sib1(sib1)
+    assert d["coreset1"] == dict(id=1, groups=[0, 1, 2, 3], n_sym=2, interleaved=True, L=2, R=3, shift=5, nid=777)
+    assert d["bwp"] == [0, 106] and d["si_search_space"]["coreset"] == 1 and d["si_search_space"]["candidates"] == [[4, 2]]
+    geo0 = nr_sib1.geometry(ss, dict(coreset0=12, k_ssb=12))
+    view, why = nr_sib1.coreset_view(d, geo0, 211, d["si_search_space"])
+    cs, lo, hi, rb_start = view
+    assert (lo, hi, rb_start) == (-1, 48, 0) and cs["crbs"][:2] == [0, 1] and len(cs["rbs"]) == 24
+    # répartition générale = CORESET#0 dans son cas particulier
+    assert nr_sib1.cce_regs(range(3), 48, 1, 6, 2, 211, True) == nr_sib1.cce_to_rbs(range(3), 48, 1, 211)
+    si = dict(payload=_si_bytes(), period_rf=8, window=20, sp=d["si_search_space"], tdra=d["pdsch_tdra"], row=1,
+              crb0=34 // 2 - geo0["offset"], mcs=1, rb=(0, 20), view=view, al=4, cce=4)
+    y, geo = nr_tx.sib1_signal(211, ss, sib1, beams=(0, 1), ms=200, rb=(2, 24), si=si)
+    r = _read(y, geo, 10)
+    assert r["ok"], r
+    s = r["si"]
+    assert s["ok"] and s.get("coreset") == 1, s
+    assert s["sibs"]["sib2"]["priority"] == 6 and s["sibs"]["sib5"][0]["earfcn"] == 6300
+    # sans la description du CORESET : raison claire
+    d2 = dict(d, coreset1=None)
+    assert nr_sib1.coreset_view(d2, geo0, 211, d["si_search_space"]) == (None, "CORESET 1 non décrit dans le SIB1")
 
 
 def _pcch_bytes():
@@ -379,3 +412,24 @@ def test_spur_removal_keeps_ssb_frequency():
     (got,) = nr.scan(xs, fs, fc)
     assert got["cells"][0]["mib"]["sfn"] == ref["cells"][0]["mib"]["sfn"]
     assert abs(got["cells"][0]["cfo_hz"] - ref["cells"][0]["cfo_hz"]) < 5
+
+
+def test_tdd_patterns_1_and_2():
+    """Motif TDD complet (TS 38.213 § 11.1) : motif 1 puis motif 2, période totale de 5 ou 20 ms (parité de trame),
+    espacement de référence 15 kHz ; occasion de paging écartée si elle touche un symbole montant."""
+    kind = lambda sib, sfn: "".join("D" if nr_sib1._dl_slot(sib, s, sfn) else "U" if nr_sib1._ul_slot(sib, s, sfn)  # noqa: E731
+                                    else "S" for s in range(20))
+    one = {"tdd": dict(period="ms2p5", dl_slots=3, ul_slots=1, dl_symbols=6, ul_symbols=4, ref_scs_khz=30)}
+    assert kind(one, 0) == "DDDSU" * 4
+    two = {"tdd": dict(period="ms3", dl_slots=3, ul_slots=2, dl_symbols=10, ul_symbols=0, ref_scs_khz=30,
+                       pattern2=dict(period="ms2", dl_slots=4, ul_slots=0, dl_symbols=0, ul_symbols=0))}
+    assert kind(two, 7) == "DDDSUUDDDD" * 2
+    long_ = {"tdd": dict(period="ms10", dl_slots=18, ul_slots=1, dl_symbols=0, ul_symbols=0, ref_scs_khz=30,
+                         pattern2=dict(period="ms10", dl_slots=0, ul_slots=20, dl_symbols=0, ul_symbols=0))}
+    assert kind(long_, 4) == "D" * 18 + "SU" and kind(long_, 5) == "U" * 20     # 20 ms : trames paires / impaires
+    ref15 = {"tdd": dict(period="ms5", dl_slots=3, ul_slots=1, dl_symbols=7, ul_symbols=0, ref_scs_khz=15)}
+    assert kind(ref15, 0) == "DDDDDDDSUU" * 2                                   # 1 créneau à 15 kHz = 2 à 30 kHz
+    assert nr_sib1.tdd_symbols(dict(period="ms5", dl_slots=7, ul_slots=2, ref_scs_khz=15)) is None
+    # créneau mixte : 6 symboles DL, puis flexibles, puis 4 UL
+    assert not nr_sib1._hits_ul(one, 3, 0, 0, 2) and nr_sib1._hits_ul(one, 3, 0, 10, 2) and nr_sib1._hits_ul(one, 4, 0, 0, 1)
+    assert nr_sib1._dl_slot({}, 7) and not nr_sib1._ul_slot({}, 7)              # sans motif connu : tout descendant

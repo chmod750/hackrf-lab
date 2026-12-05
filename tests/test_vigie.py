@@ -343,8 +343,13 @@ def test_gsm_beacon_clock():
     r["gsm"]["carriers"][0].update(ppm=-3.0 + 0.001 * 30 + 1.5, t=30.0, ppm_std=0.03)
     cells.clock_analysis(r)
     assert abs(r["gsm"]["carriers"][0]["clock_dev_ppm"] - 1.5) < 0.01
-    a = vigie.analyse(r, [])
-    assert any(g["code"] == "gsm_horloge" and g["level"] == "fort" for g in a["global_findings"])
+    level = lambda r: [g["level"] for g in vigie.analyse(r, [])["global_findings"] if g["code"] == "gsm_horloge"]  # noqa: E731
+    assert level(r) == ["moyen"]                         # une seule mesure : jamais fort
+    g = r["gsm"]["carriers"][0]
+    for ppm2, want in ((-3.0 + 0.001 * 50 + 1.45, "fort"), (-3.0 + 0.001 * 50 + 0.05, "faible")):
+        g["clock2"] = dict(t=50.0, ppm=ppm2, ppm_std=0.03)  # 2e capture (décodage de la balise) : même écart, ou non
+        cells.clock_analysis(r)
+        assert level(r) == [want]
 
 
 # ------------------------------------------------------------------ copies de cellule, zone isolée, veille
@@ -446,3 +451,31 @@ def test_veille_journal_keeps_cell_loads():
     r = _search(1, [strong, weak, _cell(1850.0, 12)])
     e = V.summarize(r, vigie.analyse(r, [r]))
     assert [(c["f_mhz"], c["load_pct"], c["weak"]) for c in e["loads"]] == [(1810.0, 12.5, False), (1830.0, 35.0, True)]
+
+
+def test_veille_digest_regular_intermittent_new_gone():
+    """Résumé d'une période : une cellule faible vue une fois sur trois est intermittente (pas « nouvelle ») ;
+    nouvelle = régulière sur la période et jamais vue avant ; disparue = régulière avant, plus vue ; les bandes non
+    explorées ne comptent pas ; un signe de la vigie répété est persistant."""
+    from hackrf_lab import veille as V
+    H = 3600.0
+    base = _normal()                                     # 1810, 1830, 1850, 1860 MHz : toujours là
+    old = _cell(1870.0, 70)                              # régulière avant, plus après
+    faint = _cell(1865.0, 60, snr=0.5)                   # vue une fois sur trois
+    new = _cell(1875.0, 90, tac=777)                     # nouvelle, zone isolée
+    b8 = _cell(945.0, 54, band="B8")                     # bande explorée seulement sur la période
+    ref = [dict(_search(i, base + [old], bands=("B3",)), created=10 * H + i * H, id=f"r{i}") for i in range(3)]
+    win = [dict(_search(5 + i, base + [new] + ([faint] if i == 0 else []) + [b8], bands=("B3", "B8")),
+                created=40 * H + i * H, id=f"w{i}") for i in range(3)]
+    d = V.digest(ref + win, hours=24, now=43 * H)
+    assert (d["n_searches"], d["n_ref"], d["ref_kind"]) == (3, 3, "période précédente")
+    key = lambda xs: [(x["f_mhz"], x["seen"], x["covered"]) for x in xs]  # noqa: E731
+    assert key(d["new"]) == [(1875.0, 3, 3)] and d["new"][0]["before"] == "0/3"
+    assert key(d["gone"]) == [(1870.0, 3, 3)] and d["gone"][0]["now"] == "0/3"
+    assert key(d["intermittent"]) == [(1865.0, 1, 3)]
+    assert d["n_steady"] == 5                            # 4 cellules de base + la B8 (rien à comparer avant)
+    persistent = {s["code"] for s in d["signs"] if s["persistent"]}
+    assert "tac_isole" in persistent or "tac" in persistent
+    # aucune recherche avant : rien à comparer, tout reste « régulier »
+    d2 = V.digest(win, hours=24, now=43 * H)
+    assert d2["ref_kind"] == "aucune" and d2["new"] == [] and d2["gone"] == []

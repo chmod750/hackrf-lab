@@ -97,6 +97,9 @@ def clock_analysis(result, min_snr=0.0):
     for g in (result.get("gsm") or {}).get("carriers", []):
         if g.get("ppm") is not None and g.get("t") is not None:
             g["clock_dev_ppm"] = round(g["ppm"] - float(np.polyval(co, g["t"])), 4)
+            c2 = g.get("clock2")
+            if c2 and c2.get("ppm") is not None:
+                g["clock_recheck_ppm"] = round(c2["ppm"] - float(np.polyval(co, min(max(c2["t"], T.min()), T.max()))), 4)
             g["clock_dev_hz"] = round(g["clock_dev_ppm"] * g["f_mhz"], 1)
     nr_clock(result, co, (float(T.min()), float(T.max())))
     out = dict(n=int(len(P)), degree=deg, scatter_ppm=round(s, 4), threshold_ppm=round(thr, 3),
@@ -566,10 +569,20 @@ class CellSurvey:
             raw, info = self._capture_auto(tmp / "c.cs8", fc, GSM_SECONDS, gain, amp)
             result["captures"].append(dict(fc=fc, band="GSM", seconds=GSM_SECONDS, **info))
             x = raw.astype(np.float32).view(np.complex64) / 128
+            t_cap = round(time.time() - getattr(self, "_t0", time.time()), 2)
             for g in grp:
                 if self.stop_flag.is_set():
                     return
                 f_rel = g["f_mhz"] * 1e6 * (1 + err) - fc
+                # horloge remesurée sur cette 2e capture (autre centre, 2 s) : contre-vérification pour la vigie
+                f_nom = g["f_mhz"] * 1e6 + gsm.TONE_HZ
+                try:
+                    tf = gsm.tone_offset(x, FS, f_nom * (1 + err) - fc)
+                except Exception:
+                    tf = None
+                if tf is not None:
+                    g["clock2"] = dict(t=t_cap, fc=fc, ppm=round(((tf[0] + fc) - f_nom) / f_nom * 1e6, 5),
+                                       ppm_std=round(tf[1] / f_nom * 1e6, 4), bursts=tf[2])
                 try:
                     dec = gsm_rx.decode_carrier(x, FS, f_rel)
                     g["cell"] = gsm_rx.summarize(dec)
