@@ -571,6 +571,7 @@ const Veille = {
     WS.on("veille", (m) => this.show(m));
     WS.on("veille_round", () => this.load());
     $("#vl-dg-h").onchange = () => this.digest();
+    $("#vl-clear").onclick = () => this.del(null);
     WS.on("veille_alert", (m) => this.alert(m));
     this.load();
     setInterval(() => this.st && this.st.running && this.showStatus(this.st), 15000);
@@ -585,6 +586,19 @@ const Veille = {
     toast("Veille démarrée : premier tour tout de suite.");
   },
   async stop() { this.show(await api("/api/veille/stop", { method: "POST" })); },
+  // Retire des tours du journal (times : heures des tours ; null : tout), et si la case est cochée leurs recherches
+  async del(times) {
+    const searches = $("#vl-del-s").checked;
+    const n = times ? times.length : (this.rows || []).length;
+    const msg = (times ? "Retirer ce tour du journal de la veille ?" : `Vider le journal de la veille (${n} ligne(s)) ?`)
+      + (searches ? "\n\nLes recherches faites par ces tours seront aussi supprimées (le résumé « Ce qui a changé » en dépend)."
+        : "\n\nLes recherches restent dans la liste et dans le résumé « Ce qui a changé ».");
+    if (!n || !confirm(L(msg))) return;
+    const r = await api("/api/veille/journal/delete", { method: "POST", body: { times, searches } });
+    toast(L(`${r.removed} ligne(s) retirée(s) du journal`) + (searches ? L(`, ${r.searches} recherche(s) supprimée(s)`) : "") + ".");
+    if (r.searches) Cells.load();
+    this.load();
+  },
   async load() {
     const d = await api("/api/veille").catch(() => null);
     if (!d) return;
@@ -653,20 +667,22 @@ const Veille = {
     const lv = (v) => v && v !== "info" ? `<span class="tag lv-${v}">${v}</span>` : '<span class="tag ok">rien</span>';
     const fr = (v) => String(v).replace(".", I18N.dec);
     const cl = (xs) => !xs.length ? "—" : `<span title="${xs.map((c) => `${fr(c.f_mhz.toFixed(1))} MHz ${cellsEsc(c.operator)}`).join(" · ")}">${xs.length}</span>`;
-    let h = this.chart(rows) + this.loadChart(rows) + `<table><thead><tr><th>Heure</th><th>Vigie</th><th>Cellules</th><th>Signes</th><th title="Cellules vues à ce tour mais pas au précédent (liste au survol)">Apparues</th><th title="Cellules vues au tour précédent mais pas à celui-ci (liste au survol)">Disparues</th></tr></thead><tbody>`;
+    let h = this.chart(rows) + this.loadChart(rows) + `<table><thead><tr><th>Heure</th><th>Vigie</th><th>Cellules</th><th>Signes</th><th title="Cellules vues à ce tour mais pas au précédent (liste au survol)">Apparues</th><th title="Cellules vues au tour précédent mais pas à celui-ci (liste au survol)">Disparues</th><th></th></tr></thead><tbody>`;
+    const bin = (r) => `<td><button class="vl-del inline" data-t="${r.t}" title="Retirer ce tour du journal">🗑</button></td>`;
     for (const r of rows.slice(0, 100)) {
       if (r.status !== "fait") {
-        h += `<tr><td>${tm(r.t)}</td><td colspan="5" class="hint">${cellsEsc(r.status)} : ${cellsEsc(r.reason || "")}</td></tr>`;
+        h += `<tr><td>${tm(r.t)}</td><td colspan="5" class="hint">${cellsEsc(r.status)} : ${cellsEsc(r.reason || "")}</td>${bin(r)}</tr>`;
         continue;
       }
       const signs = r.flagged.map((c) => `${fr(c.f_mhz.toFixed(1))} ${cellsEsc(c.operator)} <span class="lv-${c.verdict}">${c.verdict}</span> <span class="hint">(${c.signs.map(cellsEsc).join(", ")})</span>`)
         .concat(r.global_findings.map((g) => `<span class="lv-${g.level}">${g.level}</span> <span class="hint">${cellsEsc(g.code)}</span>`)).join("<br>");
       const gone = r.exists === false;
       h += `<tr${gone ? ' title="Recherche supprimée depuis"' : ` class="vl-row" data-id="${cellsEsc(r.id)}" title="Ouvrir cette recherche"`}><td>${tm(r.t)}${r.stopped ? ' <span class="hint">(interrompue)</span>' : ""}${gone ? ' <span class="hint">(recherche supprimée)</span>' : ""}</td><td>${lv(r.verdict)}</td>
-        <td class="num">${r.n_cells ?? "—"}</td><td>${signs || "—"}</td><td class="num">${cl(r.appeared)}</td><td class="num">${cl(r.gone)}</td></tr>`;
+        <td class="num">${r.n_cells ?? "—"}</td><td>${signs || "—"}</td><td class="num">${cl(r.appeared)}</td><td class="num">${cl(r.gone)}</td>${bin(r)}</tr>`;
     }
     $("#vl-journal").innerHTML = h + `</tbody></table><p class="hint">Clic sur une ligne : ouvre la recherche. Apparues et disparues : survol pour la liste ; la plupart sont des cellules lointaines vues un tour sur deux — le résumé « Ce qui a changé » ne garde que les changements durables.</p>`;
     $$(".vl-row", $("#vl-journal")).forEach((tr) => (tr.onclick = () => { $("#cl-list").value = tr.dataset.id; Cells.show(tr.dataset.id); }));
+    $$(".vl-del", $("#vl-journal")).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); this.del([+b.dataset.t]); }));
   },
   // Historique de la veille : nombre de cellules par tour (courbe) et verdict de la vigie (points colorés)
   chart(rows) {

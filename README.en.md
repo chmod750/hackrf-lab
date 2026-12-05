@@ -143,7 +143,7 @@ If the SIB1 remains unreadable, the operator is inferred from the frequency bloc
 
 **Veille (periodic watch).** The **veille** (🛡️ Veille card in the left panel) re-runs the search every 5 minutes to 1 hour. It never uses the HackRF during a Live session or a sweep: the round is postponed, or interrupted if a Live session starts. Each round is saved in `captures/cells/` (about 0.2 MB); the watch runs as long as the server is running. The log and the 📋 **What changed** card sit below the search results, in a collapsed section whose title summarises the watch (rounds, alerts).
 
-**Watch log.** It opens with two charts: the number of cells at each round (with the rounds where the watch found indicators), then each operator's average 4G load (per-cell detail on hover). It records, for each round, the verdict, the indicators and the number of cells that appeared or disappeared (list on hover; a click opens the corresponding search); an alert, together with a browser notification if permitted, is raised on any medium or strong indicator.
+**Watch log.** It opens with two charts: the number of cells at each round (with the rounds where the watch found indicators), then each operator's average 4G load (per-cell detail on hover). It records, for each round, the verdict, the indicators and the number of cells that appeared or disappeared (list on hover; a click opens the corresponding search); an alert, together with a browser notification if permitted, is raised on any medium or strong indicator. A row's 🗑 button removes that round from the log, and **Clear the log** removes them all. When “also delete the searches made by these rounds” is ticked, the searches made by the watch are deleted too; never the ones started by hand. The “What changed” summary is computed from those searches.
 
 ![Watch log: cells and watch verdicts at each round, 4G load per operator (anonymised data)](docs/img/veille-journal.webp)
 
@@ -163,7 +163,7 @@ If the SIB1 remains unreadable, the operator is inferred from the frequency bloc
 
 **2. Spectrogram.** Frequency is on the horizontal axis and time flows downwards. The header shows the name (editable), the capture details and indicators (level, noise, peak, saturation), the Antenna and Filter fields, and the notes. A **rectangle drawn** with the mouse around a signal defines the selection (dotted frame), which allows **🔍 Zoom to selection**, returning to the **full view** or **✂ Keep this portion** (creates a new cropped capture without modifying the original). **FFT size**, **Mean / Peak** and **Contrast** control the display. The lower spectrum shows the mean (blue) and the maximum (yellow), with the selected band highlighted.
 
-**3. Analysis.** In the **Selection** card, the **Auto** mode followed by **⚙ Analyse** successively tries ADS-B, Zigbee, LoRa and LTE when the band allows it, then chooses OOK or FSK from the instantaneous frequency. A mode can also be forced, the threshold adjusted, and the demodulated selection **played** (🔊) or **exported** (.cs8 or PortaPack).
+**3. Analysis.** In the **Selection** card, the **Auto** mode followed by **⚙ Analyse** successively tries ADS-B, Zigbee, LoRa and LTE when the band allows it, then chooses OOK or FSK from the instantaneous frequency. A long analysis can be interrupted with **⏹ Stop**, and starting a new analysis stops the previous one. On a very choppy signal (noise, Wi-Fi), the pulse search stops after the first 300,000 transitions and says so. A mode can also be forced, the threshold adjusted, and the demodulated selection **played** (🔊) or **exported** (.cs8 or PortaPack).
 
 ![OOK analysis of a remote-control burst: summary, envelope, instantaneous frequency](docs/img/analyse-ook.webp)
 
@@ -397,6 +397,8 @@ captures/         captures (not versioned except the demos); captures/inventorie
 | POST | `/api/captures/{id}/crop` | new capture limited to `[t0, t1]` |
 | GET | `/api/captures/{id}/overview` | spectrogram (`nfft`, `rows`, `agg=mean\|max`, `t0`, `t1`) and statistics |
 | POST | `/api/captures/{id}/analyze` | analysis of a selection (`mode` = auto, ook, fsk, zigbee, adsb, lora or lte) |
+| POST | `/api/analyze/cancel` | stop the running capture analysis |
+| POST | `/api/veille/journal/delete` | remove rounds from the watch log (`times`: round times, `null`: all; `searches`: also delete their searches) |
 | POST | `/api/captures/{id}/packets` | packet comparison (`profile` or custom parameters) |
 | GET | `/api/packets/profiles` | available protocol profiles |
 | GET | `/api/captures/{id}/demod.wav` | demodulated audio (WAV) |

@@ -270,3 +270,4 @@ select.inline { width: auto; margin-left: 6px; padding: 2px 6px; font-size: 13px
 #cl-bands label.check .cl-ant { grid-column: 3; font-size: 12px; }
 #lang-sel { width: auto; margin-left: 8px; padding: 2px 4px; font-size: 12px; }
 #lang-sel + #devpill { margin-left: 8px; }
+button.inline { width: auto; padding: 1px 6px; margin: 0; }

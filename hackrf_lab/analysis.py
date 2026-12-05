@@ -1,6 +1,7 @@
 """Analyse hors ligne d'une capture IQ."""
 import base64
 import io
+import threading
 import wave
 import zipfile
 
@@ -14,6 +15,30 @@ MAX_LORA = 400_000_000  # LoRa : lu par blocs de 8 s (recouvrement 2 s)
 MAX_LTE_S = 1.5  # LTE : 0,3 s pour les cellules (MIB, SIB1), jusqu'à 1,5 s pour les autres SIB
 MAX_ADSB = 400_000_000  # ADS-B : on décode beaucoup plus long (≈ 100 s à 4 MHz) ; seuls les graphiques sont limités
 CHUNK = 2_000_000
+MAX_RUNS = 300_000  # plages haut/bas examinées au plus par decode_pulses (au-delà : du bruit, pas un code)
+
+
+class Cancelled(Exception):
+    """Analyse arrêtée à la demande (bouton Arrêter, ou nouvelle analyse lancée)."""
+
+
+class _Guarded:
+    """Enveloppe du magasin de captures : chaque lecture vérifie d'abord si l'analyse a été arrêtée.
+    Toutes les étapes longues (Zigbee, LoRa, ADS-B, spectrogramme, extraction) lisent par blocs."""
+
+    def __init__(self, store, cancel):
+        self._store, self._cancel = store, cancel
+
+    def check(self):
+        if self._cancel.is_set():
+            raise Cancelled("Analyse arrêtée")
+
+    def read(self, *a, **k):
+        self.check()
+        return self._store.read(*a, **k)
+
+    def __getattr__(self, name):
+        return getattr(self._store, name)
 
 
 def _range(meta, t0, t1):
@@ -225,12 +250,14 @@ def _clusters(values, tol=0.35):
     if not values:
         return []
     v = sorted(values)
-    groups = [[v[0]]]
+    groups, tot = [[v[0]]], v[0]  # somme du groupe courant : moyenne en O(1) (sinon O(n²) sur du bruit)
     for x in v[1:]:
-        if x > np.mean(groups[-1]) * (1 + tol):
+        if x > tot / len(groups[-1]) * (1 + tol):
             groups.append([x])
+            tot = x
         else:
             groups[-1].append(x)
+            tot += x
     total = len(v)
     # on ignore les groupes très minoritaires (bruit), sauf s'il n'y a qu'eux
     keep = [g for g in groups if len(g) >= max(2, total * 0.04)] or groups
@@ -281,10 +308,16 @@ def otsu_threshold(env):
     return float(10 ** (t / 20)), float(hi - lo), float(10 ** (lo / 20)), float(10 ** (hi / 20))
 
 
-def decode_pulses(b, rate, min_us=0):
-    """Mesure les impulsions d'un signal binaire et tente des décodages classiques."""
+def decode_pulses(b, rate, min_us=0, check=None):
+    """Mesure les impulsions d'un signal binaire et tente des décodages classiques.
+    Au-delà de MAX_RUNS plages (bruit qui scintille autour du seuil, Wi-Fi…), seul le début est examiné."""
     us = 1e6 / rate
     runs = _runs(b)
+    runs_total = len(runs)
+    if runs_total > MAX_RUNS:
+        runs = runs[:MAX_RUNS]
+    if check:
+        check()
     # anti-rebond : on fusionne les plages trop courtes avec leurs voisines
     min_len = max(2, int(min_us / us)) if min_us else 2
     merged = []
@@ -298,6 +331,8 @@ def decode_pulses(b, rate, min_us=0):
     highs = [d for l, d, _ in runs if l]
     if not highs:
         return dict(pulses=0, packets=[], high_clusters=[], low_clusters=[], unit_us=None)
+    if check:
+        check()
 
     # les plages aux bords sont tronquées par la sélection : on les ignore
     gap_limit = _gap_limit([d for l, d, _ in runs[1:-1] if not l], highs)
@@ -341,8 +376,15 @@ def decode_pulses(b, rate, min_us=0):
             bits = "".join("1" if _nearest(d, lc) == long_i else "0" for d in lows)
             res["decodes"]["PPM"] = dict(bits=bits, hex=_bits_to_hex(bits))
         if unit:
-            sym = "".join(("1" if k == "H" else "0") * max(1, int(round(d / unit))) for k, d in items)
-            res["decodes"]["NRZ"] = dict(bits=sym[:2048], hex=_bits_to_hex(sym[:2048]))
+            sym, n_sym = [], 0
+            for k, d in items:  # 2048 bits au plus : inutile de construire le reste
+                c = min(max(1, int(round(d / unit))), 2048 - n_sym)
+                sym.append(("1" if k == "H" else "0") * c)
+                n_sym += c
+                if n_sym >= 2048:
+                    break
+            sym = "".join(sym)
+            res["decodes"]["NRZ"] = dict(bits=sym, hex=_bits_to_hex(sym))
         res["raw"] = [[k, round(d, 1)] for k, d in items[:400]]
         out_packets.append(res)
 
@@ -357,7 +399,9 @@ def decode_pulses(b, rate, min_us=0):
 
     return dict(pulses=len(all_h), packets=out_packets[:100], n_packets=len(out_packets),
                 high_clusters=hc, low_clusters=lc, unit_us=unit,
-                gap_limit_us=round(gap_limit, 1))
+                gap_limit_us=round(gap_limit, 1),
+                runs_truncated=runs_total > MAX_RUNS, runs_total=runs_total,
+                runs_end_ms=round((runs[-1][2] + runs[-1][1]) / 1000, 3) if runs_total > MAX_RUNS else None)
 
 
 def zigbee_scan(store, meta, s0, s1, centers):
@@ -637,7 +681,9 @@ def auto_choose(store, meta, s0, s1, t0, t1, f_off, bw):
     return None, f_off, bw, s1, None, steps
 
 
-def analyze(store, meta, t0, t1, f_off=0.0, bw=None, mode="ook", threshold=None, min_us=0):
+def analyze(store, meta, t0, t1, f_off=0.0, bw=None, mode="ook", threshold=None, min_us=0, cancel=None):
+    """cancel : threading.Event ; s'il est levé, l'analyse s'arrête (exception Cancelled) à la prochaine lecture."""
+    store = _Guarded(store, cancel or threading.Event())
     s0, s1 = _range(meta, t0, t1)
     s1_req = s1  # pour signaler une analyse tronquée (limite MAX_ANALYZE)
     zb = ab = lo = lt = None
@@ -704,10 +750,10 @@ def analyze(store, meta, t0, t1, f_off=0.0, bw=None, mode="ook", threshold=None,
         lo_f, hi_f = np.percentile(fa, 5), np.percentile(fa, 95)
         mid = (lo_f + hi_f) / 2
         b = (finst > mid) & active
-        dec = decode_pulses(b, rate, min_us)
+        dec = decode_pulses(b, rate, min_us, store.check)
         dec["fsk"] = dict(f_low=float(lo_f), f_high=float(hi_f), shift=float(hi_f - lo_f), mid=float(mid))
     else:
-        dec = decode_pulses(active, rate, min_us)
+        dec = decode_pulses(active, rate, min_us, store.check)
 
     npts = 1500
     emin, emax = _minmax(env.astype(np.float32), npts)

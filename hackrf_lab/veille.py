@@ -226,6 +226,7 @@ class Veille:
         self.params = None
         self.state = dict(running=False, rounds=0, next_at=None, last=None, message="arrêtée")
         self._prev = None
+        self.log_lock = threading.Lock()  # écriture d'un tour / suppression de lignes
 
     @property
     def running(self):
@@ -269,13 +270,41 @@ class Veille:
                 pass
         return out
 
+    def delete(self, times=None):
+        """Retire du journal les tours dont l'heure (champ t) est dans times ; tout le journal si times est None.
+        → les entrées retirées (pour supprimer aussi leurs recherches)."""
+        with self.log_lock:
+            if not self.path.exists():
+                return []
+            keep, removed = [], []
+            want = None if times is None else {round(float(t), 3) for t in times}
+            for ln in self.path.read_text().splitlines():
+                try:
+                    e = json.loads(ln)
+                except ValueError:
+                    keep.append(ln)  # ligne illisible : on ne la perd pas en silence (sauf « tout vider »)
+                    continue
+                if want is None or round(float(e.get("t", -1)), 3) in want:
+                    removed.append(e)
+                else:
+                    keep.append(ln)
+            if want is None:
+                keep = []
+            tmp = self.path.with_suffix(".jsonl.tmp")
+            tmp.write_text("".join(k + "\n" for k in keep))
+            tmp.replace(self.path)
+            last = self.state.get("last")
+            if last and any(last.get("t") == e.get("t") for e in removed):
+                self.state["last"] = None
+            return removed
+
     # ------------------------------------------------------------------ interne
     def _emit(self):
         self.hub.json(type="veille", **self.status())
 
     def _log(self, entry):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a") as f:
+        with self.log_lock, self.path.open("a") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
         self.state["last"] = entry
         self.hub.json(type="veille_round", **entry)

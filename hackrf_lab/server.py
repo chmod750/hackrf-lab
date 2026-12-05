@@ -3,6 +3,7 @@ import asyncio
 import json
 import shutil
 import subprocess
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
@@ -144,6 +145,33 @@ async def veille_get(limit: int = 200):
     for r in rows:      # recherche supprimée depuis : la ligne reste, sans lien
         r["exists"] = bool(r.get("id")) and (CELLS_DIR / f"{r['id']}.json").exists()
     return dict(status=veille.status(), journal=rows)
+
+
+class VeilleDeleteParams(BaseModel):
+    times: Optional[list[float]] = None   # heures (champ t) des tours à retirer ; None : tout le journal
+    searches: bool = False                # supprimer aussi les recherches faites par ces tours
+
+
+@app.post("/api/veille/journal/delete")
+async def veille_journal_delete(p: VeilleDeleteParams):
+    removed = await run_in_threadpool(veille.delete, p.times)
+    n_search = 0
+    if p.searches:
+        cur = (cellsurvey.state or {}).get("result_id") if cellsurvey.running else None
+        for e in removed:
+            rid = e.get("id")
+            f = CELLS_DIR / f"{rid}.json" if rid else None
+            if not f or rid == cur or not f.exists() or "/" in rid or ".." in rid:
+                continue
+            try:   # seulement une recherche faite par la veille (jamais une recherche lancée à la main)
+                if not str(json.loads(f.read_text()).get("note", "")).startswith("veille"):
+                    continue
+            except ValueError:
+                continue
+            f.unlink()
+            n_search += 1
+    hub.json(type="veille_round")   # les autres onglets ouverts relisent le journal
+    return dict(removed=len(removed), searches=n_search)
 
 
 class CalibParams(BaseModel):
@@ -564,14 +592,43 @@ class AnalyzeParams(BaseModel):
     min_us: float = 0
 
 
+# Une seule analyse à la fois : une nouvelle demande (ou le bouton Arrêter) arrête la précédente.
+# Sans cela, une analyse longue lancée deux fois occupe deux fils et ralentit le Live et l'enregistrement.
+ANALYZE_LOCK = threading.Lock()
+ANALYZE_CANCEL = {"ev": None}
+
+
+def _analyze_job(m, p, ev):
+    with ANALYZE_LOCK:
+        if ev.is_set():
+            raise analysis.Cancelled("Analyse arrêtée")
+        return analysis.analyze(STORE, m, p.t0, p.t1, p.f_off, p.bw, p.mode, p.threshold, p.min_us, cancel=ev)
+
+
 @app.post("/api/captures/{cid}/analyze")
 async def capture_analyze(cid: str, p: AnalyzeParams):
     m = _meta(cid)
+    ev = threading.Event()
+    old, ANALYZE_CANCEL["ev"] = ANALYZE_CANCEL["ev"], ev
+    if old is not None:
+        old.set()
     try:
-        return await run_in_threadpool(analysis.analyze, STORE, m, p.t0, p.t1, p.f_off, p.bw,
-                                       p.mode, p.threshold, p.min_us)
+        return await run_in_threadpool(_analyze_job, m, p, ev)
+    except analysis.Cancelled as e:
+        raise HTTPException(409, str(e))
     except Exception as e:
         _err(e)
+    finally:
+        if ANALYZE_CANCEL["ev"] is ev:
+            ANALYZE_CANCEL["ev"] = None
+
+
+@app.post("/api/analyze/cancel")
+async def capture_analyze_cancel():
+    ev = ANALYZE_CANCEL["ev"]
+    if ev is not None:
+        ev.set()
+    return {"cancelled": ev is not None}
 
 
 class PacketParams(BaseModel):

@@ -286,7 +286,7 @@
     <details class="card" id="vl-sec" hidden>
       <summary><b>🛡️ Veille : ce qui a changé et journal</b> <span class="hint" id="vl-sum"></span></summary>
       <div id="vl-dg-card" hidden><h4>📋 Ce qui a changé <select id="vl-dg-h" class="inline"><option value="1">en 1 h</option><option value="6">en 6 h</option><option value="24" selected>en 24 h</option><option value="168">en 7 jours</option></select></h4><div id="vl-digest"></div></div>
-      <div id="vl-card" hidden><h4>🛡️ Journal de la veille</h4><div id="vl-journal"></div></div>
+      <div id="vl-card" hidden><h4>🛡️ Journal de la veille</h4><div class="row" style="margin-bottom:6px"><button id="vl-clear" style="width:auto" title="Retirer tous les tours du journal">🗑 Vider le journal</button><label class="check" title="Avec 🗑 ou « Vider le journal » : supprime aussi les recherches faites par ces tours de veille (jamais une recherche lancée à la main)"><input id="vl-del-s" type="checkbox"> supprimer aussi les recherches de ces tours</label></div><div id="vl-journal"></div></div>
     </details>
   </div>
 </section>
@@ -359,7 +359,7 @@
           <div><label>Modulation numérique</label><select id="an-mode"><option value="auto" selected>Auto (choisit le décodeur)</option><option value="ook">OOK / ASK (tout ou rien)</option><option value="fsk">FSK (2 fréquences)</option><option value="zigbee">Zigbee (IEEE 802.15.4, 2,4 GHz)</option><option value="adsb">ADS-B / Mode S (avions, 1090 MHz)</option><option value="lora">LoRa (LoRaWAN, Meshtastic, MeshCore)</option><option value="lte">LTE / 4G (antennes relais)</option></select></div>
           <div><label>Seuil (vide = auto)</label><input id="an-thr" type="number" step="any" placeholder="auto"></div>
           <div><label>Anti-rebond (µs)</label><input id="an-min" type="number" value="0" min="0"></div>
-          <div><button id="an-go" class="primary">⚙ Analyser</button></div>
+          <div><button id="an-go" class="primary">⚙ Analyser</button> <button id="an-stop" hidden title="Arrêter l'analyse en cours">⏹ Arrêter</button></div>
           <div style="border-left:1px solid var(--line);padding-left:10px"><label>Écouter</label>
             <div class="row tight"><select id="an-dm"><option value="nfm">NFM</option><option value="wfm">WFM</option><option value="am">AM</option></select><button id="an-listen">🔊</button></div></div>
           <div><label>Exporter la sélection (temps)</label>

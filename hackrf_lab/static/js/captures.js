@@ -34,6 +34,7 @@ const Caps = {
     $("#an-zoom").onclick = () => { if (this.sel) { this.view = [this.sel.t0, this.sel.t1]; this.load(); } };
     $("#an-full").onclick = () => { this.view = null; this.load(); };
     $("#an-go").onclick = () => this.analyze();
+    $("#an-stop").onclick = () => api("/api/analyze/cancel", { method: "POST" });
     $("#an-listen").onclick = () => this.listen();
     $("#an-exp-cs8").onclick = () => this.exportSel("cs8");
     $("#an-exp-mh").onclick = () => this.exportSel("mayhem");
@@ -287,16 +288,22 @@ const Caps = {
     const p = this.selParams();
     const thr = $("#an-thr").value;
     const body = { ...p, mode: $("#an-mode").value, min_us: +$("#an-min").value || 0, threshold: thr ? +thr : null };
-    $("#an-go").disabled = true; $("#an-go").textContent = "Calcul…";
+    $("#an-go").disabled = true; $("#an-go").textContent = "Calcul…"; $("#an-stop").hidden = false;
+    let res;
     try {
-      this.res = await api(`/api/captures/${this.cur.id}/analyze`, { method: "POST", body });
-    } finally { $("#an-go").disabled = false; $("#an-go").textContent = "⚙ Analyser"; }
+      res = await api(`/api/captures/${this.cur.id}/analyze`, { method: "POST", body });
+    } catch (e) {
+      return;   // déjà signalé par api() (dont « Analyse arrêtée »)
+    } finally { $("#an-go").disabled = false; $("#an-go").textContent = "⚙ Analyser"; $("#an-stop").hidden = true; }
+    this.res = res;
     const r = this.res;
     $("#an-results").hidden = false;
     if (r.mode === "lora" && r.decode.lora.truncated)
       toast("LoRa : décodage limité aux 400 premiers millions d'échantillons : sélectionne une plage pour décoder la suite.", true);
     else if (r.mode === "adsb" && r.decode.adsb.truncated)
       toast("ADS-B : décodage limité aux 400 premiers millions d'échantillons : sélectionne une plage pour décoder la suite.", true);
+    else if (r.decode.runs_truncated)
+      toast(`Signal très haché (${r.decode.runs_total.toLocaleString(I18N.locale)} passages au-dessus/au-dessous du seuil : du bruit ou du Wi-Fi plutôt qu'un code) : impulsions examinées jusqu'à ${frNum(r.decode.runs_end_ms, 1)} ms seulement. Sélectionne une salve précise.`, true);
     else if (r.truncated && !["adsb", "lora", "lte"].includes(r.mode))
       toast(`Analyse limitée à ${fmtDur(r.max_analyze_s)} (de ${fmtDur(r.t0)} à ${fmtDur(r.t1)}) au lieu de ${fmtDur(r.t1_requested)} : sélectionne une plage plus courte pour analyser la suite.`, true);
     const ms0 = r.t0 * 1000, ms1 = r.t1 * 1000;

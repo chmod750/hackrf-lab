@@ -108,3 +108,49 @@ def test_inventaire_supprime(client, tmp_path, monkeypatch):
     assert client.delete("/api/inventory/20260101-000000").status_code == 404
     assert client.delete("/api/inventory/..%2Fcalibration").status_code in (404, 405)
     assert client.delete("/api/inventory/calibration").status_code == 404
+
+
+def test_journal_de_veille_suppression(client, tmp_path, monkeypatch):
+    """Retirer un tour, puis vider le journal ; les recherches de la veille seulement si demandé,
+    jamais une recherche lancée à la main."""
+    import json
+    monkeypatch.setattr(server, "CELLS_DIR", tmp_path)
+    monkeypatch.setattr(server.veille, "path", tmp_path / "veille.jsonl")
+    ids = ("20261201-100000", "20261201-110000", "20261201-120000")
+    notes = ("veille (tour 1)", "veille (tour 2)", "")
+    with open(tmp_path / "veille.jsonl", "w") as f:
+        for i, (rid, note) in enumerate(zip(ids, notes)):
+            (tmp_path / f"{rid}.json").write_text(json.dumps(dict(id=rid, note=note)))
+            f.write(json.dumps(dict(t=1000.5 + i, id=rid, status="fait", n_cells=3, verdict="info", flagged=[],
+                                    global_findings=[], appeared=[], gone=[])) + "\n")
+        f.write(json.dumps(dict(t=2000.0, status="reporté", reason="Live en marche")) + "\n")
+    r = client.post("/api/veille/journal/delete", json={"times": [1000.5]}).json()
+    assert r == {"removed": 1, "searches": 0} and (tmp_path / f"{ids[0]}.json").exists()
+    assert [x.get("id") for x in client.get("/api/veille").json()["journal"]] == [None, ids[2], ids[1]]
+    r = client.post("/api/veille/journal/delete", json={"times": None, "searches": True}).json()
+    assert r == {"removed": 3, "searches": 1}
+    assert client.get("/api/veille").json()["journal"] == []
+    assert not (tmp_path / f"{ids[1]}.json").exists()       # recherche de la veille : supprimée
+    assert (tmp_path / f"{ids[2]}.json").exists()           # recherche à la main : gardée
+
+
+def test_analyse_arretee_par_l_api(client, make_capture, monkeypatch):
+    """Le bouton Arrêter (ou une nouvelle analyse) arrête l'analyse en cours : réponse 409."""
+    import threading
+    started, release = threading.Event(), threading.Event()
+    real = server.analysis.analyze
+
+    def slow(*a, cancel=None, **k):
+        started.set()
+        release.wait(5)
+        return real(*a, cancel=cancel, **k)
+    monkeypatch.setattr(server.analysis, "analyze", slow)
+    m = make_capture(np.zeros(100_000, np.complex64), 433.92e6, 2e6)
+    out = {}
+    t = threading.Thread(target=lambda: out.update(r=client.post(f"/api/captures/{m['id']}/analyze", json={"mode": "ook"})))
+    t.start()
+    assert started.wait(5)
+    assert client.post("/api/analyze/cancel").json() == {"cancelled": True}
+    release.set()
+    t.join(10)
+    assert out["r"].status_code == 409

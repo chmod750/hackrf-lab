@@ -143,7 +143,7 @@ Si le SIB1 reste illisible, l'opérateur est déduit du bloc de fréquences que 
 
 **Veille.** La **veille** (carte 🛡️ Veille du panneau de gauche) relance la recherche toutes les 5 minutes à 1 heure. Elle n'utilise jamais le HackRF pendant une session Live ou un balayage : le tour est reporté, ou interrompu si une session Live démarre. Chaque tour est enregistré dans `captures/cells/` (environ 0,2 Mo) ; la veille fonctionne tant que le serveur est actif. Le journal et la carte 📋 **Ce qui a changé** sont regroupés sous les résultats de la recherche, dans une section repliée dont le titre résume la veille (nombre de tours, alertes).
 
-**Journal de la veille.** Il s'ouvre sur deux graphiques : nombre de cellules à chaque tour (avec les tours où la vigie a relevé des indices), puis charge 4G moyenne de chaque opérateur (détail par cellule au survol). Il consigne à chaque tour le verdict, les indices et le nombre de cellules apparues ou disparues (liste au survol ; un clic ouvre la recherche correspondante) ; une alerte, accompagnée d'une notification du navigateur si celle-ci est autorisée, est émise dès un indice moyen ou fort.
+**Journal de la veille.** Il s'ouvre sur deux graphiques : nombre de cellules à chaque tour (avec les tours où la vigie a relevé des indices), puis charge 4G moyenne de chaque opérateur (détail par cellule au survol). Il consigne à chaque tour le verdict, les indices et le nombre de cellules apparues ou disparues (liste au survol ; un clic ouvre la recherche correspondante) ; une alerte, accompagnée d'une notification du navigateur si celle-ci est autorisée, est émise dès un indice moyen ou fort. Le bouton 🗑 d'une ligne retire ce tour du journal, et **Vider le journal** les retire tous. Si la case « supprimer aussi les recherches de ces tours » est cochée, les recherches faites par la veille sont aussi supprimées ; jamais celles lancées à la main. Le résumé « Ce qui a changé » est calculé sur ces recherches.
 
 ![Journal de la veille : cellules et verdicts de la vigie à chaque tour, charge 4G par opérateur (données anonymisées)](docs/img/veille-journal.webp)
 
@@ -163,7 +163,7 @@ Si le SIB1 reste illisible, l'opérateur est déduit du bloc de fréquences que 
 
 **2. Spectrogramme.** La fréquence est en abscisse et le temps s'écoule vers le bas. L'en-tête présente le nom (modifiable), les caractéristiques et des indicateurs (niveau, bruit, pic, saturation), les champs Antenne et Filtre, ainsi que les notes. Un **rectangle tracé** à la souris autour d'un signal définit la sélection (cadre pointillé), qui permet de **🔍 Zoomer sur la sélection**, de revenir à la **Vue complète** ou de **✂ Garder cette portion** (création d'une nouvelle capture découpée, sans modification de l'original). **Taille FFT**, **Moyenne / Crête** et **Contraste** règlent l'affichage. Le spectre inférieur présente la moyenne (bleu) et le maximum (jaune), la bande sélectionnée étant surlignée.
 
-**3. Analyse.** Dans la carte **Sélection**, le mode **Auto** suivi de **⚙ Analyser** essaie successivement ADS-B, Zigbee, LoRa et LTE lorsque la bande s'y prête, puis choisit OOK ou FSK d'après la fréquence instantanée. Il est également possible d'imposer un mode, de régler le seuil, d'**écouter** la sélection démodulée (🔊) ou de l'**exporter** (.cs8 ou PortaPack).
+**3. Analyse.** Dans la carte **Sélection**, le mode **Auto** suivi de **⚙ Analyser** essaie successivement ADS-B, Zigbee, LoRa et LTE lorsque la bande s'y prête, puis choisit OOK ou FSK d'après la fréquence instantanée. Une analyse longue s'interrompt avec **⏹ Arrêter**, et lancer une nouvelle analyse arrête la précédente. Sur un signal très haché (bruit, Wi-Fi), la recherche d'impulsions s'arrête aux 300 000 premières transitions et l'indique. Il est également possible d'imposer un mode, de régler le seuil, d'**écouter** la sélection démodulée (🔊) ou de l'**exporter** (.cs8 ou PortaPack).
 
 ![Analyse OOK d'une salve de télécommande : résumé, enveloppe, fréquence instantanée](docs/img/analyse-ook.webp)
 
@@ -392,6 +392,8 @@ captures/         captures (non versionnées sauf les démos) ; captures/invento
 | POST | `/api/cells/start`, `/api/cells/stop` | lancer (`bands`, gains, durée, `si`, `targeted`, `antenna`, `keep`, `note`) / arrêter une recherche d'antennes relais (progression par WebSocket) |
 | GET / DELETE | `/api/cells`, `/api/cells/{id}` | lister, lire (avec résumé par opérateur, porteuses annoncées, analyse de la vigie, `?compare_to=` pour comparer deux recherches), supprimer une recherche |
 | POST / GET | `/api/veille/start`, `/api/veille/stop`, `/api/veille/now`, `/api/veille` | veille : démarrer (`interval_min`, `bands`, `targeted`), arrêter, lancer un tour tout de suite, état et journal |
+| POST | `/api/veille/journal/delete` | retirer des tours du journal (`times` : heures des tours, `null` : tout ; `searches` : supprimer aussi leurs recherches) |
+| POST | `/api/analyze/cancel` | arrêter l'analyse de capture en cours |
 | GET | `/api/veille/digest?hours=24` | ce qui a changé sur la période, par rapport à la précédente |
 | GET / POST | `/api/calibration` | erreur d'horloge mesurée sur les antennes relais ; activer / désactiver la correction (`apply`) |
 | GET | `/api/captures` | liste des captures (avec taille) |

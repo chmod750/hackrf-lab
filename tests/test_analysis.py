@@ -51,3 +51,33 @@ def test_analyse_tronquee_signalee(store, make_capture, monkeypatch):
     m = make_capture(noise(400_000, 0.01) + tone(400_000, 100e3, 0.3), 433.92e6, SR)
     r = analysis.analyze(store, m, None, None, 100e3, 50e3, "ook")
     assert r["truncated"] and abs(r["t1"] - 0.05) < 1e-3
+
+
+def test_impulsions_sur_du_bruit_rapides_et_bornees(monkeypatch):
+    """Régression : sur du bruit (Wi-Fi à 2,4 GHz), le regroupement des durées était quadratique :
+    l'analyse Auto d'une capture de 2 s à 20 MHz ne finissait jamais et bloquait le Live."""
+    import time
+    b = np.random.default_rng(0).random(500_000) > 0.6
+    t = time.time()
+    d = analysis.decode_pulses(b, 20e6)
+    assert time.time() - t < 5          # 11 s avant la correction (quadratique)
+    assert not d["runs_truncated"]
+    monkeypatch.setattr(analysis, "MAX_RUNS", 10_000)
+    d = analysis.decode_pulses(b, 20e6)
+    assert d["runs_truncated"] and d["runs_total"] > 10_000 and 0 < d["runs_end_ms"] < 25
+
+
+def test_regroupement_des_durees_inchange():
+    assert analysis._clusters([10, 11, 10, 30, 31, 29, 10]) == [dict(us=10.0, count=4), dict(us=30.0, count=3)]
+
+
+def test_analyse_arretee(store, make_capture):
+    import threading
+    m = make_capture(noise(400_000, 0.01), 433.92e6, SR)
+    ev = threading.Event()
+    ev.set()
+    try:
+        analysis.analyze(store, m, None, None, 0.0, None, "auto", cancel=ev)
+        assert False, "l'analyse aurait dû s'arrêter"
+    except analysis.Cancelled:
+        pass
