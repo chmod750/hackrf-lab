@@ -228,61 +228,64 @@
 <section class="tab" id="tab-cells">
   <aside>
     <fieldset>
-      <legend>Bandes 4G à explorer</legend>
+      <legend>Bandes à explorer</legend>
       <div id="cl-bands"></div>
       <div class="row" style="margin-top:6px"><button id="cl-all">Toutes</button><button id="cl-none">Aucune</button></div>
-      <div class="hint">Liaison descendante seulement (ce que les antennes émettent). En 5G (3,5 GHz), toute la bande est explorée : blocs de synchronisation (cellule, faisceaux, MIB, horloge), puis SIB1 de chaque cellule (opérateur, zone, porteuse) et SIB2 à 5 (resélection, porteuses 5G et 4G annoncées).</div>
-    </fieldset>
-    <fieldset>
-      <legend>Réception</legend>
-      <label>Gain LNA <b id="cl-lna-v">24 dB</b></label>
-      <input id="cl-lna" type="range" min="0" max="40" step="8" value="24">
-      <label>Gain VGA de départ <b id="cl-vga-v">20 dB</b></label>
-      <input id="cl-vga" type="range" min="0" max="62" step="2" value="20">
-      <label class="check"><input id="cl-amp" type="checkbox"> Ampli RF +11 dB</label>
-      <label>Durée de chaque capture <b id="cl-sec-v">0,25 s</b></label>
-      <input id="cl-sec" type="range" min="0.1" max="1" step="0.05" value="0.25">
-      <label class="check"><input id="cl-si" type="checkbox" checked> Lire aussi les autres SIB (SIB2 et suivants : porteuses voisines, 3G/2G, 5G… ; ≈ 5 à 10 s de plus par porteuse)</label>
-      <label class="check"><input id="cl-tgt" type="checkbox" checked> Chercher ensuite les porteuses annoncées par les cellules lues (SIB5) mais pas trouvées (capture ciblée de 1 s, détection plus sensible)</label>
-      <label class="check"><input id="cl-keep" type="checkbox"> Garder les captures IQ (20 Méch/s, 10 Mo par quart de seconde)</label>
-      <div id="cl-ant-hint" class="hint" style="margin-top:6px"></div>
       <label>Note</label><input id="cl-note" type="text" placeholder="ex. fenêtre, dehors">
       <div class="row" style="margin-top:10px">
         <button id="cl-start" class="primary">▶ Chercher</button>
         <button id="cl-stop" disabled>■ Arrêter</button>
       </div>
-      <div class="hint">Captures de 20 MHz qui se chevauchent, puis une capture centrée sur chaque porteuse dont le SIB1 n'a pas pu être lu. Le VGA s'ajuste tout seul (baisse si ça sature, monte si c'est trop faible). Environ 40 s pour toutes les bandes. Arrête le Live et le balayage.</div>
+      <div id="cl-ant-hint" class="hint" style="margin-top:6px"></div>
+      <details class="adv">
+        <summary>Réglages avancés</summary>
+        <label>Gain LNA <b id="cl-lna-v">24 dB</b></label>
+        <input id="cl-lna" type="range" min="0" max="40" step="8" value="24">
+        <label>Gain VGA de départ <b id="cl-vga-v">20 dB</b></label>
+        <input id="cl-vga" type="range" min="0" max="62" step="2" value="20">
+        <label class="check"><input id="cl-amp" type="checkbox"> Ampli RF +11 dB</label>
+        <label>Durée de chaque capture <b id="cl-sec-v">0,25 s</b></label>
+        <input id="cl-sec" type="range" min="0.1" max="1" step="0.05" value="0.25">
+        <label class="check"><input id="cl-si" type="checkbox" checked> Lire aussi les autres SIB (SIB2 et suivants : porteuses voisines, 3G/2G, 5G… ; ≈ 5 à 10 s de plus par porteuse)</label>
+        <label class="check"><input id="cl-tgt" type="checkbox" checked> Chercher ensuite les porteuses annoncées par les cellules lues (SIB5) mais pas trouvées (capture ciblée de 1 s, détection plus sensible)</label>
+        <label class="check"><input id="cl-keep" type="checkbox"> Garder les captures IQ (20 Méch/s, 10 Mo par quart de seconde)</label>
+        <div class="hint">Liaison descendante seulement (ce que les antennes émettent). Captures de 20 MHz qui se chevauchent, puis une capture centrée sur chaque porteuse dont le SIB1 n'a pas pu être lu ; le VGA s'ajuste tout seul. En 5G (3,5 GHz), toute la bande est explorée : blocs de synchronisation, puis SIB1 et SIB2 à 5 de chaque cellule. Environ 2 min 30 pour toutes les bandes. Arrête le Live et le balayage.</div>
+      </details>
+    </fieldset>
+    <fieldset>
+      <legend>Recherches enregistrées</legend>
+      <select id="cl-list"><option value="">—</option></select>
+      <label>Opérateur</label>
+      <select id="cl-op"><option value="">Tous</option></select>
+      <label class="check"><input id="cl-unconf" type="checkbox"> Montrer aussi les détections non confirmées</label>
+      <label>Comparer avec</label>
+      <select id="cl-cmp"><option value="">—</option></select>
+      <div class="hint">Compare cellule par cellule le rapport signal/bruit (RSB) de deux recherches : idéal pour choisir entre deux antennes ou deux emplacements.</div>
+      <button id="cl-del" style="width:100%;margin-top:6px">🗑 Supprimer cette recherche</button>
     </fieldset>
     <fieldset>
       <legend>🛡️ Veille</legend>
       <label>Une recherche toutes les</label>
       <select id="vl-int"><option value="5">5 min</option><option value="10" selected>10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 h</option></select>
       <label class="check"><input id="vl-tgt" type="checkbox"> Recherche ciblée à chaque tour (plus long)</label>
-      <div class="row" style="margin-top:6px"><button id="vl-start" class="primary">▶ Démarrer la veille</button><button id="vl-stop" disabled>■ Arrêter</button><button id="vl-now" disabled title="Lancer le prochain tour tout de suite">⏩ Maintenant</button></div>
+      <button id="vl-start" class="primary" style="width:100%;margin-top:6px">▶ Démarrer la veille</button>
+      <div class="row" style="margin-top:6px"><button id="vl-stop" disabled>■ Arrêter</button><button id="vl-now" disabled title="Lancer le prochain tour tout de suite">⏩ Tour suivant</button></div>
       <div id="vl-status" class="hint" style="margin-top:6px">arrêtée</div>
       <div class="hint">Relance la recherche (bandes cochées ci-dessus) et la juge avec la vigie ; alerte dès un signe moyen ou fort. Ne prend jamais le HackRF pendant le Live ou un balayage (le tour est reporté, ou interrompu si tu lances le Live). Chaque tour est enregistré (≈ 0,2 Mo).</div>
-    </fieldset>
-    <fieldset>
-      <legend>Recherches enregistrées</legend>
-      <select id="cl-list"><option value="">—</option></select>
-      <label>Comparer avec</label>
-      <select id="cl-cmp"><option value="">—</option></select>
-      <div class="hint">Compare cellule par cellule le rapport signal/bruit (RSB) de deux recherches : idéal pour choisir entre deux antennes ou deux emplacements.</div>
-      <label>Opérateur</label>
-      <select id="cl-op"><option value="">Tous</option></select>
-      <label class="check"><input id="cl-unconf" type="checkbox"> Montrer aussi les détections non confirmées</label>
-      <button id="cl-del" style="width:100%;margin-top:6px">🗑 Supprimer cette recherche</button>
     </fieldset>
   </aside>
   <div class="splitter" title="Glisser pour élargir ou réduire le menu · double-clic : largeur par défaut"><button class="side-toggle" title="Replier / déplier le menu">‹</button></div>
   <div class="view">
     <div class="card" id="cl-progress" hidden><h3>Recherche en cours</h3><div class="bar"><div id="cl-bar"></div></div><div id="cl-msg" class="hint"></div></div>
-    <div class="card" id="vl-dg-card" hidden><h3>📋 Ce qui a changé <select id="vl-dg-h" style="margin-left:6px"><option value="1">en 1 h</option><option value="6">en 6 h</option><option value="24" selected>en 24 h</option><option value="168">en 7 jours</option></select></h3><div id="vl-digest"></div></div>
-    <div class="card" id="vl-card" hidden><h3>🛡️ Journal de la veille</h3><div id="vl-journal"></div></div>
-    <div class="card" id="cl-out"><h3>📶 Antennes relais 4G</h3>
+    <div class="card" id="cl-out"><h3>📶 Antennes relais</h3>
       <p class="hint" style="font-size:13px">Choisis les bandes puis lance la recherche. Pour chaque cellule trouvée, l'outil lit ce que l'antenne diffuse à tous les téléphones :
-      la <b>synchronisation</b> (PSS/SSS → identifiant physique PCI), le <b>MIB</b> (largeur de la porteuse, nombre d'antennes, numéro de trame) puis le <b>SIB1</b>
+      la <b>synchronisation</b> (identifiant physique PCI), le <b>MIB</b> (largeur de la porteuse, nombre d'antennes, numéro de trame) puis le <b>SIB1</b>
       (opérateur, code de zone TAC, identité de la cellule). Réception seule : rien n'est émis.</p></div>
+    <details class="card" id="vl-sec" hidden>
+      <summary><b>🛡️ Veille : ce qui a changé et journal</b> <span class="hint" id="vl-sum"></span></summary>
+      <div id="vl-dg-card" hidden><h4>📋 Ce qui a changé <select id="vl-dg-h" class="inline"><option value="1">en 1 h</option><option value="6">en 6 h</option><option value="24" selected>en 24 h</option><option value="168">en 7 jours</option></select></h4><div id="vl-digest"></div></div>
+      <div id="vl-card" hidden><h4>🛡️ Journal de la veille</h4><div id="vl-journal"></div></div>
+    </details>
   </div>
 </section>
 
@@ -356,7 +359,7 @@
           <div><label>Anti-rebond (µs)</label><input id="an-min" type="number" value="0" min="0"></div>
           <div><button id="an-go" class="primary">⚙ Analyser</button></div>
           <div style="border-left:1px solid var(--line);padding-left:10px"><label>Écouter</label>
-            <div class="row"><select id="an-dm"><option value="nfm">NFM</option><option value="wfm">WFM</option><option value="am">AM</option></select><button id="an-listen">🔊</button></div></div>
+            <div class="row tight"><select id="an-dm"><option value="nfm">NFM</option><option value="wfm">WFM</option><option value="am">AM</option></select><button id="an-listen">🔊</button></div></div>
           <div><label>Exporter la sélection (temps)</label>
             <div class="row"><button id="an-exp-cs8">.cs8</button><button id="an-exp-mh" title="Pour l'application Replay du PortaPack">PortaPack</button></div></div>
         </div>

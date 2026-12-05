@@ -35,6 +35,8 @@ function fmtHz(hz, dec) {
   if (a >= 1e3) return (hz / 1e3).toFixed(dec ?? 2) + " kHz";
   return hz.toFixed(dec ?? 0) + " Hz";
 }
+// nombre à la française (virgule décimale) ; d : nombre de décimales (sinon tel quel)
+function frNum(v, d) { return (d == null ? String(v) : Number(v).toFixed(d)).replace(".", ","); }
 function fmtDur(s) {
   if (s < 1e-3) return (s * 1e6).toFixed(0) + " µs";
   if (s < 1) return (s * 1e3).toFixed(1) + " ms";
@@ -136,13 +138,15 @@ class Plot {
     // grille
     c.font = "11px ui-monospace, monospace";
     c.strokeStyle = "#1f2833"; c.fillStyle = "#7d8a9b"; c.lineWidth = 1;
+    // pas encore de données (plage par défaut 0–1) : grille sans graduations, qui n'auraient pas de sens
+    const blank = this.x0 === 0 && this.x1 === 1 && this.y0 === 0 && this.y1 === 1;
     const xt = niceTicks(this.x0, this.x1, Math.max(2, Math.floor(a.w / 90)));
     const xf = this.xfmt === "freq" ? freqTickFmt(xt) : this.xfmt;
     c.textAlign = "center"; c.textBaseline = "top";
     for (const v of xt) {
       const x = Math.round(this.xPx(v)) + 0.5;
       c.beginPath(); c.moveTo(x, a.y); c.lineTo(x, a.y + a.h); c.stroke();
-      c.fillText(xf(v), x, a.y + a.h + 4);
+      if (!blank) c.fillText(xf(v), x, a.y + a.h + 4);
     }
     if (this.yticks) {
       const yt = niceTicks(Math.min(this.y0, this.y1), Math.max(this.y0, this.y1), Math.max(2, Math.floor(a.h / 40)));
@@ -150,7 +154,7 @@ class Plot {
       for (const v of yt) {
         const y = Math.round(this.yPx(v)) + 0.5;
         c.beginPath(); c.moveTo(a.x, y); c.lineTo(a.x + a.w, y); c.stroke();
-        c.fillText(this.yfmt(v), a.x - 5, y);
+        if (!blank) c.fillText(this.yfmt(v), a.x - 5, y);
       }
     }
     c.save();
