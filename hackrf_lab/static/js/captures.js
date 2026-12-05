@@ -73,7 +73,7 @@ const Caps = {
     for (const m of shown) {
       const d = document.createElement("div");
       d.className = "cap" + (this.cur && this.cur.id === m.id ? " sel" : "");
-      const date = new Date(m.created * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
+      const date = new Date(m.created * 1000).toLocaleString(I18N.locale, { dateStyle: "short", timeStyle: "short" });
       d.innerHTML = `<input type="checkbox" class="cb" title="Sélectionner (suppression groupée)"><div class="body"><div class="n"></div>
         <div class="m">${(m.fc / 1e6).toFixed(3)} MHz · ${fmtHz(m.sr, 1)} · ${fmtDur(m.duration || 0)} · ${fmtBytes(m.size || 0)}<br>${date} · ${m.format}</div></div>`;
       $(".n", d).textContent = m.name;
@@ -87,7 +87,7 @@ const Caps = {
   },
   async deleteChecked() {
     const ids = [...this.checked], names = this.list.filter((m) => this.checked.has(m.id)).map((m) => m.name);
-    if (!ids.length || !confirm(`Supprimer définitivement ${ids.length} capture(s) ?\n\n${names.join("\n")}`)) return;
+    if (!ids.length || !confirm(L(`Supprimer définitivement ${ids.length} capture(s) ?\n\n${names.join("\n")}`))) return;
     const failed = [];
     for (const id of ids) {
       try { await api(`/api/captures/${id}`, { method: "DELETE" }); this.checked.delete(id); }
@@ -123,7 +123,7 @@ const Caps = {
     $("#pk-profile").value = x3d ? "x3d" : "";
     $$(".pk-custom").forEach((d) => (d.hidden = x3d));
     const gains = m.lna != null ? ` · LNA ${m.lna} dB · VGA ${m.vga} dB${m.amp ? " · ampli" : ""}` : "";
-    $("#an-info").textContent = `${fmtHz(m.fc)} · échantillonnage ${fmtHz(m.sr, 2)} · ${fmtDur(m.duration)} · ${m.samples.toLocaleString("fr-FR")} échantillons · ${fmtBytes(m.samples * ({ cs8: 2, cu8: 2, cs16: 4, cf32: 8 }[m.format]))}${gains}${m.usb_drops ? ` · ⚠ ${m.usb_drops} blocs perdus` : ""}${m.clip_max_pct ? ` · ${m.clip_max_pct > 0.2 ? "⚠ " : ""}saturation max ${m.clip_max_pct} %` : ""}`;
+    $("#an-info").textContent = `${fmtHz(m.fc)} · échantillonnage ${fmtHz(m.sr, 2)} · ${fmtDur(m.duration)} · ${m.samples.toLocaleString(I18N.locale)} échantillons · ${fmtBytes(m.samples * ({ cs8: 2, cu8: 2, cs16: 4, cf32: 8 }[m.format]))}${gains}${m.usb_drops ? ` · ⚠ ${m.usb_drops} blocs perdus` : ""}${m.clip_max_pct ? ` · ${m.clip_max_pct > 0.2 ? "⚠ " : ""}saturation max ${m.clip_max_pct} %` : ""}`;
     this.updSel();
     this.pk = null; $("#pk-out").innerHTML = "";
     this.renderMarkers();
@@ -135,7 +135,7 @@ const Caps = {
     this.refresh();
   },
   async del() {
-    if (!confirm(`Supprimer définitivement « ${this.cur.name} » ?`)) return;
+    if (!confirm(L(`Supprimer définitivement « ${this.cur.name} » ?`))) return;
     await api(`/api/captures/${this.cur.id}`, { method: "DELETE" });
     this.cur = null;
     $("#an-main").hidden = true; $("#an-empty").hidden = false;
@@ -568,7 +568,7 @@ const Caps = {
   renderAdsb() {
     const esc = (v) => String(v ?? "").replace(/[<>&]/g, "");
     const d = this.res.decode.adsb, planes = d.aircraft || [];
-    const ft = (v) => v == null ? "" : `${Math.round(v).toLocaleString("fr-FR")} ft`;
+    const ft = (v) => v == null ? "" : `${Math.round(v).toLocaleString(I18N.locale)} ft`;
     const dfs = Object.entries(d.by_df).map(([k, n]) => `<span class="tag">DF${k} ×${n}</span>`).join("");
     let h = `<h3>ADS-B / Mode S (1090 MHz)</h3>
       <span class="pill">${d.candidates} préambule(s) candidat(s)</span>

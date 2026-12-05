@@ -28,7 +28,7 @@ const Sweep = {
     $("#sw-min").oninput = rng; $("#sw-max").oninput = rng;
     const go = (pl) => (e) => {
       const f = pl.pxX(pl._pos(e).px);
-      if (confirm(`Écouter ${fmtHz(f)} en live ?`)) this.toLive(f);
+      if (confirm(L(`Écouter ${fmtHz(f)} en live ?`))) this.toLive(f);
     };
     this.spec.cv.addEventListener("click", go(this.spec));
     this.wfPlot.cv.addEventListener("click", go(this.wfPlot));
@@ -111,7 +111,7 @@ const Sweep = {
     for (const id of ["#inv-list", "#inv-cmp"]) {
       const el = $(id), keep = el.value;
       el.innerHTML = '<option value="">—</option>' + list.map((x) =>
-        `<option value="${x.id}">${new Date(x.created * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })} · ${x.params.f0}–${x.params.f1} MHz${x.note ? " · " + x.note.replace(/[<>&]/g, "") : ""}</option>`).join("");
+        `<option value="${x.id}">${new Date(x.created * 1000).toLocaleString(I18N.locale, { dateStyle: "short", timeStyle: "short" })} · ${x.params.f0}–${x.params.f1} MHz${x.note ? " · " + x.note.replace(/[<>&]/g, "") : ""}</option>`).join("");
       el.value = keep;
     }
     $("#inv-del").disabled = !$("#inv-list").value;
@@ -121,7 +121,7 @@ const Sweep = {
     const el = $("#inv-list"), id = el.value;
     if (!id) return;
     const label = el.options[el.selectedIndex].textContent;
-    if (!confirm(`Supprimer définitivement cet inventaire ?\n\n${label}`)) return;
+    if (!confirm(L(`Supprimer définitivement cet inventaire ?\n\n${label}`))) return;
     await api(`/api/inventory/${id}`, { method: "DELETE" });
     toast("Inventaire supprimé.");
     $("#inv-out").hidden = true;
@@ -150,7 +150,7 @@ const Sweep = {
     const delta = {};
     for (const x of (d.comparison && d.comparison.bands) || []) delta[x.f0 + ":" + x.f1] = x;
     const sgn = (v, unit) => v == null ? "" : `<span class="${v > 0 ? "dpos" : v < 0 ? "dneg" : ""}">${v > 0 ? "+" : ""}${v}${unit}</span>`;
-    let h = `<h3>📋 Inventaire du ${new Date(d.created * 1000).toLocaleString("fr-FR")} ${d.note ? "— " + esc(d.note) : ""}</h3>
+    let h = `<h3>📋 Inventaire du ${new Date(d.created * 1000).toLocaleString(I18N.locale)} ${d.note ? "— " + esc(d.note) : ""}</h3>
       <span class="pill">${d.params.f0}–${d.params.f1} MHz</span><span class="pill">${d.params.sweeps} passes en ${d.duration_s} s</span>
       <span class="pill">LNA ${d.params.lna} / VGA ${d.params.vga}${d.params.amp ? " / ampli" : ""}</span><span class="pill">bruit ${d.noise_floor_db} dB</span>
       <span class="pill"><b>${d.active_bands}</b> bande(s) avec un signal à plus de 10 dB du bruit</span>`;

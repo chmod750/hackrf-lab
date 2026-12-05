@@ -671,6 +671,7 @@ class AskParams(BaseModel):
     conversation: Optional[str] = None
     context: Optional[dict] = None
     images: Optional[list] = None
+    lang: str = "fr"   # langue de l'interface : fr ou en
 
 
 @app.post("/api/assistant")
@@ -684,7 +685,7 @@ async def assistant_ask(p: AskParams):
 
     def events():
         try:
-            for ev in assistant.chat(p.capture, p.conversation, p.question, p.context, (p.images or [])[:3]):
+            for ev in assistant.chat(p.capture, p.conversation, p.question, p.context, (p.images or [])[:3], "en" if p.lang == "en" else "fr"):
                 yield "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
         except Exception as e:  # erreur inattendue : on la remonte proprement au navigateur
             yield "data: " + json.dumps(dict(type="error", error=str(e)), ensure_ascii=False) + "\n\n"

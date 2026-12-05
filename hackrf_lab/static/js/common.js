@@ -35,15 +35,16 @@ function fmtHz(hz, dec) {
   if (a >= 1e3) return (hz / 1e3).toFixed(dec ?? 2) + " kHz";
   return hz.toFixed(dec ?? 0) + " Hz";
 }
-// nombre à la française (virgule décimale) ; d : nombre de décimales (sinon tel quel)
-function frNum(v, d) { return (d == null ? String(v) : Number(v).toFixed(d)).replace(".", ","); }
+// nombre avec le séparateur décimal de la langue (virgule en français) ; d : nombre de décimales (sinon tel quel)
+function frNum(v, d) { return (d == null ? String(v) : Number(v).toFixed(d)).replace(".", I18N.dec); }
 function fmtDur(s) {
   if (s < 1e-3) return (s * 1e6).toFixed(0) + " µs";
   if (s < 1) return (s * 1e3).toFixed(1) + " ms";
   return s.toFixed(2) + " s";
 }
 function fmtBytes(b) {
-  return b > 1e9 ? (b / 1e9).toFixed(2) + " Go" : b > 1e6 ? (b / 1e6).toFixed(1) + " Mo" : (b / 1e3).toFixed(0) + " ko";
+  const [g, m, k] = I18N.lang === "en" ? [" GB", " MB", " kB"] : [" Go", " Mo", " ko"];
+  return b > 1e9 ? (b / 1e9).toFixed(2) + g : b > 1e6 ? (b / 1e6).toFixed(1) + m : (b / 1e3).toFixed(0) + k;
 }
 function debounce(fn, ms) {
   let t;

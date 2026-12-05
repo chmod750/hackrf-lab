@@ -64,7 +64,12 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 
 ## Guide de l'interface
 
-> Captures d'écran du 05/12/2026. Les onglets Live et Balayage présentent une réception réelle dans la bande Wi-Fi de 2,4 GHz, et l'inventaire un vrai relevé (sans la liste des émetteurs, qui situerait le lieu). L'onglet Captures présente des signaux synthétiques : les démonstrations fournies avec le projet et des trames LoRaWAN, ADS-B (messages de référence), Delta Dore X3D et 4G (réseau de test 001-01) générées par les modulateurs des tests. L'onglet Antennes relais présente des recherches réelles rendues anonymes (identifiants PCI, TAC, ECI et NCI remplacés), des balises 2G synthétiques et une station de test ajoutée pour illustrer la vigie : de vrais identifiants localiseraient le lieu de réception.
+> Captures d'écran du 05/12/2026 :
+> - **réception réelle** : onglets Live et Balayage (bande Wi-Fi de 2,4 GHz) et inventaire (sans la liste des émetteurs, qui situerait le lieu) ;
+> - **données anonymisées** : onglet Antennes relais, tiré de vraies recherches dont les identifiants (PCI, TAC, ECI, NCI) sont remplacés, avec des balises 2G synthétiques et une station de test ajoutée pour illustrer la vigie ; de vrais identifiants localiseraient le lieu de réception ;
+> - **signaux synthétiques** : onglet Captures, avec les démonstrations fournies avec le projet et des trames LoRaWAN, ADS-B (messages de référence), Delta Dore X3D et 4G (réseau de test 001-01) générées par les modulateurs des tests.
+
+**Langue.** Le menu **FR / EN** en haut à droite passe toute l'interface en anglais : libellés, messages du serveur (vigie, détail des trames, analyses), guide Apprendre et réponses de l'assistant. Le choix est gardé dans le navigateur.
 
 **Disposition.** En haut : les cinq onglets et, à droite, un indicateur d'état du HackRF (« HackRF inactif », « Réception en cours », « Balayage en cours »). À gauche : le panneau de réglages de l'onglet, que l'on peut élargir en faisant glisser son bord ou replier avec **‹**. À droite : les graphiques et les résultats. Le survol d'un graphique affiche la valeur pointée.
 
@@ -91,15 +96,21 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 
 ### Antennes relais : identification des antennes 2G, 4G et 5G environnantes
 
-**Recherche.** Cocher les bandes (700, 800, 900, 1800, 2100, 2600 MHz, et 3,5 GHz pour la 5G), indiquer le montage d'antenne utilisé (📡, en haut à droite), puis lancer **▶ Chercher**. L'outil capture chaque bande par tranches de 20 MHz (12 MHz en 5G) pour y détecter les cellules, puis effectue une capture centrée sur chaque porteuse afin de lire ses messages. Le gain VGA s'ajuste automatiquement. Une recherche complète dure 1 min 40 à 2 min (dont 25 à 40 s pour la 5G) : les captures sont décodées sur plusieurs cœurs, en priorité basse, pendant que le HackRF capture les suivantes ; elle est plus longue si le processeur est occupé par d'autres calculs. Les recherches sont enregistrées ; la liste **Comparer avec** permet de comparer deux recherches cellule par cellule (antenne A / B, emplacement).
+**Recherche.** Cocher les bandes (700, 800, 900, 1800, 2100, 2600 MHz, et 3,5 GHz pour la 5G), indiquer le montage d'antenne utilisé (📡, en haut à droite), puis lancer **▶ Chercher**. L'outil capture chaque bande par tranches de 20 MHz (12 MHz en 5G) pour y détecter les cellules, puis effectue une capture centrée sur chaque porteuse afin de lire ses messages. Le gain VGA s'ajuste automatiquement. Une recherche complète dure 1 min 40 à 2 min (dont 25 à 40 s pour la 5G) : les captures sont décodées sur plusieurs cœurs, en priorité basse, pendant que le HackRF capture les suivantes ; elle est plus longue si le processeur est occupé par d'autres calculs. Les recherches sont enregistrées. Dans le panneau de gauche, les bandes, la note et le bouton **Chercher** viennent en premier ; gains, durée des captures et options de lecture sont rangés sous **Réglages avancés**.
 
-![Comparaison de deux recherches, bande par bande](docs/img/cells-compare.webp)
-
-**Vue d'ensemble.** En tête des résultats, la carte 🪪 **Vue d'ensemble** réunit toutes les cellules, 2G, 4G et 5G, dans un même tableau : opérateur, identifiant radio (BSIC ou PCI), zone (LAC ou TAC), identité de la cellule, RSB, écart d'horloge, charge (4G) et verdict de la vigie. Les sections suivantes (balises 2G, 5G, puis le tableau 4G détaillé, replié par défaut) en donnent le détail. Dans le panneau de gauche, les bandes, la note et le bouton **Chercher** viennent en premier ; gains, durée des captures et options de lecture sont rangés sous **Réglages avancés**.
+**Vue d'ensemble.** En tête des résultats, la carte 🪪 **Vue d'ensemble** réunit toutes les cellules, 2G, 4G et 5G, dans un même tableau : opérateur, identifiant radio (BSIC ou PCI), zone (LAC ou TAC), identité de la cellule, RSB, écart d'horloge, charge (4G) et verdict de la vigie. Les sections suivantes en donnent le détail : balises 2G, 5G, puis tableau 4G (replié par défaut).
 
 ![Vigie, cartes par opérateur et vue d'ensemble d'une recherche (données anonymisées : une station de test 001-01 y est signalée)](docs/img/cells-overview.webp)
 
-**Informations lues pour chaque cellule 4G** (diffusées par l'antenne à tous les téléphones) :
+**Opérateurs et porteuses annoncées.** Les cartes en tête des résultats résument chaque opérateur (cellules, porteuses, PLMN) ; un clic sur une carte, ou le menu **Opérateur**, filtre l'ensemble de la page. La section « 📣 Ce que le réseau annonce » liste les porteuses 4G déclarées par chaque opérateur (✓ reçue, ✗ non trouvée) et indique s'il annonce la 5G, la 3G ou la 2G. Avec l'option « Chercher ensuite les porteuses annoncées » (activée par défaut), chaque porteuse annoncée mais non trouvée fait l'objet d'une nouvelle capture d'une seconde, avec une détection plus sensible. Une porteuse toujours absente n'est généralement pas émise localement : un opérateur annonce souvent la même liste sur toute une région.
+
+![Ce que le réseau annonce : porteuses déclarées par opérateur (✓ reçue, ✗ non trouvée)](docs/img/cells-annonce.webp)
+
+**Détail 2G.** Dans les bandes 900 et 1800 MHz, les **balises GSM** (2G) sont repérées puis lues sur une capture de 2 s : synchronisation (BSIC, numéro de trame), messages système SI1 à SI4 (**opérateur**, zone **LAC**, identité de cellule, voisines, paramètres de resélection, restrictions d'accès) et appels de recherche (comptés).
+
+![Balises 2G : opérateur, LAC, cellule, BSIC, resélection et paging (balises synthétiques)](docs/img/cells-2g.webp)
+
+**Détail 4G.** Le tableau 4G est trié par fréquence ; le bouton 🔍 affiche le détail d'une cellule (messages décodés, horloge de l'émetteur, sous-porteuse centrale, signature logicielle, charge, paging). Informations lues pour chaque cellule (diffusées par l'antenne à tous les téléphones) :
 - **synchronisation** (PSS/SSS) : identifiant physique **PCI** ;
 - **MIB** : largeur de la porteuse (1,4 à 20 MHz), nombre d'antennes (1, 2 ou 4) ;
 - **SIB1** : **opérateur** (**PLMN** = **MCC**, indicatif du pays, + **MNC**, numéro du réseau, par exemple 208-15 ; une antenne partagée en annonce plusieurs), zone **TAC**, identité de la cellule (**ECI** = numéro de station × 256 + numéro de secteur), bande ;
@@ -107,36 +118,38 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 - **appels de recherche** (paging) : comptés, jamais identifiés ;
 - **charge** : part des blocs de ressources (RB) du canal de données qui portent du signal, sur 200 ms, avec la pointe et la taille moyenne de la zone de contrôle (CFI). Mesurée sur l'énergie seulement, sans rien décoder ni distinguer aucun téléphone, quand une capture contient toute la porteuse. Les cellules voisines du même opérateur, sur la même fréquence, ajoutent leur énergie : la valeur est un majorant, marqué « ≤ » quand le signal est faible (RSB < 6 dB).
 
-**2G.** Dans les bandes 900 et 1800 MHz, les **balises GSM** (2G) sont repérées puis lues sur une capture de 2 s : synchronisation (BSIC, numéro de trame), messages système SI1 à SI4 (**opérateur**, zone **LAC**, identité de cellule, voisines, paramètres de resélection, restrictions d'accès) et appels de recherche (comptés).
+![Tableau 4G détaillé : PCI, antennes, opérateur, TAC, station, signal, charge, SIB lus (données anonymisées)](docs/img/cells-4g.webp)
 
-![Balises 2G : opérateur, LAC, cellule, BSIC, resélection et paging (balises synthétiques)](docs/img/cells-2g.webp)
+**Détail 5G** (3,5 GHz, n78 ; toute la bande est capturée par tranches de 12 MHz) :
+- **blocs de synchronisation** (SSB) : identifiant physique **PCI**, faisceaux émis, période, et **horloge** de la station ;
+- **MIB** : numéro de trame, cellule interdite ou non ;
+- **SIB1** : **opérateur** (PLMN), zone **TAC**, identité de la cellule (**NCI**), étendue de la porteuse, trame TDD, puissance des SSB, seuil d'accès, SIB annoncés. Ses répétitions sont additionnées, ce qui le rend lisible même sous le bruit ;
+- **SIB2 à 5** : priorités de resélection, autres porteuses 5G, porteuses 4G annoncées ;
+- **activité** : **charge** (en vue partielle : seule la largeur captée, environ 17 MHz, est vue) et **appels de recherche** (comptés, jamais identifiés ; en 5G NSA, les téléphones sont appelés par la 4G, seuls ceux en 5G autonome le sont ici).
 
-**Informations lues pour chaque cellule 5G** (3,5 GHz, n78 ; toute la bande est capturée par tranches de 12 MHz) :
-- **blocs de synchronisation** (SSB) : identifiant physique **PCI**, faisceaux émis, période, et **horloge** de la station (fréquence mesurée sur ses SSB) ;
-- **MIB** : numéro de trame, configuration du CORESET#0 (où chercher le SIB1), cellule interdite ou non ;
-- **SIB1 5G**, lu sur une capture de 0,36 s centrée sur le CORESET#0 ; ses répétitions (environ toutes les 20 ms) sont additionnées jusqu'à obtenir un message valide, ce qui le rend lisible même sous le bruit : **opérateur** (PLMN), zone **TAC**, identité de la cellule (**NCI**), étendue de la porteuse, trame TDD, puissance des SSB, seuil d'accès, SIB annoncés ;
-- **SIB2 à 5**, lus dans leur fenêtre de diffusion, avec une seconde capture (1,4 s au plus) si cette fenêtre tombe après la première, y compris quand leur espace de recherche est dans un CORESET propre plutôt que le CORESET#0 (le paging, lui, n'est lu que dans le CORESET#0) : priorités de resélection, autres porteuses 5G, porteuses 4G annoncées ;
-- **activité**, sur la même capture : **charge** (part des blocs de ressources occupés dans les créneaux descendants, en vue partielle : seule la largeur captée, environ 17 MHz, est vue ; plancher de bruit pris dans les créneaux montants) et **appels de recherche** (paging : messages et appels comptés aux occasions annoncées dans le SIB1, jamais identifiés ; en 5G NSA, les téléphones sont appelés par la 4G, seuls ceux en 5G autonome le sont ici). La trame TDD complète (premier et second motif, période jusqu'à 20 ms) classe les créneaux : une occasion de paging qui touche un symbole montant est écartée (TS 38.304).
+La lecture est détaillée dans [Méthodes de mesure](#méthodes-de-mesure).
 
 Si le SIB1 reste illisible, l'opérateur est déduit du bloc de fréquences que l'Arcep lui a attribué (SFR 3490–3570, Bouygues Telecom 3570–3640, Free 3640–3710, Orange 3710–3800 MHz). Quand plusieurs cellules synchronisées se superposent sans qu'aucune ne domine, seule la présence du signal est indiquée. Le balayage de puissance (« blocs occupés ») est affiché à titre indicatif : la nuit, une cellule peu chargée n'y apparaît pas forcément alors que ses SSB restent lisibles.
 
 ![Section 5G : SIB1, SIB2 à 5, activité et horloge de chaque cellule (données anonymisées)](docs/img/cells-5g.webp)
 
-Le tableau 4G est trié par fréquence ; le bouton 🔍 affiche le détail d'une cellule (messages décodés, horloge de l'émetteur, sous-porteuse centrale, signature logicielle, charge, paging).
-
-![Tableau 4G détaillé : PCI, antennes, opérateur, TAC, station, signal, charge, SIB lus (données anonymisées)](docs/img/cells-4g.webp)
-
-**Synthèse par opérateur et recherche ciblée.** Les cartes en tête des résultats résument chaque opérateur (cellules, porteuses, PLMN) ; un clic sur une carte, ou le menu **Opérateur**, filtre l'ensemble de la page. La section « 📣 Ce que le réseau annonce » liste les porteuses 4G déclarées par chaque opérateur (✓ reçue, ✗ non trouvée) et indique s'il annonce la 5G, la 3G ou la 2G. Avec l'option « Chercher ensuite les porteuses annoncées » (activée par défaut), chaque porteuse annoncée mais non trouvée fait l'objet d'une nouvelle capture d'une seconde, avec une détection plus sensible. Une porteuse toujours absente n'est généralement pas émise localement : un opérateur annonce souvent la même liste sur toute une région.
-
-![Ce que le réseau annonce : porteuses déclarées par opérateur (✓ reçue, ✗ non trouvée)](docs/img/cells-annonce.webp)
-
 **Horloge du HackRF.** Les stations de base sont synchronisées par GPS : leur écart de fréquence apparent mesure l'**erreur d'horloge du HackRF** (en ppm) et sa dérive au cours de la recherche (indicateur en tête des résultats). Cette valeur est enregistrée comme **calibration** (`captures/calibration.json`) ; l'onglet Live l'utilise pour corriger l'accord (option « Corriger l'horloge du HackRF ») et l'analyse LTE des captures en tient compte. Le même décodeur 4G est utilisé dans l'analyse des captures (mode **LTE / 4G**, ou **Auto** dans une bande 4G).
 
-**Vigie et veille.** La **vigie** (🛡️, en tête des résultats) examine chaque recherche afin de relever les indices de fausse antenne relais (« IMSI catcher ») ; chaque indice est expliqué et classé fort, moyen, faible ou informatif (deux indices moyens équivalent à un indice fort). Dans le tableau, 🛡️ signale les cellules concernées, 👯 un PCI en double et 👻 un fantôme du récepteur (artefact du HackRF, écarté). Certains contrôles s'appuient sur les recherches précédentes, d'autres non ; le détail figure dans la section [IMSI catchers : ce qui est détecté, ce qui ne l'est pas](#imsi-catchers--ce-qui-est-détecté-ce-qui-ne-lest-pas). La **veille** (carte 🛡️ Veille du panneau de gauche) relance la recherche toutes les 5 minutes à 1 heure. Son journal s'ouvre sur deux graphiques : nombre de cellules à chaque tour (avec les tours où la vigie a relevé des indices), puis charge 4G moyenne de chaque opérateur (détail par cellule au survol). Il consigne à chaque tour le verdict, les indices et le nombre de cellules apparues ou disparues (liste au survol ; un clic ouvre la recherche correspondante) ; une alerte, accompagnée d'une notification du navigateur si celle-ci est autorisée, est émise dès un indice moyen ou fort. Le journal et la carte 📋 **Ce qui a changé** sont regroupés sous les résultats de la recherche, dans une section repliée dont le titre résume la veille (nombre de tours, alertes). **Ce qui a changé** résume une période (1 h, 6 h, 24 h ou 7 jours) par rapport à la précédente, à partir de toutes les recherches enregistrées : cellules 2G, 4G et 5G nouvelles et régulières, disparues, ou intermittentes (pour chacune, le nombre de recherches où elle a été vue sur celles qui exploraient sa bande : une cellule lointaine vue une fois sur trois n'est pas « nouvelle »), signes de la vigie (persistants ou isolés) et charge 4G moyenne par opérateur. La veille n'utilise jamais le HackRF pendant une session Live ou un balayage : le tour est reporté, ou interrompu si une session Live démarre. Chaque tour est enregistré dans `captures/cells/` (environ 0,2 Mo) ; la veille fonctionne tant que le serveur est actif.
+**Comparaison de deux recherches.** La liste **Comparer avec** (panneau de gauche) compare la recherche affichée à une autre, bande par bande : écart moyen de RSB, cellules vues d'un seul côté, SIB1 lus de part et d'autre, et détail par cellule. Elle sert à comparer deux antennes ou deux emplacements.
 
-![Ce qui a changé : cellules intermittentes, signes de la vigie et charge (données anonymisées)](docs/img/veille.webp)
+![Comparaison de deux recherches, bande par bande](docs/img/cells-compare.webp)
+
+**Vigie.** La **vigie** (🛡️, en tête des résultats) examine chaque recherche afin de relever les indices de fausse antenne relais (« IMSI catcher ») ; chaque indice est expliqué et classé fort, moyen, faible ou informatif (deux indices moyens équivalent à un indice fort). Dans le tableau, 🛡️ signale les cellules concernées, 👯 un PCI en double et 👻 un fantôme du récepteur (artefact du HackRF, écarté). Certains contrôles s'appuient sur les recherches précédentes, d'autres non ; le détail figure dans la section [IMSI catchers : ce qui est détecté, ce qui ne l'est pas](#imsi-catchers--ce-qui-est-détecté-ce-qui-ne-lest-pas).
+
+**Veille.** La **veille** (carte 🛡️ Veille du panneau de gauche) relance la recherche toutes les 5 minutes à 1 heure. Elle n'utilise jamais le HackRF pendant une session Live ou un balayage : le tour est reporté, ou interrompu si une session Live démarre. Chaque tour est enregistré dans `captures/cells/` (environ 0,2 Mo) ; la veille fonctionne tant que le serveur est actif. Le journal et la carte 📋 **Ce qui a changé** sont regroupés sous les résultats de la recherche, dans une section repliée dont le titre résume la veille (nombre de tours, alertes).
+
+**Journal de la veille.** Il s'ouvre sur deux graphiques : nombre de cellules à chaque tour (avec les tours où la vigie a relevé des indices), puis charge 4G moyenne de chaque opérateur (détail par cellule au survol). Il consigne à chaque tour le verdict, les indices et le nombre de cellules apparues ou disparues (liste au survol ; un clic ouvre la recherche correspondante) ; une alerte, accompagnée d'une notification du navigateur si celle-ci est autorisée, est émise dès un indice moyen ou fort.
 
 ![Journal de la veille : cellules et verdicts de la vigie à chaque tour, charge 4G par opérateur (données anonymisées)](docs/img/veille-journal.webp)
+
+**Ce qui a changé.** La carte 📋 **Ce qui a changé** résume une période (1 h, 6 h, 24 h ou 7 jours) par rapport à la précédente, à partir de toutes les recherches enregistrées : cellules 2G, 4G et 5G nouvelles et régulières, disparues, ou intermittentes (pour chacune, le nombre de recherches où elle a été vue sur celles qui exploraient sa bande : une cellule lointaine vue une fois sur trois n'est pas « nouvelle »), signes de la vigie (persistants ou isolés) et charge 4G moyenne par opérateur.
+
+![Ce qui a changé : cellules intermittentes, signes de la vigie et charge (données anonymisées)](docs/img/veille.webp)
 
 > ⚠️ Le TAC et l'ECI (en 2G : le LAC et l'identité de cellule ; en 5G : le TAC et le NCI) permettent de localiser précisément les antennes sur les cartes publiques, et donc approximativement le lieu de réception : ces résultats ne doivent pas être publiés. Pour la même raison, l'assistant Claude ne reçoit ni le PCI, ni le TAC, ni l'ECI.
 
@@ -162,17 +175,21 @@ Les résultats comprennent :
 - la **constellation I/Q** et le **spectre du canal extrait** ;
 - les **paquets décodés**, en PWM et en NRZ, en hexadécimal et en bits. **×5** indique 5 répétitions identiques, soit le code de la télécommande.
 
+En mode **LTE / 4G**, une capture d'antenne relais est lue jusqu'au SIB1 (opérateur, zone, identité), avec le même décodeur que l'onglet Antennes relais et la correction d'horloge du HackRF.
+
+![Mode LTE / 4G sur une capture : cellule de test 001-01 lue jusqu'au SIB1](docs/img/analyse-lte.webp)
+
 **4. Détail champ par champ.** Pour les trames LoRa / LoRaWAN, Zigbee, ADS-B et Delta Dore, le bouton 🔍 affiche le décodage détaillé : une bande d'octets colorée selon le niveau de certitude (**norme**, **déduit**, **hypothèse**, **inconnu**, **chiffré**), suivie d'un tableau (position, octets bruts, champ, valeur, explication). Le survol de la bande surligne la ligne correspondante.
 
 ![Trame LoRaWAN (synthétique) détaillée champ par champ](docs/img/lora-detail.webp)
 
 ![Démo Zigbee : trames 802.15.4 décodées, une trame détaillée](docs/img/zigbee.webp)
 
-![ADS-B : avions identifiés (messages de référence), indicatif, altitude, vitesse, position](docs/img/adsb.webp)
-
-![Mode LTE / 4G sur une capture : cellule de test 001-01 lue jusqu'au SIB1](docs/img/analyse-lte.webp)
-
 En Zigbee, le tableau indique le canal, le FCS (✓ = trame intacte), le type, le PAN et les adresses ; 🔒 signale une charge chiffrée. Si la clé du réseau est renseignée dans `.env` (voir [Déchiffrement d'un réseau Zigbee](#déchiffrement-dun-réseau-zigbee)), la trame est déchiffrée (🔓). La capture doit être réalisée à 8 MHz ou plus ; sans sélection, tous les canaux de la bande sont analysés.
+
+En ADS-B, chaque avion occupe une ligne : adresse OACI, indicatif, squawk, altitude, vitesse, route, vitesse verticale, position, nombre de messages et signal ; une carte trace les positions des avions qui en ont émis au moins deux.
+
+![ADS-B : avions identifiés (messages de référence), indicatif, altitude, vitesse, position](docs/img/adsb.webp)
 
 **5. Repères : corrélation entre actions et trames.**
 
@@ -186,13 +203,13 @@ Une sélection tracée sur la durée d'une action renseigne le **début** et la 
 
 Choisir un **protocole** (profil **Delta Dore X3D** prédéfini, ou **Personnalisé** : fréquence, débit, mot de synchronisation, longueur), puis **🧩 Comparer**. Les trames sont alignées et regroupées par émetteur et par type (pastilles de couleur) ; les octets variables sont surlignés, le **CRC** est vérifié (✓ / ✗) et le **compteur** décodé. Les erreurs de réception sont corrigées par vote entre répétitions (« ×5 »). Les trames comprises dans un repère portent le nom de l'action. Une chronologie présente une ligne par salve ; en mode personnalisé, le CRC est localisé automatiquement.
 
-**7. Assistant Claude** (bas de page, si une clé API est configurée) : il répond en français aux questions portant sur la capture ouverte. Il dispose du spectrogramme, de la sélection et de la dernière analyse, et peut lancer lui-même des analyses ; « Afficher dans l'outil » reproduit son analyse dans l'interface.
+**7. Assistant Claude** (bas de page, si une clé API est configurée) : il répond, dans la langue de l'interface, aux questions portant sur la capture ouverte. Il dispose du spectrogramme, de la sélection et de la dernière analyse, et peut lancer lui-même des analyses ; « Afficher dans l'outil » reproduit son analyse dans l'interface.
 
 ### Apprendre
 
 ![Onglet Apprendre](docs/img/apprendre.webp)
 
-Guide pédagogique en français, en 13 sections : échantillons I/Q, gains, lecture d'un spectre et d'une cascade, modulations, travaux pratiques (télécommande 433 MHz, protocole Delta Dore X3D, avions ADS-B, antennes relais 2G, 4G et 5G), utilisation du PortaPack sur le terrain, pièges de mesure, inventaire, cadre légal.
+Guide pédagogique en français ou en anglais selon la langue de l'interface, en 13 sections : échantillons I/Q, gains, lecture d'un spectre et d'une cascade, modulations, travaux pratiques (télécommande 433 MHz, protocole Delta Dore X3D, avions ADS-B, antennes relais 2G, 4G et 5G), utilisation du PortaPack sur le terrain, pièges de mesure, inventaire, cadre légal.
 
 ## IMSI catchers : ce qui est détecté, ce qui ne l'est pas
 
@@ -252,7 +269,7 @@ Un « IMSI catcher » (fausse antenne relais) se présente comme une antenne d'o
 - **Paging** : lu pendant ≈ 1 s aux occasions annoncées dans le SIB2 ; seuls des comptes sont gardés.
 - **Charge 4G** : puissance de chaque RB (hors CRS, après la zone de contrôle), sous-trame par sous-trame. Chaque RB est jugé par rapport à lui-même, car le canal et le filtre du HackRF font varier le niveau d'un facteur 10 d'un bout à l'autre de la porteuse. Son plancher est le 10e centile de sa puissance (plafonné à 3 fois le bruit estimé sur le CRS). Il est occupé s'il dépasse ce plancher d'un quart de la puissance du CRS local. Les RB trop faibles et les RB centraux des sous-trames de synchronisation sont exclus.
 - **PCI en double** : corrélation du signal de synchronisation cumulée sur 5 ms, recherche d'un second pic hors ±62 µs, confirmé par le SSS.
-- **5G** : l'émetteur remet la phase à zéro au début de chaque symbole OFDM (TS 38.211 § 5.4) ; vue du récepteur, la phase tourne d'un symbole à l'autre (jusqu'à 180°), ce qui est compensé avant toute mesure. Le SIB1 est relu avec le repère de temps du SSB (trame, demi-trame, faisceau) et l'erreur d'horloge du HackRF. Les SIB2 à 5 sont cherchés dans la fenêtre que le SIB1 leur attribue (période et longueur), dans l'espace de recherche des SI ; leurs signaux de référence se repèrent depuis le point A de la porteuse, et non depuis le CORESET#0 comme pour le SIB1 (TS 38.211 § 7.4.1.1.2). L'horloge d'une cellule 5G est la médiane des fréquences mesurées sur ses SSB ; d'une capture à l'autre, elle varie de ±0,03 à 0,06 ppm sur de vraies cellules, d'où un seuil de 0,2 ppm. Au-dessus de 2,74 GHz, le HackRF ajoute des raies étroites (jusqu'à +35 dB) sur une grille de 625 kHz ; tombées dans le SSB, elles faussaient cette mesure de 0,17 ppm pour certains centres de capture : elles sont retirées avant l'analyse (porteuses pures, soustraites sans toucher au reste du signal). La dérive du HackRF est remesurée sur une cellule 4G après la passe 5G, pour encadrer les mesures 5G au lieu de les extrapoler. Une mesure sur moins de 3 SSB reste indicative (≈ dans la vue d'ensemble) et n'est pas un indice pour la vigie.
+- **5G** : l'émetteur remet la phase à zéro au début de chaque symbole OFDM (TS 38.211 § 5.4) ; vue du récepteur, la phase tourne d'un symbole à l'autre (jusqu'à 180°), ce qui est compensé avant toute mesure. Le SIB1 est relu avec le repère de temps du SSB (trame, demi-trame, faisceau) et l'erreur d'horloge du HackRF. Le SIB1 est lu sur une capture de 0,36 s centrée sur le CORESET#0 (indiqué par le MIB) ; ses répétitions, environ toutes les 20 ms, sont additionnées jusqu'à obtenir un message valide. Les SIB2 à 5 sont cherchés dans la fenêtre que le SIB1 leur attribue (période et longueur), dans l'espace de recherche des SI, y compris quand il est dans un CORESET propre plutôt que le CORESET#0 ; une seconde capture (1,4 s au plus) est faite si cette fenêtre tombe après la première ; leurs signaux de référence se repèrent depuis le point A de la porteuse, et non depuis le CORESET#0 comme pour le SIB1 (TS 38.211 § 7.4.1.1.2). La charge 5G compte les blocs de ressources occupés dans les créneaux descendants, avec un plancher de bruit pris dans les créneaux montants. Le paging 5G n'est lu que dans le CORESET#0, aux occasions annoncées dans le SIB1 ; la trame TDD complète (premier et second motif, période jusqu'à 20 ms) classe les créneaux, et une occasion qui touche un symbole montant est écartée (TS 38.304). L'horloge d'une cellule 5G est la médiane des fréquences mesurées sur ses SSB ; d'une capture à l'autre, elle varie de ±0,03 à 0,06 ppm sur de vraies cellules, d'où un seuil de 0,2 ppm. Au-dessus de 2,74 GHz, le HackRF ajoute des raies étroites (jusqu'à +35 dB) sur une grille de 625 kHz ; tombées dans le SSB, elles faussaient cette mesure de 0,17 ppm pour certains centres de capture : elles sont retirées avant l'analyse (porteuses pures, soustraites sans toucher au reste du signal). La dérive du HackRF est remesurée sur une cellule 4G après la passe 5G, pour encadrer les mesures 5G au lieu de les extrapoler. Une mesure sur moins de 3 SSB reste indicative (≈ dans la vue d'ensemble) et n'est pas un indice pour la vigie.
 - **Balises GSM** : ton FCCH à +67,7 kHz au rythme exact de la multitrame ; leur horloge est mesurée salve par salve (précision ±0,02 à 0,07 ppm) ; démodulation GMSK avec égaliseur (MLSE), décodage des blocs (code convolutif, entrelacement, code de Fire), listes de fréquences des voisines.
 
 ### Fausses alertes connues et écartées
@@ -293,7 +310,7 @@ La clé reste sur la machine locale : elle n'est ni transmise à l'assistant Cla
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # une seule fois
-.venv/bin/python -m pytest                      # 185 tests, environ 3 min, sans HackRF
+.venv/bin/python -m pytest                      # 205 tests, environ 3 min, sans HackRF
 .venv/bin/python -m hackrf_lab.reference enregistrer   # facultatif : captures réelles de référence (HackRF requis)
 ```
 

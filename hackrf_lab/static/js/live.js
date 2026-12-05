@@ -118,9 +118,9 @@ const Live = {
     $("#lv-ppm").disabled = !has;
     $("#lv-ppm").checked = has && c.apply;
     $("#lv-ppm-v").textContent = has ? `(${c.ppm > 0 ? "+" : ""}${c.ppm.toFixed(2)} ppm)` : "";
-    const when = has ? new Date(c.measured_at * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "";
+    const when = has ? new Date(c.measured_at * 1000).toLocaleString(I18N.locale, { dateStyle: "short", timeStyle: "short" }) : "";
     $("#lv-ppm-hint").innerHTML = has
-      ? `Mesurée le ${when} sur ${c.n_cells} antennes relais (précises à 0,05 ppm). ${c.apply ? `À ${(this.p.freq / 1e6).toFixed(1)} MHz, l'oscillateur est décalé de ${(this.p.freq * c.ppm * 1e-9).toFixed(2).replace(".", ",")} kHz pour que la fréquence affichée soit exacte.` : "Correction désactivée : les fréquences affichées sont décalées d'autant."}`
+      ? `Mesurée le ${when} sur ${c.n_cells} antennes relais (précises à 0,05 ppm). ${c.apply ? `À ${(this.p.freq / 1e6).toFixed(1)} MHz, l'oscillateur est décalé de ${(this.p.freq * c.ppm * 1e-9).toFixed(2).replace(".", I18N.dec)} kHz pour que la fréquence affichée soit exacte.` : "Correction désactivée : les fréquences affichées sont décalées d'autant."}`
       : "Pas encore mesurée : lance une recherche dans l'onglet 📶 Antennes relais (elle mesure l'erreur d'horloge sur les stations).";
   },
   async setCalib(on) { this.showCalib(await api("/api/calibration", { method: "POST", body: { apply: on } })); },

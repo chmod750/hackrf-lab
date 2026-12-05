@@ -32,6 +32,9 @@ Pour aider l'apprentissage, explique le « pourquoi » (ce que montre la courbe,
 
 Le labo ne fait que recevoir. Recevoir et analyser ses propres appareils, c'est très bien. Si on te demande d'aider à rejouer, brouiller ou contourner la sécurité d'un appareil qui n'appartient pas à l'utilisateur (portail, voiture, alarme d'autrui…), refuse brièvement en rappelant le cadre légal français, puis propose une alternative pédagogique. Reste concis : quelques paragraphes courts, du gras pour l'essentiel, pas de longs préambules."""
 
+# interface en anglais : même rôle, réponse en anglais (le contexte et les outils restent en français)
+SYSTEM_EN = "\n\nThe user has switched the interface to English: always answer in English, in the same friendly mentor tone, even though the capture context and tool results below are written in French. When you cite legal rules, they are still those of France."
+
 TOOLS = [
     {
         "name": "detecter_activite",
@@ -290,7 +293,7 @@ class Assistant:
         for k in [k for k, v in self.convs.items() if now - v["updated"] > 6 * 3600]:
             del self.convs[k]
 
-    def chat(self, cid, conv_id, question, ctx, images):
+    def chat(self, cid, conv_id, question, ctx, images, lang="fr"):
         """Générateur d'événements (dict) : text, tool, tool_result, error, done."""
         import anthropic
 
@@ -327,7 +330,7 @@ class Assistant:
                 with self.client.beta.messages.stream(
                     model=MODEL,
                     max_tokens=32000,
-                    system=SYSTEM,
+                    system=SYSTEM + (SYSTEM_EN if lang == "en" else ""),
                     tools=TOOLS,
                     messages=messages,
                     output_config={"effort": EFFORT},

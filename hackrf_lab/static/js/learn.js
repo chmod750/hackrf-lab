@@ -1,5 +1,5 @@
 "use strict";
-$("#learn").innerHTML = `
+const LEARN_FR = `
 <h1>Apprendre la radio logicielle avec le HackRF</h1>
 <p>Ce labo te permet de <b>voir</b> les ondes radio, de les <b>écouter</b>, de les <b>enregistrer</b> et de les <b>décortiquer</b>.
 Voici l'essentiel pour bien démarrer.</p>
@@ -142,6 +142,9 @@ Pour émettre, fais-le seulement sur ton propre matériel, à très faible puiss
   <li><a href="https://hackrf.readthedocs.io" target="_blank" rel="noopener">Documentation HackRF</a> · <a href="https://github.com/portapack-mayhem/mayhem-firmware/wiki" target="_blank" rel="noopener">Wiki Mayhem</a></li>
 </ul>
 `;
+// en anglais : guide de learn-en.js, laissé tel quel par la traduction automatique de la page
+$("#learn").innerHTML = I18N.lang === "en" && window.LEARN_EN ? LEARN_EN : LEARN_FR;
+if (I18N.lang === "en") $("#learn").setAttribute("data-i18n-skip", "");
 
 // ------------------------------------------------------------------ démarrage
 Antennas.init();

@@ -27,7 +27,7 @@ const Cells = {
     $("#cl-all").onclick = () => { $$("#cl-bands input").forEach((c) => (c.checked = true)); this.updAnt(); };
     $("#cl-none").onclick = () => { $$("#cl-bands input").forEach((c) => (c.checked = false)); this.updAnt(); };
     for (const k of ["lna", "vga"]) $(`#cl-${k}`).oninput = (e) => ($(`#cl-${k}-v`).textContent = e.target.value + " dB");
-    $("#cl-sec").oninput = (e) => ($("#cl-sec-v").textContent = (+e.target.value).toFixed(2).replace(".", ",") + " s");
+    $("#cl-sec").oninput = (e) => ($("#cl-sec-v").textContent = (+e.target.value).toFixed(2).replace(".", I18N.dec) + " s");
     $("#cl-start").onclick = () => this.start();
     $("#cl-stop").onclick = () => this.stop();
     $("#cl-list").onchange = () => this.show($("#cl-list").value);
@@ -63,7 +63,7 @@ const Cells = {
     const bands = $$("#cl-bands input").filter((c) => c.checked).map((c) => c.dataset.band);
     if (!bands.length) return toast("Choisis au moins une bande.", true);
     const bad = this.updAnt();
-    if (bad.length && !confirm(`Le montage branché (${Antennas.setupLabel(Antennas.cur(), Antennas.fmFilter())}) est mal adapté à ${bad.join(", ")}. Chercher quand même ?`)) return;
+    if (bad.length && !confirm(L(`Le montage branché (${Antennas.setupLabel(Antennas.cur(), Antennas.fmFilter())}) est mal adapté à ${bad.join(", ")}. Chercher quand même ?`))) return;
     if (Sweep.running) await Sweep.stop();
     const body = { bands, lna: +$("#cl-lna").value, vga: +$("#cl-vga").value, amp: $("#cl-amp").checked,
       seconds: +$("#cl-sec").value, keep: $("#cl-keep").checked, note: $("#cl-note").value, si: $("#cl-si").checked, targeted: $("#cl-tgt").checked,
@@ -98,7 +98,7 @@ const Cells = {
     const list = await api("/api/cells").catch(() => []);
     const el = $("#cl-list"), keep = select || el.value;
     const opts = list.map((x) =>
-      `<option value="${x.id}">${new Date(x.created * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })} · ${x.n_cells} cellule(s)${x.antenna ? " · " + cellsEsc(x.antenna) : ""}${x.operators.length ? " · " + x.operators.map(cellsEsc).join(", ") : ""}${x.note ? " · " + cellsEsc(x.note) : ""}</option>`).join("");
+      `<option value="${x.id}">${new Date(x.created * 1000).toLocaleString(I18N.locale, { dateStyle: "short", timeStyle: "short" })} · ${x.n_cells} cellule(s)${x.antenna ? " · " + cellsEsc(x.antenna) : ""}${x.operators.length ? " · " + x.operators.map(cellsEsc).join(", ") : ""}${x.note ? " · " + cellsEsc(x.note) : ""}</option>`).join("");
     el.innerHTML = '<option value="">—</option>' + opts;
     const cmp = $("#cl-cmp"), keepCmp = cmp.value;
     cmp.innerHTML = '<option value="">—</option>' + opts;
@@ -114,7 +114,7 @@ const Cells = {
   },
   async del() {
     const id = $("#cl-list").value;
-    if (!id || !confirm("Supprimer cette recherche ?")) return;
+    if (!id || !confirm(L("Supprimer cette recherche ?"))) return;
     await api(`/api/cells/${id}`, { method: "DELETE" });
     this.cur = null;
     $("#cl-out").innerHTML = '<div class="hint">Recherche supprimée.</div>';
@@ -132,13 +132,13 @@ const Cells = {
     sel.value = this.opFilter;
     const F = this.opFilter, keep = (c) => !F || this.opOf(c) === F;
     const conf = d.cells.filter((c) => c.confirmed && keep(c)), unconf = d.cells.filter((c) => !c.confirmed && keep(c));
-    let h = `<h3>📶 Recherche du ${new Date(d.created * 1000).toLocaleString("fr-FR")}${d.note ? " — " + cellsEsc(d.note) : ""}</h3>
+    let h = `<h3>📶 Recherche du ${new Date(d.created * 1000).toLocaleString(I18N.locale)}${d.note ? " — " + cellsEsc(d.note) : ""}</h3>
       <span class="pill">${d.params.bands.join(" · ")}</span><span class="pill">${d.captures.length} capture(s) en ${d.duration_s} s</span>
       <span class="pill"><b>${conf.length} cellule(s)</b> confirmée(s)</span>
       ${d.ppm != null ? `<span class="pill" title="Écart mesuré entre la fréquence reçue et le raster exact (100 kHz) des antennes, précises à 0,05 ppm : c'est l'erreur d'horloge de ton HackRF.">horloge du HackRF : ${d.ppm > 0 ? "+" : ""}${frNum(d.ppm)} ppm${d.calibration_saved ? " · retenue comme correction" : ""}</span>` : ""}
       ${d.params.antenna ? `<span class="pill">📡 ${cellsEsc(d.params.antenna)}${d.params.rf_filter ? " + " + cellsEsc(d.params.rf_filter) : ""}</span>` : ""}
       ${d.stopped ? '<span class="pill warnc">arrêtée avant la fin</span>' : ""}
-      ${d.clock ? `<span class="pill" title="Horloge mesurée finement sur le CRS de chaque cellule (${d.clock.n} mesures) : la courbe commune est la dérive du HackRF ; les vraies stations de base s'en écartent de moins de 0,05 ppm.">dérive du HackRF ${String(d.clock.start_ppm).replace(".", ",")} → ${String(d.clock.end_ppm).replace(".", ",")} ppm en ${Math.round(d.clock.span_s)} s · dispersion ±${String(d.clock.scatter_ppm).replace(".", ",")} ppm</span>` : ""}`;
+      ${d.clock ? `<span class="pill" title="Horloge mesurée finement sur le CRS de chaque cellule (${d.clock.n} mesures) : la courbe commune est la dérive du HackRF ; les vraies stations de base s'en écartent de moins de 0,05 ppm.">dérive du HackRF ${String(d.clock.start_ppm).replace(".", I18N.dec)} → ${String(d.clock.end_ppm).replace(".", I18N.dec)} ppm en ${Math.round(d.clock.span_s)} s · dispersion ±${String(d.clock.scatter_ppm).replace(".", I18N.dec)} ppm</span>` : ""}`;
     if (F) h += `<span class="pill">filtre : <b>${cellsEsc(F)}</b> <button class="cl-op-clear" title="Retirer le filtre">✕</button></span>`;
     h += this.vigieHtml(d);
     if (d.comparison) h += this.compareHtml(d);
@@ -172,7 +172,7 @@ const Cells = {
     return ms.length ? ms.reduce((a, m) => (better(m, a) ? m : a)) : null;
   },
   loadHtml(c, full) {
-    const m = this.loadOf(c), fr = (v) => String(v).replace(".", ",");
+    const m = this.loadOf(c), fr = (v) => String(v).replace(".", I18N.dec);
     if (!m) return `<span class="hint" title="Non mesurée : aucune capture ne contenait toute la porteuse, ou signal trop faible">—</span>`;
     const weak = (m.snr_db ?? 99) < LOAD_WEAK_DB || m.foreign;
     const tip = `Part des blocs de ressources (RB) du canal de données qui portent du signal, sur ${m.subframes} sous-trames (${m.subframes} ms), ${m.rb_used} RB exploitables. Énergie seulement : aucun téléphone n'est distingué.`
@@ -184,7 +184,7 @@ const Cells = {
       : `${v}<br><span class="hint" style="white-space:nowrap">pointe ${fr(Math.round(m.peak_pct))} %</span>`;
   },
   overviewHtml(d, lte) {
-    const F = this.opFilter, fr = (v) => String(v).replace(".", ","), rows = [];
+    const F = this.opFilter, fr = (v) => String(v).replace(".", I18N.dec), rows = [];
     const glob = (d.vigie && d.vigie.global_findings) || [];
     const worst = (fs) => ["fort", "moyen", "faible"].find((lv) => fs.some((f) => f.level === lv));
     const vig = (fs) => { const w = worst(fs); return w ? `<span class="tag lv-${w}" title="${cellsEsc(fs.filter((f) => f.level !== "info").map((f) => f.text).join(" · "))}">🛡️ ${w}</span>` : ""; };
@@ -243,7 +243,7 @@ const Cells = {
     const nameB = cellsEsc(d.params.antenna || d.note || "cette recherche");
     const sg = (v) => v == null ? "—" : `<span class="${v > 1 ? "dpos" : v < -1 ? "dneg" : ""}">${v > 0 ? "+" : ""}${frNum(v)} dB</span>`;
     let h = `<div class="card" style="margin:10px 0;background:var(--panel2)"><h3>⚖️ Comparaison : <b>${nameB}</b> par rapport à <b>${nameA}</b>
-      <span class="hint">(${new Date(c.other_created * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })})</span></h3>
+      <span class="hint">(${new Date(c.other_created * 1000).toLocaleString(I18N.locale, { dateStyle: "short", timeStyle: "short" })})</span></h3>
       <table><thead><tr><th>Bande</th><th>Écart moyen de RSB</th><th>Cellules comparées</th><th>Vues seulement avec A</th><th>Vues seulement avec B</th><th>SIB1 lus A → B</th></tr></thead><tbody>`;
     for (const b of c.bands)
       h += `<tr><td>${cellsEsc(b.band)}</td><td>${sg(b.mean_delta_db)}</td><td class="num">${b.n}</td><td class="num">${b.only_a || ""}</td><td class="num">${b.only_b || ""}</td><td class="num">${b.sib1_a} → ${b.sib1_b}</td></tr>`;
@@ -257,7 +257,7 @@ const Cells = {
   // Tableau des cellules (onglet Antennes relais et analyse des captures)
   table(cells, opts = {}) {
     if (!cells.length) return '<p class="hint">Aucune cellule.</p>';
-    const fr = (v) => String(v).replace(".", ",");
+    const fr = (v) => String(v).replace(".", I18N.dec);
     let t = `<table class="lte" style="margin-top:8px"><thead><tr><th>Fréquence</th><th>Largeur</th><th>PCI</th><th title="Ports d'antenne (diversité d'émission)">Ant.</th>
       <th>Opérateur</th><th>TAC</th><th>Station (eNB) · secteur</th><th title="Puissance du signal de référence (dBFS) et rapport signal/bruit">Signal</th><th title="Part des blocs de ressources occupés (charge descendante)">Charge</th><th>SIB1</th><th></th></tr></thead><tbody>`;
     cells.forEach((c, i) => {
@@ -316,14 +316,14 @@ const Cells = {
       ["Autres SIB", sched || "—"],
       ["Réglages mesurés", `écart de fréquence ${frNum(c.cfo_hz)} Hz (${frNum(c.ppm)} ppm), qualité PSS ${c.pss_score}, SSS ${c.sss_conf}`],
       ["Horloge de l'émetteur", this.clockHtml(c)],
-      ["Centre de la porteuse", (c.dc || []).length ? (c.dc || []).map((m) => `${m.excess_db > 0 ? "+" : ""}${String(m.excess_db).replace(".", ",")} dB au-dessus du bruit (capture à ${(m.fc / 1e6).toFixed(1).replace(".", ",")} MHz)`).join(" · ")
+      ["Centre de la porteuse", (c.dc || []).length ? (c.dc || []).map((m) => `${m.excess_db > 0 ? "+" : ""}${String(m.excess_db).replace(".", I18N.dec)} dB au-dessus du bruit (capture à ${(m.fc / 1e6).toFixed(1).replace(".", I18N.dec)} MHz)`).join(" · ")
         + ` <span class="hint">— la norme laisse cette sous-porteuse vide ; une raie (≥ +8 dB) trahit la fuite d'oscillateur d'une radio logicielle</span>` : '<span class="hint">non mesuré (porteuse au centre ou au bord de toutes les captures)</span>'],
       ["Signature logicielle", (c.sig || []).length ? c.sig.map((x) => `${cellsEsc(x.name)} : ${x.same}/${x.n} réglages identiques`).join(" · ")
         + ' <span class="hint">— exemples fournis avec les stations de base logicielles ; un opérateur en partage peu (vraies cellules : 10 à 30 %)</span>' : '<span class="hint">SIB2 non lu</span>'],
-      ["Autre émetteur de même PCI", (c.pci_twins || []).length ? c.pci_twins.map((t) => `trames décalées de ${String(t.dt_us).replace(".", ",")} µs, ${String(t.rel_db).replace(".", ",")} dB`).join(" · ")
+      ["Autre émetteur de même PCI", (c.pci_twins || []).length ? c.pci_twins.map((t) => `trames décalées de ${String(t.dt_us).replace(".", I18N.dec)} µs, ${String(t.rel_db).replace(".", I18N.dec)} dB`).join(" · ")
         : '<span class="hint">aucun (recherché jusqu\'à −20 dB, hors ±62 µs de la cellule)</span>'],
       ["Charge", this.loadHtml(c, true)],
-      ["Appels de recherche", c.paging ? `${c.paging.records} appel(s) en ${String(c.paging.seconds).replace(".", ",")} s (${c.paging.s_tmsi} par identité temporaire, ${c.paging.imsi} par IMSI${c.paging.other ? ", " + c.paging.other + " autres" : ""})`
+      ["Appels de recherche", c.paging ? `${c.paging.records} appel(s) en ${String(c.paging.seconds).replace(".", I18N.dec)} s (${c.paging.s_tmsi} par identité temporaire, ${c.paging.imsi} par IMSI${c.paging.other ? ", " + c.paging.other + " autres" : ""})`
         + ` <span class="hint">— ${c.paging.occasions} occasions lues (nB ${cellsEsc(c.paging.nB)}, cycle ${c.paging.T} trames) ; aucune identité n'est gardée</span>` : '<span class="hint">non lus (SIB2 inconnu)</span>'],
       ["SIB1 brut (hex)", `<span class="bits">${cellsEsc(c.sib1_hex || "")}</span>`],
     ];
@@ -341,7 +341,7 @@ const Cells = {
   // Écart de l'horloge de la cellule à la dérive du HackRF (mesure fine sur le CRS)
   clockHtml(c) {
     if (c.clock_dev_ppm == null) return '<span class="hint">non mesurée (recherche antérieure, ou cellule trop faible)</span>';
-    const fr = (v, d) => (v > 0 ? "+" : "") + v.toFixed(d).replace(".", ",");
+    const fr = (v, d) => (v > 0 ? "+" : "") + v.toFixed(d).replace(".", I18N.dec);
     const a = Math.abs(c.clock_dev_ppm);
     const st = a <= 0.05 ? '<span class="ok">✓ conforme (norme ±0,05 ppm)</span>'
       : a <= 0.1 ? '<span class="lv-faible">à la limite</span>' : '<span class="lv-moyen">hors tolérance</span>';
@@ -354,7 +354,7 @@ const Cells = {
   gsmHtml(d) {
     const g = d.gsm;
     if (!g || !(g.carriers || []).length) return "";
-    const F = this.opFilter, fr = (v) => String(v).replace(".", ",");
+    const F = this.opFilter, fr = (v) => String(v).replace(".", I18N.dec);
     const rows = g.carriers.filter((c) => !F || ((c.cell || {}).operator || ((c.cell || {}).mcc ? `${c.cell.mcc}-${c.cell.mnc}` : this.UNKNOWN)) === F);
     if (!rows.length) return "";
     let h = `<h3 style="margin-top:12px">📡 Balises 2G (GSM) <span class="hint">(${rows.length})</span></h3>
@@ -378,7 +378,7 @@ const Cells = {
   // 5G n78 : blocs occupés (balayage), puis blocs de synchronisation (SSB) lus sur des captures de 45 ms
   nrHtml(d) {
     if (!d.nr) return "";
-    const fr = (v) => String(v).replace(".", ",");
+    const fr = (v) => String(v).replace(".", I18N.dec);
     let h = `<h3 style="margin-top:12px">📶 5G 3,5 GHz (n78)</h3><p style="margin:6px 0"><span title="Puissance moyenne : la nuit, une cellule peu chargée peut ne rien montrer ici et être lue quand même par ses SSB">Blocs occupés</span> : ${d.nr.length ? d.nr.map(([a, b, m]) => `<span class="tag">${fr(a)}–${fr(b)} MHz +${fr(m)} dB</span>`).join(" ") : '<span class="hint">aucun</span>'}</p>`;
     const S = d.nr_ssb;
     if (!S) return h + (d.nr.length ? '<p class="hint">Blocs de synchronisation non lus (recherche antérieure à leur décodage).</p>' : "");
@@ -413,7 +413,7 @@ const Cells = {
   // SIB2 à 5 (message SI) d'une cellule 5G
   // Activité 5G (capture du SIB1) : charge sur la largeur du CORESET#0 et appels de recherche (comptes seulement)
   nrActivityHtml(c) {
-    const r = c.sib1_read || {}, ld = r.load, pg = r.paging, fr = (v) => String(v).replace(".", ","), li = [];
+    const r = c.sib1_read || {}, ld = r.load, pg = r.paging, fr = (v) => String(v).replace(".", I18N.dec), li = [];
     if (ld && ld.ok) li.push(`<span title="Part des blocs de ressources occupés dans les créneaux descendants, sur ${ld.slots} créneaux, mesurée sur ${ld.rb} RB${ld.carrier_rb ? " des " + ld.carrier_rb + " de la porteuse" : ""} (largeur captée). Énergie seulement ; les faisceaux dirigés ailleurs sont moins vus.">charge ≈ ${fr(Math.round(ld.load_pct))} % <span class="hint">(pointe ${fr(Math.round(ld.peak_pct))} %, vue partielle : ${ld.rb}${ld.carrier_rb ? "/" + ld.carrier_rb : ""} RB)</span></span>`);
     if (pg && !pg.why) li.push(`<span title="Appels de recherche (paging) aux occasions annoncées dans le SIB1, faisceau le mieux reçu ; en 5G NSA, les téléphones sont appelés par la 4G : seuls ceux en 5G autonome (SA) le sont ici. Aucune identité n'est gardée.">paging : ${pg.messages} message(s), ${pg.records} appel(s) sur ${pg.slots} occasion(s) en ${fr(pg.seconds)} s${pg.short ? `, ${pg.short} message(s) court(s)${pg.si_change ? " (modification des SI)" : ""}${pg.etws_cmas ? " (⚠ alerte ETWS/CMAS)" : ""}` : ""}${pg.undecoded ? `, ${pg.undecoded} illisible(s)` : ""}</span>`);
     else if (pg && pg.why) li.push(`<span class="hint">paging non lu : ${cellsEsc(pg.why)}</span>`);
@@ -422,7 +422,7 @@ const Cells = {
   nrSiHtml(c) {
     const r = c.si_read, x = c.nr_si;
     if (!r && !x) return "";
-    const fr = (v) => String(v).replace(".", ",");
+    const fr = (v) => String(v).replace(".", I18N.dec);
     if (!x || !Object.keys(x).length) return `<span class="hint">SIB2 à 5 non lus : ${cellsEsc((r && r.why) || "?")}</span>`;
     const li = [], s2 = x.sib2;
     if (s2) li.push(`resélection : priorité ${s2.priority ?? "?"}${s2.sub_priority ? ` (+${fr(s2.sub_priority)})` : ""}${s2.q_hyst_db != null ? `, hystérésis ${s2.q_hyst_db} dB` : ""}${s2.q_rxlevmin_dbm != null ? `, accès ≥ ${s2.q_rxlevmin_dbm} dBm` : ""}`);
@@ -435,13 +435,13 @@ const Cells = {
   // Horloge d'une cellule 5G : écart à la dérive du HackRF (4G) ou aux autres cellules 5G
   nrClockHtml(c) {
     if (c.clock_dev_ppm == null) return "";
-    const fr = (v) => String(v).replace(".", ",");
+    const fr = (v) => String(v).replace(".", I18N.dec);
     const d = c.clock_dev_ppm, bad = !c.clock_weak && Math.abs(d) > (c.clock_thr_ppm || 0.2);
     return `⏱️ horloge <span class="${bad ? "warnc" : "ok"}">${d > 0 ? "+" : ""}${fr(d.toFixed(3))} ppm</span> <span class="hint">(${d > 0 ? "+" : ""}${Math.round(c.clock_dev_hz)} Hz, par rapport ${c.clock_ref === "4G" ? "à la dérive du HackRF mesurée en 4G" : "aux autres cellules 5G"}${c.clock_err_ppm != null ? `, ± ${fr(c.clock_err_ppm.toFixed(3))} ppm` : ""}${c.clock_check ? ` · 2e capture : ${cellsEsc(c.clock_check)}` : ""}${c.clock_weak ? " · mesurée sur moins de 3 SSB : indicative, ignorée par la vigie" : ""} ; seuil de la vigie ${fr((c.clock_thr_ppm || 0.2).toFixed(2))} ppm ; station de base : ±0,05 ppm)</span>`;
   },
   // Contenu du SIB1 5G d'une cellule (ou raison de l'échec)
   nrSib1Html(c, sr) {
-    const fr = (v) => String(v).replace(".", ",");
+    const fr = (v) => String(v).replace(".", I18N.dec);
     if (!sr.ok) return `<span class="hint">SIB1 non lu : ${cellsEsc(sr.why || "?")}${sr.pdcch ? ` (${sr.pdcch} annonce(s) PDCCH lue(s))` : ""}</span>`;
     const s = c.sib1 || {}, li = [];
     const pl = (s.plmn || []).map((p) => `${cellsEsc(p.mcc)}-${cellsEsc(p.mnc)}${p.operator ? " " + cellsEsc(p.operator) : ""}${p.reserved ? " (réservée)" : ""}`);
@@ -472,7 +472,7 @@ const Cells = {
     const glob = v.global_findings || [];
     const gWorst = ["fort", "moyen", "faible"].find((l) => glob.some((g) => g.level === l));
     const worst = ["fort", "moyen", "faible"].find((l) => flagged.some((c) => c.verdict === l) || gWorst === l);
-    const fmt = (t) => new Date(t * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+    const fmt = (t) => new Date(t * 1000).toLocaleDateString(I18N.locale, { day: "numeric", month: "short" });
     const ref = v.reference || {};
     const li = (x) => `<li><span class="lv-${x.level}">${x.level}</span> — ${cellsEsc(x.text)}</li>`;
     let h = `<div class="cl-vigie lvb-${worst || "ok"}"><h3>🛡️ Vigie <span class="hint">(fausses antennes relais, « IMSI catchers »)</span>
@@ -497,7 +497,7 @@ const Cells = {
   // Contenu lisible d'un message SI (pycrate). Les PCI des voisines ne sont pas transmis : seulement leur nombre.
   sibHtml(content) {
     if (!content) return "";
-    const f = (x) => (x == null ? "?" : String(x).replace(".", ","));
+    const f = (x) => (x == null ? "?" : String(x).replace(".", I18N.dec));
     const pr = (p) => (p != null ? ` <span class="hint">prio ${p}</span>` : "");
     const li = [];
     for (const [k, v] of Object.entries(content)) {
@@ -522,7 +522,7 @@ const Cells = {
       return d.pycrate === false && d.cells.some((c) => (c.si || []).some((s) => s.hex))
         ? '<p class="hint">Le contenu des SIB 2 et suivants demande le décodeur ASN.1 <b>pycrate</b> : <code>.venv/bin/pip install pycrate</code>, puis relance le serveur.</p>' : "";
     }
-    const f = (x) => String(x).replace(".", ","), F = this.opFilter;
+    const f = (x) => String(x).replace(".", I18N.dec), F = this.opFilter;
     const shownOps = a.operators.filter((o) => !F || o.operator === F);
     if (!shownOps.length) return "";
     let h = `<h3 style="margin-top:12px">📣 Ce que le réseau annonce <span class="hint">(SIB 2 à 24 des cellules lues)</span></h3><div class="cl-ops">`;
@@ -599,7 +599,7 @@ const Veille = {
     $("#vl-dg-card").hidden = !d || !d.n_searches;
     this.sec();
     if (!d || !d.n_searches) return;
-    const fr = (v) => String(v).replace(".", ",");
+    const fr = (v) => String(v).replace(".", I18N.dec);
     const per = { 1: "l'heure précédente", 6: "les 6 h précédentes", 24: "les 24 h précédentes", 168: "la semaine précédente" }[$("#vl-dg-h").value] || "la période précédente";
     const ref = d.ref_kind === "aucune" ? "aucune recherche plus ancienne : rien à comparer"
       : `comparé à ${d.ref_kind === "période précédente" ? per : "toutes les recherches plus anciennes"} (${d.n_ref} recherche${d.n_ref > 1 ? "s" : ""})`;
@@ -626,7 +626,7 @@ const Veille = {
     const rows = this.rows || [], done = rows.filter((r) => r.status === "fait");
     $("#vl-sec").hidden = $("#vl-dg-card").hidden && $("#vl-card").hidden;
     const last = done[0], alerts = done.filter((r) => r.verdict === "moyen" || r.verdict === "fort").length;
-    $("#vl-sum").innerHTML = !last ? "" : ` : ${done.length} tour(s), dernier le ${new Date(last.t * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}`
+    $("#vl-sum").innerHTML = !last ? "" : ` : ${done.length} tour(s), dernier le ${new Date(last.t * 1000).toLocaleString(I18N.locale, { dateStyle: "short", timeStyle: "short" })}`
       + (alerts ? ` · <span class="lv-moyen">${alerts} alerte(s)</span>` : " · aucune alerte");
   },
   show(st) {
@@ -649,9 +649,9 @@ const Veille = {
     this.rows = rows;
     this.sec();
     if (!rows.length) return;
-    const tm = (t) => new Date(t * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
+    const tm = (t) => new Date(t * 1000).toLocaleString(I18N.locale, { dateStyle: "short", timeStyle: "short" });
     const lv = (v) => v && v !== "info" ? `<span class="tag lv-${v}">${v}</span>` : '<span class="tag ok">rien</span>';
-    const fr = (v) => String(v).replace(".", ",");
+    const fr = (v) => String(v).replace(".", I18N.dec);
     const cl = (xs) => !xs.length ? "—" : `<span title="${xs.map((c) => `${fr(c.f_mhz.toFixed(1))} MHz ${cellsEsc(c.operator)}`).join(" · ")}">${xs.length}</span>`;
     let h = this.chart(rows) + this.loadChart(rows) + `<table><thead><tr><th>Heure</th><th>Vigie</th><th>Cellules</th><th>Signes</th><th title="Cellules vues à ce tour mais pas au précédent (liste au survol)">Apparues</th><th title="Cellules vues au tour précédent mais pas à celui-ci (liste au survol)">Disparues</th></tr></thead><tbody>`;
     for (const r of rows.slice(0, 100)) {
@@ -677,7 +677,7 @@ const Veille = {
     const nmax = Math.max(...ns) + 1, nmin = Math.max(0, Math.min(...ns) - 2);     // échelle resserrée : les variations se voient
     const X = (t) => L + (W - L - R) * (t1 > t0 ? (t - t0) / (t1 - t0) : 0.5), Y = (n) => H - B - (H - T - B) * (n - nmin) / (nmax - nmin);
     const col = { fort: "var(--bad)", moyen: "var(--warn)", faible: "#e3d26f" };
-    const tm = (t) => new Date(t * 1000).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    const tm = (t) => new Date(t * 1000).toLocaleString(I18N.locale, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
     let s = `<svg class="vl-chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Cellules et verdicts de la vigie au fil des tours">
       <line x1="${L}" y1="${Y(nmin)}" x2="${W - R}" y2="${Y(nmin)}" stroke="currentColor" stroke-opacity=".3"/>
       <text x="${L - 4}" y="${Y(nmax) + 4}" text-anchor="end" font-size="10" fill="currentColor" opacity=".7">${nmax}</text>
@@ -697,8 +697,8 @@ const Veille = {
   loadChart(rows) {
     const pts = rows.filter((r) => r.status === "fait" && (r.loads || []).length).sort((a, b) => b.t - a.t).slice(0, 288).reverse();
     if (pts.length < 2) return "";
-    const fr = (v) => String(v).replace(".", ",");
-    const tm = (t) => new Date(t * 1000).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    const fr = (v) => String(v).replace(".", I18N.dec);
+    const tm = (t) => new Date(t * 1000).toLocaleString(I18N.locale, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
     // par tour et par opérateur : moyenne des cellules au signal suffisant (les faibles seulement s'il n'y en a pas d'autre)
     const series = new Map();
     for (const r of pts) {
@@ -742,10 +742,10 @@ const Veille = {
   },
   alert(m) {
     const what = m.flagged.filter((c) => ["moyen", "fort"].includes(c.verdict)).map((c) => `${frNum(c.f_mhz, 1)} MHz ${c.operator} (${c.verdict})`)
-      .concat(m.global_findings.filter((g) => ["moyen", "fort"].includes(g.level)).map((g) => g.text.slice(0, 80)));
+      .concat(m.global_findings.filter((g) => ["moyen", "fort"].includes(g.level)).map((g) => L(g.text).slice(0, 80)));
     const msg = `🛡️ Vigie : signes ${m.verdict}s — ${what.join(" ; ")}`;
     toast(msg, true);
-    if (window.Notification && Notification.permission === "granted") new Notification("HackRF Lab — vigie", { body: msg });
+    if (window.Notification && Notification.permission === "granted") new Notification("HackRF Lab — vigie", { body: L(msg) });
   },
 };
 const LOAD_WEAK_DB = 6;   // sous ce RSB, la charge est un majorant (voisines sur la même porteuse)

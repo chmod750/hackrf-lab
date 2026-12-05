@@ -115,7 +115,7 @@ const AI = {
     const body = {
       capture: Caps.cur.id, question: q, conversation: this.conv,
       context: { stats: Caps.ov ? Caps.ov.stats : null, view: Caps.view, selection: Caps.sel, analysis: this.compactAnalysis() },
-      images: this.images(),
+      images: this.images(), lang: I18N.lang,
     };
     try {
       const r = await fetch("/api/assistant", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
