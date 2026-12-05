@@ -2,7 +2,7 @@
 
 🇬🇧 [English version](README.en.md)
 
-HackRF Lab est un laboratoire web local destiné à l'apprentissage et à l'analyse radio avec un **HackRF One** (et, en option, un PortaPack) : visualisation et écoute en temps réel, enregistrement, analyse de signaux, identification des antennes relais 2G, 4G et 5G, mesure de leur activité (charge 4G) et détection de fausses antennes relais (« IMSI catchers »).
+HackRF Lab est un laboratoire web local destiné à l'apprentissage et à l'analyse radio avec un **HackRF One** (et, en option, un PortaPack) : visualisation et écoute en temps réel, enregistrement, analyse de signaux, identification des antennes relais 2G, 4G et 5G, mesure de leur activité (charge 4G) et détection de fausses antennes relais (« IMSI catchers »). Interface en français ou en anglais.
 
 <!-- sommaire -->
 **Sommaire**
@@ -69,7 +69,7 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 > - **données anonymisées** : onglet Antennes relais, tiré de vraies recherches dont les identifiants (PCI, TAC, ECI, NCI) sont remplacés, avec des balises 2G synthétiques et une station de test ajoutée pour illustrer la vigie ; de vrais identifiants localiseraient le lieu de réception ;
 > - **signaux synthétiques** : onglet Captures, avec les démonstrations fournies avec le projet et des trames LoRaWAN, ADS-B (messages de référence), Delta Dore X3D et 4G (réseau de test 001-01) générées par les modulateurs des tests.
 
-**Langue.** Le menu **FR / EN** en haut à droite passe toute l'interface en anglais : libellés, messages du serveur (vigie, détail des trames, analyses), guide Apprendre et réponses de l'assistant. Le choix est gardé dans le navigateur.
+**Langue.** Le menu **FR / EN** en haut à droite passe toute l'interface en anglais : libellés, messages du serveur (vigie, détail des trames, analyses), guide Apprendre et réponses de l'assistant. Au premier lancement, la langue suit celle du navigateur ; le choix est ensuite gardé dans le navigateur. Les noms et notes saisis (captures, repères, inventaires) ne sont pas traduits.
 
 **Disposition.** En haut : les cinq onglets et, à droite, un indicateur d'état du HackRF (« HackRF inactif », « Réception en cours », « Balayage en cours »). À gauche : le panneau de réglages de l'onglet, que l'on peut élargir en faisant glisser son bord ou replier avec **‹**. À droite : les graphiques et les résultats. Le survol d'un graphique affiche la valeur pointée.
 
@@ -321,6 +321,7 @@ Les tests (dossier `tests/`) utilisent des signaux synthétiques et une clé Zig
 - LTE : codes convolutif et turbo, adaptation de débit, recherche de cellules, MIB et SIB1 avec 1, 2 ou 4 antennes, DCI 1A et 1C, porteuses de 1,4 à 20 MHz, repliements, contenu des SIB, recherche ciblée, charge (RB occupés, cellule synthétique à charge connue) ;
 - vigie et veille : fausse cellule synthétique, horloge décalée, fantômes, raie centrale, signature srsRAN, paging, copie de cellule (confirmée sur deux captures), zone isolée, balises GSM (détection, horloge, décodage complet d'une balise synthétique, règles), journal de la veille (y compris un tour dont la recherche a été supprimée), résumé d'une période (cellules nouvelles, disparues, intermittentes ; signes persistants), horloge GSM confirmée par la 2e capture, indicateur 5G NSA comparé par bande, charge des cellules gardée à chaque tour ;
 - 5G : codes polaire (PBCH, DCI) et LDPC, lecture des SSB synthétiques (PCI, faisceaux, MIB, rotation de phase entre symboles, bruit à −3 dB), SIB1 synthétique (CORESET#0 de 24 ou 48 RB, 1 ou 2 symboles, répétitions combinées), SIB2 et SIB5 synthétiques lus dans leur fenêtre, LDPC en plusieurs blocs de code, passe 5G de la recherche jusqu'à l'opérateur lu, horloge 5G (dérive 4G, médiane des cellules 5G, contre-vérification, mesure sur un seul SSB ignorée), retrait d'une raie du récepteur sans toucher au SSB, règles de vigie 5G (contenu, horloge, référence), paging 5G (P-RNTI, message PCCH, messages courts) et charge 5G synthétiques, trame TDD (motifs 1 et 2, période de 20 ms, espacement de référence 15 kHz), SIB2 et SIB5 dans un CORESET propre (entrelacé, DMRS repérés depuis le point A, grille élargie) ;
+- traduction anglaise : chaque texte français de l'interface et du serveur a sa traduction (`python tests/i18n_extract.py` liste les manquants), parties variables conservées, guide anglais de même structure que le français ;
 - API web et WebSocket.
 
 **Captures réelles de référence.** Les signaux synthétiques ne reproduisent ni le bruit réel, ni le canal, ni le filtre du HackRF, ni les cellules voisines. `python -m hackrf_lab.reference enregistrer` refait, à partir de la dernière recherche, une capture centrée sur chaque cellule (4G, balises 2G, 5G) et garde ce que les décodeurs en lisent ; le test `tests/test_reference.py` relit ensuite ces captures à chaque lancement et signale toute différence (identités et messages à l'identique, mesures dans une tolérance ; une lecture qui s'améliore n'est pas une erreur). Après un changement voulu et vérifié des décodeurs, `python -m hackrf_lab.reference relire` met la référence à jour et affiche les différences. Ces captures restent dans `captures/reference/`, hors du dépôt : elles localiseraient le lieu de réception. Sans elles, le test est ignoré.
@@ -369,7 +370,8 @@ hackrf_lab/
   veille.py       recherches relancées à intervalle régulier, journal et alertes de la vigie
   calib.py        calibration de l'horloge du HackRF d'après les antennes relais (correction de l'accord)
   assistant.py    assistant Claude (outils : activité, analyse, comparaison de paquets)
-  static/         interface (HTML, CSS, JS sans dépendance externe)
+  static/         interface (HTML, CSS, JS sans dépendance externe) ; js/i18n.js traduit l'affichage d'après
+                  le catalogue js/i18n-en.js (clé = texte français) ; guide Apprendre : learn.js, learn-en.js
 tests/            tests pytest (sans matériel)
 captures/         captures (non versionnées sauf les démos) ; captures/inventories/ : inventaires ;
                   captures/cells/ : recherches d'antennes relais
