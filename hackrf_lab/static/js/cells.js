@@ -168,12 +168,13 @@ const Cells = {
   loadHtml(c, full) {
     const m = this.loadOf(c), fr = (v) => String(v).replace(".", ",");
     if (!m) return `<span class="hint" title="Non mesurée : aucune capture ne contenait toute la porteuse, ou signal trop faible">—</span>`;
-    const weak = (m.snr_db ?? 99) < LOAD_WEAK_DB;
+    const weak = (m.snr_db ?? 99) < LOAD_WEAK_DB || m.foreign;
     const tip = `Part des blocs de ressources (RB) du canal de données qui portent du signal, sur ${m.subframes} sous-trames (${m.subframes} ms), ${m.rb_used} RB exploitables. Énergie seulement : aucun téléphone n'est distingué.`
-      + (weak ? " Signal faible : les cellules voisines sur la même porteuse ajoutent leur énergie, la valeur est un majorant." : "");
+      + (m.foreign ? " L'énergie mesurée dépasse ce que la cellule peut émettre seule : des voisines sur la même porteuse s'y ajoutent, la valeur est un majorant."
+        : weak ? " Signal faible : les cellules voisines sur la même porteuse ajoutent leur énergie, la valeur est un majorant." : "");
     const v = `<span title="${tip}">${weak ? "≤ " : ""}${fr(Math.round(m.load_pct))} %</span>`;
     return full ? `${v} en moyenne, ${fr(Math.round(m.peak_pct))} % dans la sous-trame la plus chargée ; zone de contrôle ${fr(m.cfi_mean)} symbole(s) en moyenne (CFI, 1 à 3)
-      <span class="hint">— ${m.subframes} sous-trames, ${m.rb_used} RB exploitables${weak ? " ; signal faible : majorant (cellules voisines sur la même porteuse)" : ""}</span>`
+      <span class="hint">— ${m.subframes} sous-trames, ${m.rb_used} RB exploitables${weak ? " ; majorant (cellules voisines sur la même porteuse)" : ""}</span>`
       : `${v}<br><span class="hint">pointe ${fr(Math.round(m.peak_pct))} %</span>`;
   },
   overviewHtml(d, lte) {
@@ -199,14 +200,15 @@ const Cells = {
         const p = ((c.sib1 || {}).plmn || [])[0] || {}, key = `${fr(e.ss_ref_mhz.toFixed(1))} MHz (PCI ${c.pci}`;
         rows.push({ g: "5G", f: e.ss_ref_mhz, op: e.operator || this.UNKNOWN, plmn: p.mcc ? `${p.mcc}-${p.mnc}` : "", id: `PCI ${c.pci}`,
           zone: p.tac != null ? `TAC ${p.tac}` : "—", cell: p.nci != null ? `NCI ${p.nci}` : "—", snr: c.snr_db,
-          clock: c.clock_dev_ppm, vig: vig(glob.filter((f) => f.code.startsWith("nr") && f.text.includes(key))), band: "n78" });
+          clock: c.clock_dev_ppm, vig: vig(glob.filter((f) => f.code.startsWith("nr") && f.text.includes(key))), band: "n78",
+          load: ((c.sib1_read || {}).load || {}).ok ? `<span title="Vue partielle : ${c.sib1_read.load.rb} RB de la porteuse">≈ ${Math.round(c.sib1_read.load.load_pct)} %</span><br><span class="hint">vue partielle</span>` : "" });
       }
     }
     const shown = rows.filter((r) => !F || r.op === F).sort((a, b) => a.g.localeCompare(b.g) || a.f - b.f);
     if (!shown.length) return "";
     const n = (g) => shown.filter((r) => r.g === g).length;
     let h = `<details class="cl-overview" open><summary><b>🪪 Vue d'ensemble</b> <span class="hint">: ${shown.length} cellule(s) — 2G ${n("2G")} · 4G ${n("4G")} · 5G ${n("5G")} ; détails dans les sections suivantes</span></summary>
-      <table class="lte"><thead><tr><th>Génération</th><th>Fréquence</th><th>Opérateur</th><th>Identifiant radio</th><th>Zone</th><th>Cellule</th><th>RSB</th><th title="Écart à la dérive du HackRF ; une station de base tient ±0,05 ppm">Horloge (ppm)</th><th title="4G : part des blocs de ressources occupés (charge descendante)">Charge</th><th>Vigie</th></tr></thead><tbody>`;
+      <table class="lte"><thead><tr><th>Génération</th><th>Fréquence</th><th>Opérateur</th><th>Identifiant radio</th><th>Zone</th><th>Cellule</th><th>RSB</th><th title="Écart à la dérive du HackRF ; une station de base tient ±0,05 ppm">Horloge (ppm)</th><th title="Part des blocs de ressources occupés (charge descendante) ; 5G : sur la largeur captée seulement">Charge</th><th>Vigie</th></tr></thead><tbody>`;
     for (const r of shown) {
       h += `<tr><td><span class="tag">${r.g}</span></td><td>${fr(r.f.toFixed(r.g === "5G" ? 2 : 1))} MHz <span class="hint">${r.band}</span></td>
         <td>${r.op === this.UNKNOWN ? '<span class="hint">non lu</span>' : `<b>${cellsEsc(r.op)}</b>`}${r.plmn ? `<br><span class="hint">${cellsEsc(r.plmn)}</span>` : ""}</td>
@@ -389,13 +391,21 @@ const Cells = {
           : '<span class="hint">non lu</span>';
         h += `<tr><td>${f}</td><td>${opCell(e)}</td><td>${c.pci}</td><td>${c.ssb_indices.join(", ")}<br><span class="hint">${e.beams} par salve</span></td>
           <td>${per}</td><td>${fr(c.snr_db)} dB</td><td>${mib}</td></tr>`;
-        const more = [c.sib1_read ? this.nrSib1Html(c, c.sib1_read) : "", this.nrSiHtml(c), this.nrClockHtml(c)].filter(Boolean);
+        const more = [c.sib1_read ? this.nrSib1Html(c, c.sib1_read) : "", this.nrSiHtml(c), this.nrActivityHtml(c), this.nrClockHtml(c)].filter(Boolean);
         if (more.length) h += `<tr><td></td><td colspan="6">${more.join("<br>")}</td></tr>`;
       }
     }
-    return h + `</tbody></table><p class="hint">Le SSB ne porte ni opérateur ni identité : ils sont lus dans le SIB1 5G (PDCCH puis PDSCH, capture centrée de 0,36 s), puis les SIB2 à 5 (resélection, porteuses 5G et 4G annoncées) dans leur fenêtre, avec une 2e capture si elle tombe plus loin. L'horloge de chaque cellule est mesurée sur ses SSB. Faute de SIB1, l'opérateur est déduit du bloc de fréquences attribué par l'Arcep (SFR 3490–3570, Bouygues Telecom 3570–3640, Free 3640–3710, Orange 3710–3800 MHz), valable en métropole. Zone (TAC) et identité (NCI) localisent la station : à ne pas publier. En 5G NSA, le téléphone est d'abord accroché à la 4G.</p>`;
+    return h + `</tbody></table><p class="hint">Le SSB ne porte ni opérateur ni identité : ils sont lus dans le SIB1 5G (PDCCH puis PDSCH, capture centrée de 0,36 s), puis les SIB2 à 5 (resélection, porteuses 5G et 4G annoncées) dans leur fenêtre, avec une 2e capture si elle tombe plus loin. L'horloge de chaque cellule est mesurée sur ses SSB. Activité, sur la capture du SIB1 : charge (part des RB occupés, sur la largeur captée seulement) et appels de recherche (comptés, jamais identifiés ; en 5G NSA, les téléphones sont appelés par la 4G). Faute de SIB1, l'opérateur est déduit du bloc de fréquences attribué par l'Arcep (SFR 3490–3570, Bouygues Telecom 3570–3640, Free 3640–3710, Orange 3710–3800 MHz), valable en métropole. Zone (TAC) et identité (NCI) localisent la station : à ne pas publier. En 5G NSA, le téléphone est d'abord accroché à la 4G.</p>`;
   },
   // SIB2 à 5 (message SI) d'une cellule 5G
+  // Activité 5G (capture du SIB1) : charge sur la largeur du CORESET#0 et appels de recherche (comptes seulement)
+  nrActivityHtml(c) {
+    const r = c.sib1_read || {}, ld = r.load, pg = r.paging, fr = (v) => String(v).replace(".", ","), li = [];
+    if (ld && ld.ok) li.push(`<span title="Part des blocs de ressources occupés dans les créneaux descendants, sur ${ld.slots} créneaux, mesurée sur ${ld.rb} RB${ld.carrier_rb ? " des " + ld.carrier_rb + " de la porteuse" : ""} (largeur captée). Énergie seulement ; les faisceaux dirigés ailleurs sont moins vus.">charge ≈ ${fr(Math.round(ld.load_pct))} % <span class="hint">(pointe ${fr(Math.round(ld.peak_pct))} %, vue partielle : ${ld.rb}${ld.carrier_rb ? "/" + ld.carrier_rb : ""} RB)</span></span>`);
+    if (pg && !pg.why) li.push(`<span title="Appels de recherche (paging) aux occasions annoncées dans le SIB1, faisceau le mieux reçu ; en 5G NSA, les téléphones sont appelés par la 4G : seuls ceux en 5G autonome (SA) le sont ici. Aucune identité n'est gardée.">paging : ${pg.messages} message(s), ${pg.records} appel(s) sur ${pg.slots} occasion(s) en ${fr(pg.seconds)} s${pg.short ? `, ${pg.short} message(s) court(s)${pg.si_change ? " (modification des SI)" : ""}${pg.etws_cmas ? " (⚠ alerte ETWS/CMAS)" : ""}` : ""}${pg.undecoded ? `, ${pg.undecoded} illisible(s)` : ""}</span>`);
+    else if (pg && pg.why) li.push(`<span class="hint">paging non lu : ${cellsEsc(pg.why)}</span>`);
+    return li.length ? `📈 <b>Activité</b> : ${li.join(" · ")}` : "";
+  },
   nrSiHtml(c) {
     const r = c.si_read, x = c.nr_si;
     if (!r && !x) return "";
@@ -426,7 +436,8 @@ const Cells = {
     const p0 = (s.plmn || [])[0];
     if (p0 && p0.tac != null) li.push(`TAC ${p0.tac} · NCI ${p0.nci}`);
     if (sr.carrier_mhz) li.push(`porteuse ${fr(sr.carrier_mhz[0])}–${fr(sr.carrier_mhz[1])} MHz (${fr(Math.round((sr.carrier_mhz[1] - sr.carrier_mhz[0]) * 10) / 10)} MHz, ${s.carrier_prb} RB)`);
-    if (s.tdd) li.push(`TDD ${cellsEsc(s.tdd.period).replace("ms", "")} ms : ${s.tdd.dl_slots} créneaux descendants, ${s.tdd.ul_slots} montants`);
+    if (s.tdd) li.push(`TDD ${cellsEsc(s.tdd.period).replace("ms", "").replace("p", ",")} ms : ${s.tdd.dl_slots} créneaux descendants, ${s.tdd.ul_slots} montants`
+      + (s.tdd.pattern2 ? ` + motif 2 (${cellsEsc(s.tdd.pattern2.period).replace("ms", "").replace("p", ",")} ms : ${s.tdd.pattern2.dl_slots} D, ${s.tdd.pattern2.ul_slots} U)` : ""));
     if (s.ssb_power_dbm != null) li.push(`SSB ${s.ssb_power_dbm} dBm${s.ssb_beams ? `, ${s.ssb_beams} faisceaux` : ""}`);
     if (s.q_rxlevmin_dbm != null) li.push(`accès ≥ ${s.q_rxlevmin_dbm} dBm`);
     if ((s.sibs || []).length) li.push(`SIB ${s.sibs.join(", ")} annoncés`);

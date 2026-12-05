@@ -98,18 +98,25 @@ def _ofdm_slot(grid, t0, f_center):
 
 
 def sib1_grid(pci, geo, slot_nr, first, sib1, mcs=1, rb=(4, 24), rv=0, al=8, cce=0, dmrs_pos=2, tdra_row=0,
-              si_flag=0, alloc=None, crb0=0):
+              si_flag=0, alloc=None, crb0=0, paging=None):
     """Grille d'un créneau portant le DCI SI-RNTI et le SIB1 (octets, complétés par des zéros jusqu'au TBS).
-    Autres SI : si_flag = 1, alloc = (S, L, type) de la liste du SIB1, DMRS repérés depuis le point A (crb0)."""
+    Autres SI : si_flag = 1, alloc = (S, L, type) de la liste du SIB1, DMRS repérés depuis le point A (crb0).
+    paging = dict(indicator, short, scale_code) : DCI au P-RNTI et message PCCH (octets dans sib1)."""
     from . import nr_ldpc, nr_sib1 as S
     n_rb, n_sym = geo["n_rb"], geo["n_sym"]
     g = np.zeros((14, 12 * n_rb), complex)
     # DCI 1_0
     nf = math.ceil(math.log2(n_rb * (n_rb + 1) / 2))
-    fields = [(S.riv_encode(rb[0], rb[1], n_rb), nf), (tdra_row, 4), (0, 1), (mcs, 5), (rv, 2), (si_flag, 1), (0, 15)]
+    if paging:
+        rnti, scale = S.P_RNTI, S.TB_SCALE[paging.get("scale_code", 0)]
+        fields = [(paging.get("indicator", 1), 2), (paging.get("short", 0), 8), (S.riv_encode(rb[0], rb[1], n_rb), nf),
+                  (tdra_row, 4), (0, 1), (mcs, 5), (paging.get("scale_code", 0), 2), (0, 6)]
+    else:
+        rnti, scale = S.SI_RNTI, 1.0
+        fields = [(S.riv_encode(rb[0], rb[1], n_rb), nf), (tdra_row, 4), (0, 1), (mcs, 5), (rv, 2), (si_flag, 1), (0, 15)]
     a = np.array([int(b) for v, n in fields for b in format(v, f"0{n}b")], np.uint8)
     E = al * 108
-    e = nr.dci_encode(a, S.SI_RNTI, E) ^ gold(pci, E)
+    e = nr.dci_encode(a, rnti, E) ^ gold(pci, E)
     q = ((1 - 2 * e[0::2].astype(float)) + 1j * (1 - 2 * e[1::2].astype(float))) / np.sqrt(2)
     regs = S.cce_to_rbs(range(cce, cce + al), n_rb, n_sym, pci)
     res = sorted((first + li, 12 * r + k) for r, li in regs for k in S.PDCCH_DATA_SC)
@@ -122,11 +129,11 @@ def sib1_grid(pci, geo, slot_nr, first, sib1, mcs=1, rb=(4, 24), rv=0, al=8, cce
     # PDSCH
     Sx, L, typ = alloc if alloc else S.tdra(tdra_row, dmrs_pos)
     dm = S.dmrs_symbols(Sx, L, typ, dmrs_pos)
-    A = S.tbs(rb[1], L, len(dm), mcs)
+    A = S.tbs(rb[1], L, len(dm), mcs, scale)
     data = np.unpackbits(np.frombuffer(bytes(sib1) + bytes(max(0, A // 8 - len(sib1))), np.uint8))[:A]
     qm, r1024 = S.MCS1[mcs]
     G = (L - len(dm)) * rb[1] * 12 * qm
-    cw = nr_ldpc.encode_tb(data, G, r1024 / 1024, qm, rv) ^ gold(S.pdsch_cinit(pci), G)
+    cw = nr_ldpc.encode_tb(data, G, r1024 / 1024, qm, rv) ^ gold(S.pdsch_cinit(pci, rnti), G)
     sy = S.qam(cw, qm)
     i = 0
     for l in range(Sx, Sx + L):
@@ -143,11 +150,14 @@ def sib1_grid(pci, geo, slot_nr, first, sib1, mcs=1, rb=(4, 24), rv=0, al=8, cce
 
 
 def sib1_signal(pci, ss_ref, sib1, coreset0=12, ss0=5, k_ssb=12, beams=(0, 1), sfn0=100, ms=100.0, dmrs_pos=2,
-                mcs=1, rb=(4, 24), every_ms=20, si=None):
+                mcs=1, rb=(4, 24), every_ms=20, si=None, paging=None, fill=0.0, seed=5):
     """Signal à 30,72 Méch/s centré sur le CORESET#0 : salves de SSB (MIB cohérent) et SIB1 de chaque faisceau
     toutes les every_ms (versions de redondance 0, 2, 3, 1). si : autre message système, dict(payload, period_rf,
     window, sp = dict(period, offset, duration, symbols), tdra, row, crb0, mcs, rb) : émis une fois par faisceau
-    dans les premiers créneaux surveillés de chaque fenêtre (message n° 1). → (signal, géométrie)."""
+    dans les premiers créneaux surveillés de chaque fenêtre (message n° 1). paging : dict(payload, frames
+    (trames relatives), crb0, tdra, row, mcs, rb, indicator, short) : DCI P-RNTI et PCCH, sur chaque faisceau, au
+    second créneau de son occasion (le premier porte le SIB1). fill : charge simulée, part des RB du CORESET#0
+    remplis (QPSK aléatoire, symboles 2 à 13) dans chaque créneau. → (signal, géométrie)."""
     from . import nr_sib1 as S
     mib = dict(coreset0=coreset0, search_space0=ss0, k_ssb=k_ssb)
     geo = S.geometry(ss_ref, mib)
@@ -171,6 +181,32 @@ def sib1_signal(pci, ss_ref, sib1, coreset0=12, ss0=5, k_ssb=12, beams=(0, 1), s
             g, _ = sib1_grid(pci, geo, slot % 20, first, sib1, mcs=mcs, rb=rb, rv=rvs[k % 4], dmrs_pos=dmrs_pos)
             k += 1
             y[s0:s0 + S.SLOT2] += _ofdm_slot(g, s0 / S.FS2, geo["f_center"])
+    if fill:
+        rng = np.random.default_rng(seed)
+        nrb = geo["n_rb"]
+        for f2 in range(int(ms // 10) + 1):
+            for slot in range(20):
+                s0 = int(round((f2 * 10e-3 + slot * 0.5e-3) * S.FS2))
+                if s0 + S.SLOT2 > n:
+                    break
+                g = np.zeros((14, 12 * nrb), complex)
+                on = np.repeat(rng.random(nrb) < fill, 12)
+                q = (rng.integers(0, 2, (12, 12 * nrb)) * 2 - 1 + 1j * (rng.integers(0, 2, (12, 12 * nrb)) * 2 - 1)) / np.sqrt(2)
+                g[2:14, on] = q[:, on]
+                y[s0:s0 + S.SLOT2] += _ofdm_slot(g, s0 / S.FS2, geo["f_center"])
+    if paging:
+        for i in beams:
+            n0, _, first = S.occasions(ss0, i, geo["n_sym"])
+            for fr in paging["frames"]:
+                slot = n0 + 1
+                s0 = int(round((fr * 10e-3 + slot * 0.5e-3) * S.FS2))
+                if s0 + S.SLOT2 > n:
+                    continue
+                g, _ = sib1_grid(pci, geo, slot % 20, first, paging["payload"], mcs=paging.get("mcs", 1),
+                                 rb=paging.get("rb", (4, 12)), al=4, dmrs_pos=dmrs_pos, tdra_row=paging.get("row", 0),
+                                 alloc=paging["tdra"][paging.get("row", 0)], crb0=paging["crb0"],
+                                 paging=dict(indicator=paging.get("indicator", 1), short=paging.get("short", 0)))
+                y[s0:s0 + S.SLOT2] += _ofdm_slot(g, s0 / S.FS2, geo["f_center"])
     if si:
         sp = si["sp"]
         for fr in range(0, int(ms // 10) + 1):

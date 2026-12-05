@@ -30,6 +30,7 @@ N2 = 1024
 SCS = 30e3
 SLOT2 = 15360                  # 0,5 ms à 30,72 Méch/s
 SI_RNTI = 0xFFFF
+P_RNTI = 0xFFFE
 SSB_SYMBOLS = (2, 8, 16, 22, 30, 36, 44, 50)     # cas C au-delà de 3 GHz
 
 # TS 38.213 tableau 13-4 : {SSB, PDCCH} à {30, 30} kHz, largeur de canal minimale 5 ou 10 MHz (n78)
@@ -84,12 +85,13 @@ def dmrs_symbols(S, L, typ, dmrs_pos):
     return [l for l in out if S <= l < S + L]
 
 
-def tbs(n_prb, L, n_dmrs, mcs):
-    """Taille du bloc de transport (TS 38.214 § 5.1.3.2), une couche, sans surcoût ni facteur d'échelle."""
+def tbs(n_prb, L, n_dmrs, mcs, scale=1.0):
+    """Taille du bloc de transport (TS 38.214 § 5.1.3.2), une couche, sans surcoût ; scale : facteur d'échelle
+    du DCI 1_0 pour le paging (1, 0,5 ou 0,25)."""
     qm, r = MCS1[mcs]
     R = r / 1024
     nre = min(156, 12 * L - 12 * n_dmrs) * n_prb
-    ninfo = nre * R * qm
+    ninfo = scale * nre * R * qm
     if ninfo <= 3824:
         n = max(3, int(math.floor(math.log2(ninfo))) - 6)
         nip = max(24, 2 ** n * int(ninfo // 2 ** n))
@@ -112,6 +114,20 @@ def parse_dci(bits, n_rb):
     v = lambda a, n: int("".join(map(str, bits[a:a + n])), 2)
     return dict(riv=v(0, nf), tdra=v(nf, 4), vrb_interleaved=v(nf + 4, 1), mcs=v(nf + 5, 5), rv=v(nf + 10, 2),
                 si=v(nf + 12, 1))
+
+
+TB_SCALE = (1.0, 0.5, 0.25, None)
+
+
+def parse_dci_paging(bits, n_rb):
+    """DCI 1_0 au P-RNTI (TS 38.212 § 7.3.1.2.1) : indicateur (01 = paging seul, 10 = message court seul,
+    11 = les deux), message court (modification des SI, alerte ETWS/CMAS, arrêt du paging), allocation."""
+    nf = math.ceil(math.log2(n_rb * (n_rb + 1) / 2))
+    v = lambda a, n: int("".join(map(str, bits[a:a + n])), 2)
+    short = v(2, 8)
+    return dict(indicator=v(0, 2), short=short, si_change=bool(short & 0x80), etws_cmas=bool(short & 0x40),
+                stop_paging=bool(short & 0x20), riv=v(10, nf), tdra=v(10 + nf, 4), vrb_interleaved=v(14 + nf, 1),
+                mcs=v(15 + nf, 5), rv=0, scale=TB_SCALE[v(20 + nf, 2)])
 
 
 def riv_decode(riv, N):
@@ -172,8 +188,8 @@ def dmrs_cinit(slot, l, nid):
     return ((1 << 17) * (14 * slot + l + 1) * (2 * nid + 1) + 2 * nid) % (1 << 31)
 
 
-def pdsch_cinit(pci):
-    return (SI_RNTI << 15) + pci
+def pdsch_cinit(pci, rnti=SI_RNTI):
+    return (rnti << 15) + pci
 
 
 def qam(bits, qm):
@@ -268,8 +284,9 @@ def _fit(h_pos, h_val, pos):
     return co[0] + co[1] * (pos - h_pos.mean()), nv
 
 
-def pdcch_try(sym, slot_nr, first, geo, pci, A, list_size=1):
-    """Grille des symboles du CORESET → DCI SI-RNTI (bits) ou None, avec l'agrégation et le RSB."""
+def pdcch_try(sym, slot_nr, first, geo, pci, A, list_size=1, rnti=SI_RNTI):
+    """Grille des symboles du CORESET → DCI (bits, CRC masqué par rnti : SI-RNTI par défaut) ou None, avec
+    l'agrégation et le RSB."""
     n_rb, n_sym = geo["n_rb"], geo["n_sym"]
     ref = {l: gold_qpsk(dmrs_cinit(slot_nr, first + i, pci), 3 * n_rb) for i, l in enumerate(range(first, first + n_sym))}
     for L, s in candidates(n_rb * n_sym // 6):
@@ -296,7 +313,7 @@ def pdcch_try(sym, slot_nr, first, geo, pci, A, list_size=1):
         llr = np.empty(2 * len(e))
         llr[0::2], llr[1::2] = e.real, e.imag
         llr *= 1 - 2 * gold(pci, len(llr)).astype(float)
-        bits = nr.dci_decode(llr, A, SI_RNTI, list_size=list_size)
+        bits = nr.dci_decode(llr, A, rnti, list_size=list_size)
         if bits is not None:
             snr = 10 * np.log10(max(np.mean(np.abs(h) ** 2) / nv, 1e-6))
             return bits, L, round(float(snr), 1)
@@ -314,7 +331,7 @@ def sliv(v):
     return None
 
 
-def pdsch_llr(sym, slot_nr, geo, pci, dci, dmrs_pos, ssb_rbs=(), tdra_list=None, crb0=0):
+def pdsch_llr(sym, slot_nr, geo, pci, dci, dmrs_pos, ssb_rbs=(), tdra_list=None, crb0=0, rnti=SI_RNTI, scale=1.0):
     """Symboles du créneau → LLR du PDSCH (désembrouillées), paramètres du bloc de transport.
     tdra_list : allocations en temps du SIB1 (pdsch-ConfigCommon, [(S, L, type)]) pour les autres SI ; sinon table A.
     crb0 : RB commun du début du CORESET#0. La séquence des DMRS part du CORESET#0 pour le SIB1 (espace de type 0),
@@ -381,8 +398,8 @@ def pdsch_llr(sym, slot_nr, geo, pci, dci, dmrs_pos, ssb_rbs=(), tdra_list=None,
     qm, _ = MCS1[dci["mcs"]]
     z = y * np.conj(h) / (np.abs(h) ** 2 + 1e-12)
     llr = llr_qam(z, nv / (np.abs(h) ** 2 + 1e-12), qm)
-    llr *= 1 - 2 * gold(pdsch_cinit(pci), len(llr)).astype(float)
-    A = tbs(nrb, L, len(dm), dci["mcs"])
+    llr *= 1 - 2 * gold(pdsch_cinit(pci, rnti), len(llr)).astype(float)
+    A = tbs(nrb, L, len(dm), dci["mcs"], scale)
     snr = 10 * np.log10(max(np.mean(np.abs(h) ** 2) / nv, 1e-6))
     return dict(llr=llr, A=A, qm=qm, R=MCS1[dci["mcs"]][1] / 1024, rb=(rb0, nrb), symbols=(S, L), dmrs=dm,
                 snr_db=round(float(snr), 1))
@@ -439,11 +456,17 @@ def parse_sib1(data: bytes) -> dict | None:
         b = scc["ssb-PositionsInBurst"].get("inOneGroup")
         if b:
             out["ssb_beams"] = bin(b[0]).count("1")
+            out["ssb_positions"] = [i for i in range(b[1]) if (b[0] >> (b[1] - 1 - i)) & 1]
     tdd = scc.get("tdd-UL-DL-ConfigurationCommon")
     if tdd:
         p1 = tdd.get("pattern1") or {}
         out["tdd"] = dict(period=str(p1.get("dl-UL-TransmissionPeriodicity")), dl_slots=p1.get("nrofDownlinkSlots"),
-                          ul_slots=p1.get("nrofUplinkSlots"))
+                          ul_slots=p1.get("nrofUplinkSlots"), dl_symbols=p1.get("nrofDownlinkSymbols"),
+                          ul_symbols=p1.get("nrofUplinkSymbols"))
+        p2 = tdd.get("pattern2")
+        if p2:       # second motif (lu et affiché ; la charge et le paging ne s'appuient que sur le premier)
+            out["tdd"]["pattern2"] = dict(period=str(p2.get("dl-UL-TransmissionPeriodicity")),
+                                          dl_slots=p2.get("nrofDownlinkSlots"), ul_slots=p2.get("nrofUplinkSlots"))
     si = (s.get("si-SchedulingInfo") or {}).get("schedulingInfoList") or []
     out["sibs"] = sorted({int(str(m.get("type", "")).replace("sibType", "")) for x in si
                           for m in x.get("sib-MappingInfo") or [] if str(m.get("type", "")).startswith("sibType")
@@ -458,18 +481,22 @@ def parse_sib1(data: bytes) -> dict | None:
     bwp = (scc.get("downlinkConfigCommon") or {}).get("initialDownlinkBWP") or {}
     pc = bwp.get("pdcch-ConfigCommon")
     pc = pc[1] if isinstance(pc, tuple) and pc[0] == "setup" else {}
+    def space(ss_id):
+        """Espace de recherche commun : 0 (celui du SIB1) ou {id, coreset, period, offset, duration, symbols}."""
+        if ss_id == 0:
+            return 0
+        for sp in pc.get("commonSearchSpaceList") or []:
+            if sp.get("searchSpaceId") == ss_id:
+                per, off = sp.get("monitoringSlotPeriodicityAndOffset") or ("sl1", 0)
+                bm, n = sp.get("monitoringSymbolsWithinSlot") or (1 << 13, 14)
+                return dict(id=ss_id, coreset=sp.get("controlResourceSetId", 0), period=int(per[2:]), offset=int(off or 0),
+                            duration=sp.get("duration", 1), symbols=[i for i in range(n) if (bm >> (n - 1 - i)) & 1])
+        return None
     ss_id = pc.get("searchSpaceOtherSystemInformation")
     if ss_id is not None:
-        if ss_id == 0:
-            out["si_search_space"] = 0
-        else:
-            for sp in pc.get("commonSearchSpaceList") or []:
-                if sp.get("searchSpaceId") == ss_id:
-                    per, off = sp.get("monitoringSlotPeriodicityAndOffset") or ("sl1", 0)
-                    bm, n = sp.get("monitoringSymbolsWithinSlot") or (1 << 13, 14)
-                    out["si_search_space"] = dict(id=ss_id, coreset=sp.get("controlResourceSetId", 0),
-                                                  period=int(per[2:]), offset=int(off or 0), duration=sp.get("duration", 1),
-                                                  symbols=[i for i in range(n) if (bm >> (n - 1 - i)) & 1])
+        sp = space(ss_id)
+        if sp is not None:
+            out["si_search_space"] = sp
     pd = bwp.get("pdsch-ConfigCommon")
     pd = pd[1] if isinstance(pd, tuple) and pd[0] == "setup" else {}
     tl = []
@@ -482,6 +509,14 @@ def parse_sib1(data: bytes) -> dict | None:
     if tl:
         out["pdsch_tdra"] = tl
     out["ims_emergency"] = "ims-EmergencySupport" in s
+    # paging : espace de recherche et cycle (TS 38.304 § 7.1)
+    if pc.get("pagingSearchSpace") is not None:
+        out["paging_search_space"] = space(pc["pagingSearchSpace"])
+    pcch = (scc.get("downlinkConfigCommon") or {}).get("pcch-Config") or {}
+    if pcch:
+        nf = pcch.get("nAndPagingFrameOffset") or ("oneT", 0)
+        out["paging"] = dict(cycle_rf=int(str(pcch.get("defaultPagingCycle", "rf128"))[2:] or 128),
+                             n=str(nf[0]), offset=int(nf[1] or 0), ns=dict(four=4, two=2, one=1).get(str(pcch.get("ns")), 1))
     if "uac-BarringInfo" in s:
         out["access_barring"] = True
     return out
@@ -609,7 +644,8 @@ def _ssb_rbs(T, cell, fr, slot, period_ms):
     return out
 
 
-def read_sib1(x, fs, fc, ss_ref, cell, ppm, max_tries=40, period_ms=20.0, list_size=1, si=True):
+def read_sib1(x, fs, fc, ss_ref, cell, ppm, max_tries=40, period_ms=20.0, list_size=1, si=True, paging=True,
+              load=True):
     """SIB1 d'une cellule dont le MIB est lu (nr.scan : cell["mib"] avec t_ms et index du SSB) → dict ; si si,
     puis les autres messages système (SIB2 à 5) présents dans la capture (res["si"], voir read_si).
     ppm : erreur du HackRF utilisée par nr.scan (fréquences apparentes = vraies × (1 + ppm·1e-6))."""
@@ -665,6 +701,10 @@ def read_sib1(x, fs, fc, ss_ref, cell, ppm, max_tries=40, period_ms=20.0, list_s
                     res["pdcch_list"] = pdcch_seen[-8:]
                     if si and sib1 and sib1.get("si_messages"):
                         res["si"] = _read_si(T, cell, sib1, period_ms)
+                    if paging and sib1 and sib1.get("message") == "SIB1":
+                        res["paging"] = _read_paging(T, cell, sib1, period_ms)
+                    if load and sib1 and sib1.get("message") == "SIB1":
+                        res["load"] = read_load(T, cell, sib1, period_ms)
                     return res
     res["pdcch_list"] = pdcch_seen[-8:]
     res["why"] = "aucun DCI SI-RNTI" if not pdcch_seen else "PDSCH non décodé (CRC)"
@@ -673,6 +713,184 @@ def read_sib1(x, fs, fc, ss_ref, cell, ppm, max_tries=40, period_ms=20.0, list_s
 
 
 SI_MAX_SLOTS = 600          # créneaux essayés au plus pour les autres SI (≈ 25 ms chacun)
+PAGING_MAX_SLOTS = 160      # créneaux essayés au plus pour le paging (le faisceau le mieux reçu)
+PAGING_N = {"oneT": 1.0, "halfT": 0.5, "quarterT": 0.25, "oneEighthT": 0.125, "oneSixteenthT": 1 / 16}
+
+
+def parse_pcch(data: bytes) -> dict:
+    """Message de paging (PCCH) → comptes seulement : enregistrements, par identité temporaire (5G-S-TMSI) ou
+    par identité de reprise (I-RNTI, téléphone en veille « inactive »). Aucune identité n'est gardée."""
+    try:
+        from pycrate_asn1dir import RRCNR
+    except ImportError:
+        return dict(error="pycrate absent")
+    m = RRCNR.NR_RRC_Definitions.PCCH_Message
+    try:
+        with _ASN_LOCK:
+            m.from_uper(bytes(data))
+            v = m.get_val()
+        c1 = v["message"][1]
+        if c1[0] != "paging":
+            return dict(message=c1[0])
+        recs = c1[1].get("pagingRecordList") or []
+    except Exception as e:
+        return dict(error=f"{type(e).__name__}: {e}")
+    kinds = [str((r.get("ue-Identity") or ("?",))[0]) for r in recs]
+    return dict(records=len(recs), tmsi=kinds.count("ng-5G-S-TMSI"), irnti=kinds.count("fullI-RNTI"))
+
+
+NR_LOAD_REL = 1.0          # RB occupé : plus de (1 + 1) × son plancher, soit +3 dB
+
+
+def _dl_slot(sib1, slot):
+    """Créneau entièrement descendant (DL) de la trame TDD annoncée ; sans trame connue, tous le sont."""
+    tdd = sib1.get("tdd") or {}
+    try:
+        P = int(round(float(str(tdd.get("period") or "")[2:].replace("p", ".")) * 2))
+    except ValueError:
+        return True
+    return not P or slot % P < (tdd.get("dl_slots") or P)
+
+
+def read_load(T, cell, sib1, period_ms):
+    """Charge 5G descendante, vue partielle : part des RB occupés sur la largeur du CORESET#0 (≈ 17 MHz de
+    la porteuse), symboles 2 à 13 de chaque créneau descendant, SSB masqués. Énergie seulement, rien n'est décodé.
+    Plancher de chaque RB : le plus bas entre son 10e centile en DL et sa médiane dans les créneaux montants (UL :
+    seules y émettent les téléphones, faibles vus d'ici : c'est le bruit) ; occupé à +3 dB au-dessus.
+    Le PDSCH étant orienté vers chaque téléphone (faisceaux), ce qui part dans une autre direction est moins vu."""
+    geo, dm = T["geo"], T["dm"]
+    n_rb = geo["n_rb"]
+    dl, ul = [], []
+    n_frames = int(T["t_end"] / 10e-3) + 2
+    fr_lo = int(np.floor(-T["t_frame"] / 10e-3))
+    for fr in range(fr_lo, fr_lo + n_frames):
+        for slot in range(20):
+            t_slot = T["t_frame"] + fr * 10e-3 + slot * 0.5e-3
+            if t_slot < 0 or t_slot + 0.5e-3 > T["t_end"]:
+                continue
+            down, up = _dl_slot(sib1, slot), _ul_slot(sib1, slot)
+            if not (down or up):
+                continue                       # créneau mixte (S)
+            sym = dm.slot(t_slot, range(2, 14))
+            if sym is None:
+                continue
+            e = np.array([np.abs(sym[l]) ** 2 for l in range(2, 14)]).reshape(12, n_rb, 12).mean(axis=2)
+            for l, rbs in _ssb_rbs(T, cell, fr, slot, period_ms).items():
+                if 2 <= l < 14:
+                    e[l - 2, [r for r in rbs if r < n_rb]] = np.nan
+            p = np.nanmean(e, axis=0)
+            (dl if down else ul).append(p)
+    if len(dl) < 20:
+        return dict(ok=False, why="trop peu de créneaux descendants dans la capture")
+    D = np.array(dl)
+    floor = np.nanquantile(D, 0.1, axis=0)
+    if len(ul) >= 5:
+        floor = np.minimum(floor, np.nanmedian(np.array(ul), axis=0))
+    busy = D > floor * (1 + NR_LOAD_REL)
+    occ = np.nanmean(np.where(np.isnan(D), np.nan, busy), axis=1)
+    return dict(ok=True, load_pct=round(100 * float(np.nanmean(occ)), 1), peak_pct=round(100 * float(np.nanmax(occ)), 1),
+                slots=len(dl), ul_slots=len(ul), rb=n_rb, carrier_rb=sib1.get("carrier_prb"))
+
+
+def _ul_slot(sib1, slot):
+    """Créneau entièrement montant (UL) de la trame TDD annoncée (motif 1, 30 kHz) : pas d'occasion de paging."""
+    tdd = sib1.get("tdd") or {}
+    per = str(tdd.get("period") or "")
+    try:
+        P = int(round(float(per[2:].replace("p", ".")) * 2))
+    except ValueError:
+        return False
+    ul = tdd.get("ul_slots") or 0
+    return P > 0 and ul > 0 and slot % P >= P - ul
+
+
+def _read_paging(T, cell, sib1, period_ms):
+    """Appels de recherche 5G (TS 38.304 § 7.1) dans la capture du SIB1 : DCI 1_0 au P-RNTI aux occasions de
+    l'espace de recherche du paging (celui du SIB1 s'il vaut 0 ; sinon ses créneaux), sur le faisceau le mieux
+    reçu (le paging est émis sur tous), puis PDSCH (DMRS repérés depuis le point A) et message PCCH.
+    Comptes seulement : messages, enregistrements, messages courts (modification des SI, alerte ETWS/CMAS)."""
+    geo, dm, mib = T["geo"], T["dm"], T["mib"]
+    out = dict(slots=0, dci=0, messages=0, records=0, tmsi=0, irnti=0, undecoded=0, short=0, si_change=0, etws_cmas=0,
+               seconds=round(float(T["t_end"]), 2), cycle_rf=(sib1.get("paging") or {}).get("cycle_rf"))
+    sp = sib1.get("paging_search_space")
+    if sp is None:
+        out["why"] = "espace de recherche du paging non annoncé"
+        return out
+    if isinstance(sp, dict) and sp.get("coreset", 0) != 0:
+        out["why"] = "CORESET propre au paging (non pris en charge)"
+        return out
+    if sib1.get("offset_to_point_a") is None:
+        out["why"] = "point A inconnu"
+        return out
+    crb0 = sib1["offset_to_point_a"] // 2 - geo["offset"]
+    tl = sib1.get("pdsch_tdra")
+    A_dci = dci_size(geo["n_rb"])
+    beam = max(cell.get("ssb_indices") or [mib["ssb_index"]],
+               key=lambda i: max((s["snr_db"] for s in cell.get("ssb", []) if s["index"] == i), default=-99))
+    pg = sib1.get("paging") or {}
+    T_rf = pg.get("cycle_rf") or 128
+    N = max(1, int(T_rf * PAGING_N.get(pg.get("n"), 1.0)))
+    ns, pf_off = pg.get("ns") or 1, pg.get("offset") or 0
+    n_frames = int(T["t_end"] / 10e-3) + 2
+    fr_lo = int(np.floor(-T["t_frame"] / 10e-3))
+    # trames de paging, tous téléphones confondus : (SFN + décalage) mod (T / N) = 0
+    pfs = [fr for fr in range(fr_lo, fr_lo + n_frames) if ((T["sfn0"] + fr) % 1024 + pf_off) % (T_rf // N) == 0]
+    slots = []
+    if sp == 0:      # mêmes occasions que le SIB1, dans chaque trame de paging ; 2 demi-trames si Ns = 2
+        n0, _, first = occasions(mib["search_space0"], beam, geo["n_sym"])
+        rel = [n0, n0 + 1] + ([n0 + 10, n0 + 11] if ns == 2 and n0 < 10 else [])
+        firsts = [first]
+        for fr in pfs:
+            for r in rel:
+                slots.append(divmod(fr * 20 + r, 20))
+    else:
+        # occasions de surveillance numérotées depuis le début de la trame de paging ; une occasion de paging
+        # (Ns par trame) = une occasion par faisceau SSB émis, dans l'ordre : celle du faisceau le mieux reçu
+        firsts = sp["symbols"][:1] or [0]
+        pos = sib1.get("ssb_positions") or sorted(cell.get("ssb_indices") or [beam])
+        S_ = len(pos)
+        k = pos.index(beam) if beam in pos else 0
+        for fr in pfs:
+            mon = [divmod(fr * 20 + j, 20) for j in range(20 * 2)
+                   if ((((T["sfn0"] + fr + j // 20) % 1024) * 20 + j % 20 - sp["offset"]) % sp["period"]) < sp["duration"]
+                   and not _ul_slot(sib1, j % 20)]
+            for i_s in range(ns):
+                m = i_s * S_ + k
+                if m < len(mon):
+                    slots.append(mon[m])
+    for f2, slot in slots:
+        t_slot = T["t_frame"] + f2 * 10e-3 + slot * 0.5e-3
+        if t_slot < 0 or t_slot + 0.5e-3 > T["t_end"]:
+            continue
+        if out["slots"] >= PAGING_MAX_SLOTS:
+            break
+        out["slots"] += 1
+        sym = dm.slot(t_slot, range(14))
+        if sym is None:
+            continue
+        for first in firsts:
+            r = pdcch_try(sym, slot, first, geo, pci=cell["pci"], A=A_dci, rnti=P_RNTI)
+            if r is None:
+                continue
+            d = parse_dci_paging(r[0], geo["n_rb"])
+            out["dci"] += 1
+            if d["indicator"] in (2, 3):
+                out["short"] += 1
+                out["si_change"] += d["si_change"]
+                out["etws_cmas"] += d["etws_cmas"]
+            if d["indicator"] in (1, 3) and d["scale"]:
+                p = pdsch_llr(sym, slot, geo, cell["pci"], d, mib.get("dmrs_typeA_pos", 2),
+                              _ssb_rbs(T, cell, f2, slot, period_ms), tdra_list=tl, crb0=crb0, rnti=P_RNTI, scale=d["scale"])
+                bits = None if p is None else nr_ldpc.decode_tb(p["llr"], p["A"], p["R"], p["qm"], rv=0)[0]
+                if bits is None:
+                    out["undecoded"] += 1
+                else:
+                    pg = parse_pcch(np.packbits(bits).tobytes())
+                    out["messages"] += 1
+                    for k in ("records", "tmsi", "irnti"):
+                        out[k] += pg.get(k, 0)
+            break
+    return out
 
 
 def si_capture_s(sib1):

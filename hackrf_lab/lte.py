@@ -17,6 +17,7 @@ d'horloge du HackRF (les stations de base sont précises à 0,05 ppm).
 from __future__ import annotations
 
 import math
+from collections import OrderedDict
 from fractions import Fraction
 from functools import lru_cache
 
@@ -889,6 +890,13 @@ def sib1_rv(sfn):
 
 # ---------------------------------------------------------------- échantillonnage
 
+@lru_cache(maxsize=8)
+def _fft_index(nb):
+    j = np.fft.fftfreq(nb, 1 / nb).astype(np.int64)
+    j.setflags(write=False)
+    return j
+
+
 class Spectrum:
     """Spectre d'un bloc d'échantillons : extraction rapide (décalage + rééchantillonnage)
     de n'importe quelle sous-bande, par découpage du spectre."""
@@ -909,13 +917,14 @@ class Spectrum:
         b = f_shift * self.L / self.fs
         sh = int(round(b))
         res = (b - sh) * self.fs / self.L
-        j = np.fft.fftfreq(nb, 1 / nb).astype(int)
+        j = _fft_index(nb)
         Y = self.X[(sh + j) % self.L]
         if nb > self.L:
             Y[np.abs(j) >= self.L // 2] = 0
-        y = sfft.ifft(Y, workers=-1) * (nb / self.L)
-        if res:
-            y *= np.exp(-2j * np.pi * res * np.arange(nb) / fs_out).astype(np.complex64)
+        y = sfft.ifft(Y, workers=-1, overwrite_x=True)
+        y *= np.float32(nb / self.L)
+        if res:   # |res| < fs/(2L) : moins d'un demi-tour sur le bloc, la simple précision suffit
+            y *= np.exp(np.arange(nb, dtype=np.float32) * np.float32(-2 * np.pi * res / fs_out) * np.complex64(1j))
         if not full:
             return y
         return y[:int(self.n * fs_out / self.fs)]
@@ -933,11 +942,24 @@ def _pss_time(n=128):
     return np.array(out)
 
 
+@lru_cache(maxsize=4)
+def _pss_halves(nb):
+    """Spectres conjugués des deux demi-PSS (64 échantillons chacune) des trois racines, taille nb."""
+    pt = _pss_time()
+    out = np.zeros((6, nb), np.complex64)
+    for r in range(3):
+        for h in range(2):
+            t = np.zeros(nb, complex)
+            t[h * 64:(h + 1) * 64] = pt[r, h * 64:(h + 1) * 64]
+            out[2 * r + h] = np.conj(np.fft.fft(t))
+    out.setflags(write=False)
+    return out
+
+
 def pss_search(spec: Spectrum, f_offsets, cfo_grid, dur=0.02, min_score=0.1, min_ratio=8.0):
     """Corrélation PSS (deux demi-symboles, non cohérente) aux décalages donnés.
 
     → meilleure détection par (porteuse, racine) : (f_off, cfo, nid2, τ, score, pic/médiane)."""
-    pt = _pss_time()
     nb = int(round(spec.L * FS_SEARCH / spec.fs))
     M = min(int(dur * FS_SEARCH), int(spec.n * FS_SEARCH / spec.fs) - 128)
     period = 9600
@@ -945,13 +967,8 @@ def pss_search(spec: Spectrum, f_offsets, cfo_grid, dur=0.02, min_score=0.1, min
     if nper < 2:
         return []
     M = nper * period
-    halves = np.zeros((6, nb), complex)
-    for r in range(3):
-        for h in range(2):
-            t = np.zeros(nb, complex)
-            t[h * 64:(h + 1) * 64] = pt[r, h * 64:(h + 1) * 64]
-            halves[2 * r + h] = np.conj(np.fft.fft(t))
-    j = np.fft.fftfreq(nb, 1 / nb).astype(int)
+    halves = _pss_halves(nb)               # simple précision : il ne s'agit que de repérer un pic
+    j = _fft_index(nb)
     out = {}
     for fo in f_offsets:
         E = None
@@ -1154,6 +1171,12 @@ def decode_sib1_sf(grid, H, cell, n_rb, ports, mib, sfn, soft=None):
     return decode_bcch_sf(grid, H, cell, n_rb, ports, mib, 5, sib1_rv(sfn), soft)
 
 
+# segments rééchantillonnés partagés par les mesures d'une même capture (horloge, centre, charge, SIB, paging) :
+# chacune créait sa FullRate et refaisait le même calcul. 4 segments de 0,12 s : ≈ 120 Mo au plus à 20 MHz.
+SEGMENT_CACHE = 4
+_SEGMENTS: "OrderedDict" = OrderedDict()
+
+
 class FullRate:
     """Une porteuse à pleine cadence (15 kHz × NFFT), extraite par morceaux pour borner la mémoire,
     avec recalage du début de trame sur le PSS : l'horloge du HackRF dérive (−2,4 ppm ≈ 3 µs par seconde,
@@ -1171,6 +1194,7 @@ class FullRate:
         self.sub = 15 * self.nfft
         self.frame = 10 * self.sub
         self.seg = None          # (début, échantillons, premier valide, dernier valide)
+        self._fp = None
         f = np.zeros(self.nfft, complex)
         f[k_to_bin(np.arange(62) - 31 + 6 * n_rb, n_rb, self.nfft)] = pss_seq(nid2)
         self.pss = np.fft.ifft(f) * np.sqrt(self.nfft)
@@ -1184,16 +1208,34 @@ class FullRate:
             m_in = int(self.MARGIN_S * self.fs)
             a_in = max(0, (int(a / self.r) - m_in) // self.q * self.q)
             n_in = max(int(self.CHUNK_S * self.fs), int(n / self.r) + 2 * m_in + 2 * self.q)
-            chunk = self.x[a_in:a_in + n_in]
-            y = Spectrum(chunk, self.fs).extract(self.f, self.fso)
-            a0 = int(round(a_in * self.r))
-            m = int(m_in * self.r)
-            lo = a0 + (0 if a_in == 0 else m)
-            hi = a0 + len(y) - (0 if a_in + n_in >= len(self.x) else m)
-            self.seg = s = (a0, y, lo, hi)
-            if a < lo or a + n > hi:
+            key = (self._print(), self.fs, self.f, self.fso, a_in, n_in)
+            s = _SEGMENTS.get(key)
+            if s is None:
+                chunk = self.x[a_in:a_in + n_in]
+                y = Spectrum(chunk, self.fs).extract(self.f, self.fso)
+                a0 = int(round(a_in * self.r))
+                m = int(m_in * self.r)
+                lo = a0 + (0 if a_in == 0 else m)
+                hi = a0 + len(y) - (0 if a_in + n_in >= len(self.x) else m)
+                s = (a0, y, lo, hi)
+                _SEGMENTS[key] = s
+                while len(_SEGMENTS) > SEGMENT_CACHE:
+                    _SEGMENTS.popitem(last=False)
+            else:
+                _SEGMENTS.move_to_end(key)
+            self.seg = s
+            if a < s[2] or a + n > s[3]:
                 return None
         return s[1][a - s[0]:a - s[0] + n]
+
+    def _print(self):
+        """Empreinte de la capture (adresse, longueur, quelques échantillons) : deux captures successives
+        peuvent occuper la même adresse mémoire, leur contenu les distingue."""
+        if self._fp is None:
+            x = self.x
+            step = max(1, len(x) // 64)
+            self._fp = (x.__array_interface__["data"][0], len(x), hash(np.ascontiguousarray(x[::step]).tobytes()))
+        return self._fp
 
     def refine(self, frame_pos, span=4):
         """Début de trame (sous-trame 0) recalé sur le PSS, à ± span échantillons."""
@@ -1434,21 +1476,30 @@ def dc_leak(x, fs, cell, max_frames=20):
 LOAD_REL = 0.25          # un RB est occupé s'il dépasse son plancher d'au moins ¼ (−6 dB) du CRS local
 LOAD_FLOOR_CAP = 3.0     # plancher d'un RB plafonné à 3 × le bruit estimé (cellule pleine en permanence)
 LOAD_MIN_RATIO = 1.5     # RB exploitable : CRS local au moins 1,5 × son plancher (sinon creux, bord filtré)
+LOAD_CLEAN = 10.0        # CRS ≥ 10 × bruit : signal propre, un RB jamais au repos est une cellule pleine
+LOAD_FOREIGN = 5.0       # énergie des RB occupés > 5 × CRS d'un port : impossible pour la cellule seule
 LOAD_MIN_SNR_DB = 0.0
+LOAD_CFI_EVERY = 5       # CFI et bruit estimés sur une sous-trame sur 5
 
 
-def rb_load(x, fs, cell, max_frames=20):
+def rb_load(x, fs, cell, max_frames=50):
     """Charge descendante d'une cellule : part des blocs de ressources (RB) du canal de données qui portent
     du signal, sous-trame par sous-trame, et taille de la zone de contrôle (CFI, 1 à 3 symboles : plus il y a
     de téléphones servis à l'instant, plus elle grandit). Énergie seulement : rien n'est décodé, aucun
     téléphone n'est distingué.
+
+    Mesurée sur 500 ms : le trafic vient par rafales, 200 ms ne suffisent pas (réel :
+    la même cellule à 6 % puis 72 % à cinq minutes d'écart). Les données sont prises après 3 symboles (zone
+    de contrôle la plus grande), pour toutes les sous-trames.
 
     Chaque RB est jugé par rapport à lui-même, car le canal et le filtre du HackRF font varier le niveau
     d'un facteur 10 d'un bout à l'autre de la porteuse : plancher = 10e centile de sa puissance (hors CRS,
     après la zone de contrôle) au fil des sous-trames, plafonné à LOAD_FLOOR_CAP × le bruit estimé sur le
     CRS ; il est occupé s'il dépasse ce plancher de LOAD_REL × la puissance du CRS local. Les RB trop
     faibles (creux, bords) et les 6 RB centraux des sous-trames 0 et 5 (synchronisation, PBCH) sont exclus.
-    Une cellule voisine sur la même porteuse ajoute son énergie : la mesure est un majorant.
+    Une cellule voisine sur la même porteuse ajoute son énergie : la mesure est un majorant ; "foreign" le
+    signale quand l'énergie des RB occupés dépasse LOAD_FOREIGN × celle du CRS d'un port. Une donnée reçue
+    cumule les ports d'émission (2 × ρA × CRS, ρA ≤ +3 dB : au plus ≈ 4) ; au-delà, le surplus vient d'ailleurs.
     → {"load_pct" (moyenne), "peak_pct" (sous-trame la plus chargée), "cfi_mean", "subframes", "rb_used"
     (RB exploitables sur le total)} ou None (signal trop faible)."""
     mib, sync = cell.get("mib"), cell.get("_sync")
@@ -1457,8 +1508,15 @@ def rb_load(x, fs, cell, max_frames=20):
     n_rb, ports, pci = mib["n_rb"], mib["ports"], cell["pci"]
     fr = FullRate(x, fs, sync["f_shift"], n_rb, cell["nid2"])
     K = 12 * n_rb
-    data = ~crs_mask(n_rb, pci, ports)
+    crs = crs_mask(n_rb, pci, ports)
+    data = ~crs
+    data[:3 + (n_rb <= 10)] = False          # zone de contrôle la plus grande : la même pour toutes les sous-trames
     rb_of = np.arange(K) // 12
+    # matrices de regroupement par RB : énergie moyenne des données et du CRS de chaque RB, en un produit
+    Md = np.zeros((K, n_rb))
+    Md[np.arange(K), rb_of] = 1
+    nd = data.sum(axis=0) @ Md
+    nc = crs.sum(axis=0) @ Md
     c0 = K // 2 - 36
     centre = np.unique(rb_of[c0:c0 + 72])
     P, S, cfis, noises = [], [], [], []
@@ -1469,29 +1527,37 @@ def rb_load(x, fs, cell, max_frames=20):
             g = fr.subframe(pos, sf)
             if g is None:
                 continue
-            H, pw, snr = channel_estimate(g, pci, n_rb, ports, sf_slot0=2 * sf)
-            cfi, _ = read_cfi(g, H, pci, sf, n_rb, ports)
-            m = data.copy()
-            m[:cfi + (n_rb <= 10)] = False
-            prb = np.bincount(rb_of, (np.abs(g) ** 2 * m).sum(axis=0), n_rb) / np.maximum(np.bincount(rb_of, m.sum(axis=0), n_rb), 1)
+            e = np.abs(g) ** 2
+            prb = ((e * data).sum(axis=0) @ Md) / np.maximum(nd, 1)
             if sf in (0, 5):
                 prb[centre] = np.nan
             P.append(prb)
-            S.append(np.bincount(rb_of, (np.abs(H) ** 2).mean(axis=(0, 1)), n_rb) / 12)
-            cfis.append(cfi)
-            noises.append(pw / 10 ** (snr / 10))
+            S.append(((e * crs).sum(axis=0) @ Md) / np.maximum(nc, 1))
+            if len(P) % LOAD_CFI_EVERY == 1:     # CFI et bruit : une sous-trame sur LOAD_CFI_EVERY suffit
+                H, pw, snr = channel_estimate(g, pci, n_rb, ports, sf_slot0=2 * sf)
+                cfis.append(read_cfi(g, H, pci, sf, n_rb, ports)[0])
+                noises.append(pw / 10 ** (snr / 10))
     if len(P) < 20:
         return None
-    P, S = np.array(P), np.median(np.array(S), axis=0)
-    floor = np.minimum(np.nanquantile(P, 0.1, axis=0), LOAD_FLOOR_CAP * float(np.median(noises)))
-    good = S >= LOAD_MIN_RATIO * floor
+    noise = float(np.median(noises))
+    P, S = np.array(P), np.maximum(np.median(np.array(S), axis=0) - noise, 1e-12)
+    q10 = np.nanquantile(P, 0.1, axis=0)
+    # RB vu au repos : son plancher est mesuré. Jamais au repos : cellule pleine si le signal est propre
+    # (plancher = bruit, plafonné), sinon énergie des voisines ou bruit trop fort → RB écarté.
+    idle = S >= LOAD_MIN_RATIO * q10
+    full = ~idle & (S >= LOAD_CLEAN * noise)
+    floor = np.where(idle, q10, np.minimum(q10, LOAD_FLOOR_CAP * noise))
+    good = idle | full
     if good.sum() < max(3, n_rb // 2):
         return None
     P, floor, S = P[:, good], floor[good], S[good]
     busy = P > floor + LOAD_REL * S
     occ = np.array([float(np.mean(b[~np.isnan(p)])) for b, p in zip(busy, P)])
+    rel = ((P - floor) / S)[busy]
+    rel = float(np.median(rel)) if rel.size else 0.0
     return {"load_pct": round(100 * float(occ.mean()), 1), "peak_pct": round(100 * float(occ.max()), 1),
-            "cfi_mean": round(float(np.mean(cfis)), 2), "subframes": len(occ), "rb_used": f"{int(good.sum())}/{n_rb}"}
+            "cfi_mean": round(float(np.mean(cfis)), 2), "subframes": len(occ), "rb_used": f"{int(good.sum())}/{n_rb}",
+            "rel_power": round(rel, 2), "foreign": rel > LOAD_FOREIGN}
 
 
 PAGING_NB = {"fourT": 4.0, "twoT": 2.0, "oneT": 1.0, "halfT": 0.5, "quarterT": 0.25, "oneEighthT": 0.125,

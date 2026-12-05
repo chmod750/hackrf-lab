@@ -204,7 +204,7 @@ def _sib1_full(period_rf=8, window=20, ss_offset=2):
                                                    "monitoringSlotPeriodicityAndOffset": ("sl10", ss_offset), "duration": 7,
                                                    "monitoringSymbolsWithinSlot": (8192, 14), "nrofCandidates": cands,
                                                    "searchSpaceType": ("common", {"dci-Format0-0-AndFormat1-0": {}})}],
-                        "searchSpaceSIB1": 0, "searchSpaceOtherSystemInformation": 1}),
+                        "searchSpaceSIB1": 0, "searchSpaceOtherSystemInformation": 1, "pagingSearchSpace": 0}),
                     "pdsch-ConfigCommon": ("setup", {"pdsch-TimeDomainAllocationList": [
                         {"k0": 0, "mappingType": "typeA", "startSymbolAndLength": 40},
                         {"k0": 0, "mappingType": "typeA", "startSymbolAndLength": 53}]})},
@@ -251,6 +251,38 @@ def test_sib1_then_other_si_synthetic():
     (eu,) = s["sibs"]["sib5"]
     assert eu["earfcn"] == 6300 and eu["band"] == 20 and eu["priority"] == 4
     json.dumps(s)
+
+
+def _pcch_bytes():
+    """Message de paging : un enregistrement par 5G-S-TMSI, un par I-RNTI (identités fictives)."""
+    from pycrate_asn1dir import RRCNR
+    m = RRCNR.NR_RRC_Definitions.PCCH_Message
+    m.set_val({"message": ("c1", ("paging", {"pagingRecordList": [
+        {"ue-Identity": ("ng-5G-S-TMSI", (0x123456789ABC, 48))}, {"ue-Identity": ("fullI-RNTI", (0xABCDEF0123, 40))}]}))})
+    return m.to_uper()
+
+
+def test_paging_5g_synthetic_counts_only():
+    """Paging 5G : DCI au P-RNTI aux occasions du SIB1 (espace de recherche 0), PDSCH (DMRS depuis le point A,
+    facteur d'échelle), message PCCH → comptes (enregistrements, messages courts), aucune identité gardée."""
+    ss = _ss(3550e6, 0)
+    sib1 = _sib1_full()
+    d = nr_sib1.parse_sib1(sib1)
+    assert d["paging_search_space"] == 0 and d["paging"] == dict(cycle_rf=128, n="oneT", offset=0, ns=1)
+    assert nr_sib1.parse_pcch(_pcch_bytes()) == dict(records=2, tmsi=1, irnti=1)
+    geo0 = nr_sib1.geometry(ss, dict(coreset0=12, k_ssb=12))
+    pg = dict(payload=_pcch_bytes(), frames=(3, 7, 11), tdra=d["pdsch_tdra"], row=0, crb0=34 // 2 - geo0["offset"],
+              mcs=2, rb=(4, 12))
+    y, geo = nr_tx.sib1_signal(211, ss, sib1, beams=(0, 1), ms=200, rb=(2, 24), paging=pg)
+    y2, _ = nr_tx.sib1_signal(211, ss, sib1, beams=(0,), ms=200, rb=(2, 24),
+                              paging=dict(pg, frames=(15,), indicator=3, short=0x80))
+    y2 = y2 - nr_tx.sib1_signal(211, ss, sib1, beams=(0,), ms=200, rb=(2, 24))[0]      # le seul paging en plus
+    r = _read(y + y2, geo, 10)
+    assert r["ok"], r.get("why")
+    p = r["paging"]
+    assert (p["dci"], p["messages"], p["records"], p["tmsi"], p["irnti"]) == (4, 4, 8, 4, 4), p
+    assert (p["short"], p["si_change"], p["etws_cmas"], p["undecoded"]) == (1, 1, 0, 0)
+    assert "ng-5G" not in json.dumps(p) and p["cycle_rf"] == 128
 
 
 def test_ldpc_several_code_blocks():

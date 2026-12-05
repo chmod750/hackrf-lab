@@ -89,7 +89,7 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 
 ### Antennes relais : identification des antennes 2G, 4G et 5G environnantes
 
-**Recherche.** Cocher les bandes (700, 800, 900, 1800, 2100, 2600 MHz, et 3,5 GHz pour la 5G), indiquer le montage d'antenne utilisé (📡, en haut à droite), puis lancer **▶ Chercher**. L'outil capture chaque bande par tranches de 20 MHz (12 MHz en 5G) pour y détecter les cellules, puis effectue une capture centrée sur chaque porteuse afin de lire ses messages. Le gain VGA s'ajuste automatiquement. Une recherche complète dure 4 à 5 minutes (dont 1 min à 1 min 30 pour la 5G). Les recherches sont enregistrées ; la liste **Comparer avec** permet de comparer deux recherches cellule par cellule (antenne A / B, emplacement).
+**Recherche.** Cocher les bandes (700, 800, 900, 1800, 2100, 2600 MHz, et 3,5 GHz pour la 5G), indiquer le montage d'antenne utilisé (📡, en haut à droite), puis lancer **▶ Chercher**. L'outil capture chaque bande par tranches de 20 MHz (12 MHz en 5G) pour y détecter les cellules, puis effectue une capture centrée sur chaque porteuse afin de lire ses messages. Le gain VGA s'ajuste automatiquement. Une recherche complète dure 2 min 30 à 3 min (dont une trentaine de secondes pour la 5G). Les recherches sont enregistrées ; la liste **Comparer avec** permet de comparer deux recherches cellule par cellule (antenne A / B, emplacement).
 
 **Vue d'ensemble.** En tête des résultats, la carte 🪪 **Vue d'ensemble** réunit toutes les cellules, 2G, 4G et 5G, dans un même tableau : opérateur, identifiant radio (BSIC ou PCI), zone (LAC ou TAC), identité de la cellule, RSB, écart d'horloge, charge (4G) et verdict de la vigie. Les sections suivantes (balises 2G, 5G, tableau 4G) en donnent le détail.
 
@@ -109,7 +109,8 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 - **blocs de synchronisation** (SSB) : identifiant physique **PCI**, faisceaux émis, période, et **horloge** de la station (fréquence mesurée sur ses SSB) ;
 - **MIB** : numéro de trame, configuration du CORESET#0 (où chercher le SIB1), cellule interdite ou non ;
 - **SIB1 5G**, lu sur une capture de 0,36 s centrée sur le CORESET#0 ; ses répétitions (environ toutes les 20 ms) sont additionnées jusqu'à obtenir un message valide, ce qui le rend lisible même sous le bruit : **opérateur** (PLMN), zone **TAC**, identité de la cellule (**NCI**), étendue de la porteuse, trame TDD, puissance des SSB, seuil d'accès, SIB annoncés ;
-- **SIB2 à 5**, lus dans leur fenêtre de diffusion, avec une seconde capture (1,4 s au plus) si cette fenêtre tombe après la première : priorités de resélection, autres porteuses 5G, porteuses 4G annoncées.
+- **SIB2 à 5**, lus dans leur fenêtre de diffusion, avec une seconde capture (1,4 s au plus) si cette fenêtre tombe après la première : priorités de resélection, autres porteuses 5G, porteuses 4G annoncées ;
+- **activité**, sur la même capture : **charge** (part des blocs de ressources occupés dans les créneaux descendants, en vue partielle : seule la largeur captée, environ 17 MHz, est vue ; plancher de bruit pris dans les créneaux montants) et **appels de recherche** (paging : messages et appels comptés aux occasions annoncées dans le SIB1, jamais identifiés ; en 5G NSA, les téléphones sont appelés par la 4G, seuls ceux en 5G autonome le sont ici). Le second motif de la trame TDD est lu s'il est annoncé.
 
 Si le SIB1 reste illisible, l'opérateur est déduit du bloc de fréquences que l'Arcep lui a attribué (SFR 3490–3570, Bouygues Telecom 3570–3640, Free 3640–3710, Orange 3710–3800 MHz). Quand plusieurs cellules synchronisées se superposent sans qu'aucune ne domine, seule la présence du signal est indiquée. Le balayage de puissance (« blocs occupés ») est affiché à titre indicatif : la nuit, une cellule peu chargée n'y apparaît pas forcément alors que ses SSB restent lisibles.
 
@@ -272,7 +273,8 @@ La clé reste sur la machine locale : elle n'est ni transmise à l'assistant Cla
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # une seule fois
-.venv/bin/python -m pytest                      # 177 tests, environ 2 min 30, sans HackRF
+.venv/bin/python -m pytest                      # 179 tests, environ 2 min, sans HackRF
+.venv/bin/python -m hackrf_lab.reference enregistrer   # facultatif : captures réelles de référence (HackRF requis)
 ```
 
 Les tests (dossier `tests/`) utilisent des signaux synthétiques et une clé Zigbee de test, sans HackRF. Plusieurs reproduisent des anomalies corrigées afin d'éviter toute régression. Ils couvrent :
@@ -281,8 +283,10 @@ Les tests (dossier `tests/`) utilisent des signaux synthétiques et une clé Zig
 - décodeurs : OOK/FSK, comparaison de paquets et vote entre répétitions (trames X3D synthétiques), Zigbee (canaux, écart de fréquence, spectre inversé, Thread) et son déchiffrement, ADS-B, LoRa (identification, décodage complet, salves faibles) ;
 - LTE : codes convolutif et turbo, adaptation de débit, recherche de cellules, MIB et SIB1 avec 1, 2 ou 4 antennes, DCI 1A et 1C, porteuses de 1,4 à 20 MHz, repliements, contenu des SIB, recherche ciblée, charge (RB occupés, cellule synthétique à charge connue) ;
 - vigie et veille : fausse cellule synthétique, horloge décalée, fantômes, raie centrale, signature srsRAN, paging, copie de cellule, zone isolée, balises GSM (détection, horloge, décodage complet d'une balise synthétique, règles), journal de la veille (y compris un tour dont la recherche a été supprimée), indicateur 5G NSA comparé par bande, charge des cellules gardée à chaque tour ;
-- 5G : codes polaire (PBCH, DCI) et LDPC, lecture des SSB synthétiques (PCI, faisceaux, MIB, rotation de phase entre symboles, bruit à −3 dB), SIB1 synthétique (CORESET#0 de 24 ou 48 RB, 1 ou 2 symboles, répétitions combinées), SIB2 et SIB5 synthétiques lus dans leur fenêtre, LDPC en plusieurs blocs de code, passe 5G de la recherche jusqu'à l'opérateur lu, horloge 5G (dérive 4G, médiane des cellules 5G, contre-vérification), règles de vigie 5G (contenu, horloge, référence) ;
+- 5G : codes polaire (PBCH, DCI) et LDPC, lecture des SSB synthétiques (PCI, faisceaux, MIB, rotation de phase entre symboles, bruit à −3 dB), SIB1 synthétique (CORESET#0 de 24 ou 48 RB, 1 ou 2 symboles, répétitions combinées), SIB2 et SIB5 synthétiques lus dans leur fenêtre, LDPC en plusieurs blocs de code, passe 5G de la recherche jusqu'à l'opérateur lu, horloge 5G (dérive 4G, médiane des cellules 5G, contre-vérification), règles de vigie 5G (contenu, horloge, référence), paging 5G (P-RNTI, message PCCH, messages courts) et charge 5G synthétiques ;
 - API web et WebSocket.
+
+**Captures réelles de référence.** Les signaux synthétiques ne reproduisent ni le bruit réel, ni le canal, ni le filtre du HackRF, ni les cellules voisines. `python -m hackrf_lab.reference enregistrer` refait, à partir de la dernière recherche, une capture centrée sur chaque cellule (4G, balises 2G, 5G) et garde ce que les décodeurs en lisent ; le test `tests/test_reference.py` relit ensuite ces captures à chaque lancement et signale toute différence (identités et messages à l'identique, mesures dans une tolérance ; une lecture qui s'améliore n'est pas une erreur). Après un changement voulu et vérifié des décodeurs, `python -m hackrf_lab.reference relire` met la référence à jour et affiche les différences. Ces captures restent dans `captures/reference/`, hors du dépôt : elles localiseraient le lieu de réception. Sans elles, le test est ignoré.
 
 ### Architecture et API
 
@@ -320,9 +324,11 @@ hackrf_lab/
   gsm_tx.py       émetteur GSM synthétique, pour les tests seulement
   nr.py           5G NR (n78) : SSB, PSS/SSS (PCI), faisceaux (DMRS), PBCH et DCI (code polaire), MIB
   nr_tables.py    tables des codes polaire et LDPC (TS 38.212)
-  nr_sib1.py      5G NR : SIB1 puis SIB2 à 5 (CORESET#0, fenêtres SI, PDCCH et DCI SI-RNTI, PDSCH, répétitions, RRC)
+  nr_sib1.py      5G NR : SIB1 puis SIB2 à 5 (CORESET#0, fenêtres SI, PDCCH et DCI SI-RNTI, PDSCH, répétitions, RRC),
+                  paging (P-RNTI, PCCH, comptes seulement), charge (vue partielle)
   nr_ldpc.py      code LDPC de la 5G (graphes de base, segmentation, adaptation de débit, décodage min-sum)
-  nr_tx.py        émetteur synthétique de SSB et de SIB1, pour les tests seulement
+  nr_tx.py        émetteur synthétique de SSB, SIB1, SI et paging, pour les tests seulement
+  reference.py    captures réelles de référence : enregistrement, relecture, comparaison (hors dépôt)
   veille.py       recherches relancées à intervalle régulier, journal et alertes de la vigie
   calib.py        calibration de l'horloge du HackRF d'après les antennes relais (correction de l'accord)
   assistant.py    assistant Claude (outils : activité, analyse, comparaison de paquets)

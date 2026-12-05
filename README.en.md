@@ -91,7 +91,7 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
 ### Antennes relais (Cell towers): identifying nearby 2G, 4G and 5G towers
 
-**Search.** Tick the bands (700, 800, 900, 1800, 2100, 2600 MHz, and 3.5 GHz for 5G), set the antenna setup in use (📡, top right), then start **▶ Chercher** (search). The tool captures each band in 20 MHz slices (12 MHz for 5G) to detect cells, then takes a capture centred on each carrier to read its messages. The VGA gain adjusts automatically. A full search takes 4 to 5 minutes (1 to 1.5 minutes of it for 5G). Searches are saved; the **Comparer avec** (compare with) list compares two searches cell by cell (antenna A / B, location).
+**Search.** Tick the bands (700, 800, 900, 1800, 2100, 2600 MHz, and 3.5 GHz for 5G), set the antenna setup in use (📡, top right), then start **▶ Chercher** (search). The tool captures each band in 20 MHz slices (12 MHz for 5G) to detect cells, then takes a capture centred on each carrier to read its messages. The VGA gain adjusts automatically. A full search takes 2.5 to 3 minutes (about thirty seconds of it for 5G). Searches are saved; the **Comparer avec** (compare with) list compares two searches cell by cell (antenna A / B, location).
 
 **Overview.** At the top of the results, the 🪪 **Vue d'ensemble** (overview) card gathers all cells, 2G, 4G and 5G, in one table: operator, radio identifier (BSIC or PCI), area (LAC or TAC), cell identity, SNR, clock offset, load (4G) and watch verdict. The following sections (2G beacons, 5G, 4G table) give the details.
 
@@ -111,7 +111,8 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 - **synchronisation blocks** (SSB): physical identity **PCI**, transmitted beams, period, and the station's **clock** (frequency measured on its SSBs);
 - **MIB**: frame number, CORESET#0 configuration (where to look for the SIB1), cell barred or not;
 - **5G SIB1**, read from a 0.36 s capture centred on the CORESET#0; its repetitions (about every 20 ms) are added up until a valid message is obtained, which makes it readable even below the noise: **operator** (PLMN), **TAC** area, cell identity (**NCI**), carrier extent, TDD frame, SSB power, access threshold, announced SIBs;
-- **SIB2 to 5**, read in their broadcast window, with a second capture (1.4 s at most) if that window falls after the first one: reselection priorities, other 5G carriers, announced 4G carriers.
+- **SIB2 to 5**, read in their broadcast window, with a second capture (1.4 s at most) if that window falls after the first one: reselection priorities, other 5G carriers, announced 4G carriers;
+- **activity**, from the same capture: **load** (share of occupied resource blocks in the downlink slots, as a partial view: only the captured width, about 17 MHz, is seen; noise floor taken from the uplink slots) and **paging** (messages and records counted at the occasions announced in SIB1, never identified; in 5G NSA, phones are paged through 4G, only those in 5G standalone are paged here). The second TDD pattern is read if announced.
 
 If the SIB1 remains unreadable, the operator is inferred from the frequency block Arcep assigned to it (SFR 3490–3570, Bouygues Telecom 3570–3640, Free 3640–3710, Orange 3710–3800 MHz). When several synchronised cells overlap with none dominating, only the presence of the signal is reported. The power sweep ("occupied blocks") is shown for information only: at night a lightly loaded cell may not show up there while its SSBs remain readable.
 
@@ -274,7 +275,8 @@ The key stays on the local machine: it is neither sent to the Claude assistant n
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once
-.venv/bin/python -m pytest                      # 177 tests, about 2.5 min, no HackRF needed
+.venv/bin/python -m pytest                      # 179 tests, about 2 min, no HackRF needed
+.venv/bin/python -m hackrf_lab.reference enregistrer   # optional: real reference captures (HackRF required)
 ```
 
 The tests (`tests/` folder) use synthetic signals and a test Zigbee key, with no HackRF. Several reproduce fixed defects to prevent regressions. They cover:
@@ -283,8 +285,10 @@ The tests (`tests/` folder) use synthetic signals and a test Zigbee key, with no
 - decoders: OOK/FSK, packet comparison and voting between repetitions (synthetic X3D frames), Zigbee (channels, frequency offset, inverted spectrum, Thread) and its decryption, ADS-B, LoRa (identification, full decoding, weak bursts);
 - LTE: convolutional and turbo codes, rate matching, cell search, MIB and SIB1 with 1, 2 or 4 antennas, DCI 1A and 1C, 1.4 to 20 MHz carriers, aliases, SIB content, targeted search, load (occupied RBs, synthetic cell with known load);
 - watch (vigie) and periodic watch (veille): synthetic fake cell, offset clock, ghosts, centre spur, srsRAN signature, paging, cloned cell, isolated area, GSM beacons (detection, clock, full decoding of a synthetic beacon, rules), watch log (including a round whose search was deleted), 5G NSA indicator compared per band, cell loads kept at each round;
-- 5G: polar (PBCH, DCI) and LDPC codes, reading synthetic SSBs (PCI, beams, MIB, inter-symbol phase rotation, noise at −3 dB), synthetic SIB1 (24 or 48 RB CORESET#0, 1 or 2 symbols, combined repetitions), synthetic SIB2 and SIB5 read in their window, LDPC with several code blocks, 5G pass of the search up to the operator read, 5G clock (4G drift, median of the 5G cells, cross-check), 5G watch rules (contents, clock, reference);
+- 5G: polar (PBCH, DCI) and LDPC codes, reading synthetic SSBs (PCI, beams, MIB, inter-symbol phase rotation, noise at −3 dB), synthetic SIB1 (24 or 48 RB CORESET#0, 1 or 2 symbols, combined repetitions), synthetic SIB2 and SIB5 read in their window, LDPC with several code blocks, 5G pass of the search up to the operator read, 5G clock (4G drift, median of the 5G cells, cross-check), 5G watch rules (contents, clock, reference), synthetic 5G paging (P-RNTI, PCCH message, short messages) and 5G load;
 - web API and WebSocket.
+
+**Real reference captures.** Synthetic signals reproduce neither real noise, nor the channel, nor the HackRF's filter, nor neighbouring cells. `python -m hackrf_lab.reference enregistrer` takes, from the latest search, a capture centred on each cell (4G, 2G beacons, 5G) and keeps what the decoders read from it; the test `tests/test_reference.py` then re-reads these captures at every run and reports any difference (identities and messages identical, measurements within a tolerance; a read that improves is not an error). After an intended and verified change to the decoders, `python -m hackrf_lab.reference relire` updates the reference and shows the differences. These captures stay in `captures/reference/`, out of the repository: they would reveal the reception site. Without them, the test is skipped.
 
 ### Architecture and API
 
@@ -322,9 +326,11 @@ hackrf_lab/
   gsm_tx.py       synthetic GSM transmitter, for tests only
   nr.py           5G NR (n78): SSB, PSS/SSS (PCI), beams (DMRS), PBCH and DCI (polar code), MIB
   nr_tables.py    polar and LDPC code tables (TS 38.212)
-  nr_sib1.py      5G NR: SIB1 then SIB2 to 5 (CORESET#0, SI windows, PDCCH and SI-RNTI DCI, PDSCH, repetitions, RRC)
+  nr_sib1.py      5G NR: SIB1 then SIB2 to 5 (CORESET#0, SI windows, PDCCH and SI-RNTI DCI, PDSCH, repetitions, RRC),
+                  paging (P-RNTI, PCCH, counts only), load (partial view)
   nr_ldpc.py      5G LDPC code (base graphs, segmentation, rate matching, min-sum decoding)
-  nr_tx.py        synthetic SSB and SIB1 transmitter, for tests only
+  nr_tx.py        synthetic SSB, SIB1, SI and paging transmitter, for tests only
+  reference.py    real reference captures: recording, re-reading, comparison (kept out of the repo)
   veille.py       searches re-run at regular intervals, log and alerts of the watch
   calib.py        HackRF clock calibration from cell towers (tuning correction)
   assistant.py    Claude assistant (tools: activity, analysis, packet comparison)

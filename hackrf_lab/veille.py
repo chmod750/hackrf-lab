@@ -67,7 +67,7 @@ def loads(result):
         if m:
             out.append(dict(f_mhz=round(c["f_dl_hz"] / 1e5) / 10, pci=c.get("pci"), operator=C.operator_of(c),
                             load_pct=m["load_pct"], peak_pct=m["peak_pct"], cfi=m["cfi_mean"],
-                            weak=(m.get("snr_db") if m.get("snr_db") is not None else 99) < LOAD_WEAK_DB))
+                            weak=bool(m.get("foreign")) or (m.get("snr_db") if m.get("snr_db") is not None else 99) < LOAD_WEAK_DB))
     return out
 
 

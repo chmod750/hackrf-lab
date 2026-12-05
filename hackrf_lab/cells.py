@@ -31,7 +31,7 @@ GSM_BANDS = ("B8", "B3")   # 900 et 1800 MHz : bandes partagées avec la 2G
 # logicielle sans GPS (USRP, bladeRF…) dérive d'un ppm ou plus. On compare chaque cellule à la dérive du HackRF,
 # commune à toutes les cellules (mesurée à ±0,01–0,02 ppm sur de vraies recherches).
 CLOCK_FRAMES = 20
-LOAD_FRAMES = 20           # charge (RB occupés) mesurée sur 200 ms
+LOAD_FRAMES = 50           # charge (RB occupés) mesurée sur 500 ms (le trafic vient par rafales)
 CLOCK_SUSPECT_PPM = 0.1     # deux fois la tolérance de la norme
 # Sous-porteuse centrale : vide chez une station de base, raie de fuite d'oscillateur chez beaucoup de SDR.
 # Mesurée seulement si la porteuse tient entière dans la capture (sinon le repliement remplit le centre) et

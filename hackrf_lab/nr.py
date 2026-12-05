@@ -16,9 +16,10 @@ from fractions import Fraction
 from functools import lru_cache
 
 import numpy as np
-from scipy.signal import fftconvolve, resample_poly
+import scipy.fft as sfft
+from scipy.signal import resample_poly
 
-from .lte import gold
+from .lte import Spectrum, gold
 from .nr_tables import P, PI_IL, Q
 
 SCS = 30e3
@@ -367,14 +368,24 @@ def _pss_replica(nid2):
 _PSS_T = [_pss_replica(i) for i in range(3)]
 
 
+@lru_cache(maxsize=12)
+def _pss_fft(nid2, n):
+    """Spectre conjugué de la réplique PSS normalisée (corrélation par FFT de taille n)."""
+    ref = _PSS_T[nid2]
+    return np.conj(sfft.fft(ref / np.linalg.norm(ref), n)).astype(np.complex64)
+
+
 def pss_peaks(y, min_q=0.4, max_peaks=24):
     """Pics PSS (normalisés 0…1) : [(indice du début utile du symbole, N_ID2, qualité)]."""
-    e = np.sqrt(np.convolve(np.abs(y) ** 2, np.ones(NFFT), mode="valid")) + 1e-12
+    y = np.asarray(y, np.complex64)
+    ce = np.cumsum(np.r_[0.0, np.abs(y).astype(np.float64) ** 2])
+    e = np.sqrt(np.maximum(ce[NFFT:] - ce[:-NFFT], 0)) + 1e-12          # énergie glissante sur NFFT
+    n = sfft.next_fast_len(len(y) + NFFT, real=False)
+    Y = sfft.fft(y, n, workers=-1)       # une FFT du signal, une corrélation par racine (sans repliement)
     out = []
     for nid2 in range(3):
-        ref = _PSS_T[nid2]
-        c = np.abs(fftconvolve(y, np.conj(ref[::-1]), mode="valid")) / np.linalg.norm(ref)
-        q = c[:len(e)] / e[:len(c)]
+        c = np.abs(sfft.ifft(Y * _pss_fft(nid2, n), workers=-1)[:len(e)])
+        q = c / e
         idx = np.flatnonzero(q > min_q)
         for i in idx[np.argsort(-q[idx])]:
             if all(abs(i - p[0]) > NFFT for p in out):
@@ -503,8 +514,11 @@ def scan(x, fs, fc, f_lo=None, f_hi=None, ppm=0.0, min_q=0.4, list_size=8):
     lo = (fc - fs / 2 + 4e6) if f_lo is None else max(f_lo, fc - fs / 2 + 4e6)
     hi = (fc + fs / 2 - 4e6) if f_hi is None else min(f_hi, fc + fs / 2 - 4e6)
     out = []
-    for ss_ref, gscn in gscn_ref(lo, hi):
-        y = to_ssb_rate(x, fs, ss_ref * (1 + ppm * 1e-6) - fc)
+    cand = gscn_ref(lo, hi)
+    spec = Spectrum(x, fs) if len(cand) > 1 else None   # une FFT pour toutes les positions SSB candidates
+    for ss_ref, gscn in cand:
+        f_rel = ss_ref * (1 + ppm * 1e-6) - fc
+        y = to_ssb_rate(x, fs, f_rel) if spec is None else spec.extract(f_rel, FS)
         peaks = pss_peaks(y, min_q=min_q)
         if not peaks:
             continue
