@@ -60,6 +60,8 @@ Le laboratoire fonctionne avec un **HackRF One** ou un **bladeRF 2.0 micro** (xA
 | Recherche d'antennes relais | `hackrf_transfer` à chaque capture | radio ouverte pendant toute la recherche (captures sans relance d'un programme) |
 | Horloge | ±10 ppm à 25 °C (mesurée : −2,3 ppm) | oscillateur compensé, ±1 ppm (mesuré : +0,15 ppm) |
 
+**Branchement du bladeRF** : l'antenne va sur **RX1**, le seul port utilisé (Live, balayage, recherche, veille LoRa ; l'alimentation d'antenne part aussi sur RX1). RX2, TX1 et TX2 ne servent pas : le labo n'émet jamais, et les laisser sans antenne ne pose aucun problème.
+
 **Ce qui change avec le bladeRF**
 - **Calibration d'horloge propre à chaque radio** : `captures/calibration.json` (HackRF) et `captures/calibration-bladerf.json` (bladeRF). Chaque capture note la radio qui l'a enregistrée ; l'analyse corrige l'horloge avec la calibration de cette radio.
 - **Bruit du convertisseur** : avec le filtre de réception par défaut de la puce (DEC1), le bruit est le plus bas au centre mais remonte d'environ 12 dB vers les bords (±0,43 × l'échantillonnage). Le Live et les enregistrements gardent ce réglage. Le balayage et la recherche d'antennes relais utilisent le filtre DEC2 : bruit plat sur toute la largeur, 2 à 3 dB plus haut au centre. Sans cela, l'inventaire voyait du « signal » au bord de chaque pas de 20 MHz.

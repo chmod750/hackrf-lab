@@ -60,6 +60,8 @@ The lab works with a **HackRF One** or a **bladeRF 2.0 micro** (xA4 or xA9), one
 | Cell tower search | `hackrf_transfer` for each capture | radio kept open for the whole search (no program restart per capture) |
 | Clock | ±10 ppm at 25 °C (measured: −2.3 ppm) | compensated oscillator, ±1 ppm (measured: +0.15 ppm) |
 
+**Connecting the bladeRF**: the antenna goes on **RX1**, the only port used (Live, sweep, search, LoRa watch; antenna power is also sent on RX1). RX2, TX1 and TX2 are not used: the lab never transmits, and leaving them without an antenna is harmless.
+
 **What changes with the bladeRF**
 - **Clock calibration per radio**: `captures/calibration.json` (HackRF) and `captures/calibration-bladerf.json` (bladeRF). Each capture records the radio that made it; the analysis corrects the clock with that radio's calibration.
 - **Converter noise**: with the chip's default receive filter (DEC1), noise is lowest in the centre but rises by about 12 dB towards the edges (±0.43 × sample rate). Live and recordings keep this setting. The sweep and the cell tower search use the DEC2 filter: flat noise across the whole width, 2 to 3 dB higher in the centre. Without it, the survey saw "signal" at the edge of every 20 MHz step.
