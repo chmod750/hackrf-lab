@@ -2,7 +2,7 @@
 
 🇫🇷 [Version française](README.md)
 
-HackRF Lab is a local web laboratory for learning and radio analysis with a **HackRF One** (and, optionally, a PortaPack) or a **bladeRF 2.0 micro**: real-time display and listening, recording, signal analysis, identification of 2G, 4G and 5G cell towers, measurement of their activity (4G load) and detection of fake cell towers ("IMSI catchers"). Interface in French or English.
+HackRF Lab is a local web laboratory for learning and radio analysis, built first for the **HackRF One** (and, optionally, its PortaPack). The **bladeRF 2.0 micro** is also supported, and a standard **RTL-SDR** will be soon (see [Supported radios](#supported-radios-hackrf-one-or-bladerf-20-micro)). It offers real-time display and listening, recording, signal analysis, identification of 2G, 4G and 5G cell towers, measurement of their activity (4G load) and detection of fake cell towers ("IMSI catchers"). Interface in French or English.
 
 <!-- sommaire -->
 **Contents**
@@ -34,7 +34,7 @@ HackRF Lab is a local web laboratory for learning and radio analysis with a **Ha
 ## Prerequisites
 
 **Hardware**
-- A **HackRF One** or a **bladeRF 2.0 micro** connected over USB (see [Supported radios](#supported-radios-hackrf-one-or-bladerf-20-micro)); for the HackRF: With a PortaPack (Mayhem firmware), the **HackRF** application must be running on the PortaPack so that the computer can control the radio.
+- A **HackRF One** or a **bladeRF 2.0 micro** connected over USB (see [Supported radios](#supported-radios-hackrf-one-or-bladerf-20-micro)). With a PortaPack (Mayhem firmware), the **HackRF** application must be running on the PortaPack so that the computer can control the radio.
 - An **antenna** suited to the band under study.
 - Optional: a PortaPack, to record in the field and import the files into the lab afterwards.
 
@@ -48,7 +48,7 @@ HackRF Lab is a local web laboratory for learning and radio analysis with a **Ha
 
 ## Supported radios: HackRF One or bladeRF 2.0 micro
 
-The lab works with a **HackRF One** or a **bladeRF 2.0 micro** (xA4 or xA9), one radio at a time. Choose the radio in the header (📻); the choice is saved in `captures/radio.json`. Without a saved choice, the bladeRF is used if it is plugged in, otherwise the HackRF. The radio cannot be switched during Live, a sweep, a search or the watch.
+The lab was designed for the **HackRF One**: it is the reference radio, on which every feature was developed. The **bladeRF 2.0 micro** (xA4 or xA9) is supported for everything except reference captures. Support for a standard **RTL-SDR** (about 24 MHz – 1.7 GHz) is planned. One radio is used at a time. Choose the radio in the header (📻); the choice is saved in `captures/radio.json`. Without a saved choice, the bladeRF is used if it is plugged in, otherwise the HackRF. The radio cannot be switched during Live, a sweep, a search or the watch.
 
 | | HackRF One | bladeRF 2.0 micro |
 |---|---|---|
@@ -103,19 +103,19 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
 **Language.** The **FR / EN** menu at the top right switches the whole interface to English: labels, server messages (watch, frame details, analyses), the Learn guide and the assistant's answers. On first launch the language follows the browser's; the choice is then kept in the browser. Names and notes you type (captures, markers, surveys) are not translated.
 
-**Layout.** At the top: the five tabs and, on the right, a HackRF status indicator ("HackRF idle", "Receiving", "Sweep running"). On the left: the tab's settings panel, which can be widened by dragging its edge or collapsed with **‹**. On the right: charts and results. Hovering over a chart displays the value under the pointer.
+**Layout.** At the top: the five tabs and, on the right, the radio selector (📻) and its status ("HackRF idle" or "bladeRF idle", "Receiving", "Sweep running"). On the left: the tab's settings panel, which can be widened by dragging its edge or collapsed with **‹**. On the right: charts and results. Hovering over a chart displays the value under the pointer.
 
 ### Live: real-time display and listening
 
 ![Live tab: spectrum and waterfall of the 2.4 GHz band (Wi-Fi and Bluetooth)](docs/img/live.webp)
 
 1. **Frequency.** A **preset** (FM, aviation, ISM 433, ISM 868, LoRa, ADS-B, Zigbee…) sets the frequency, bandwidth and demodulation, and displays a recommendation. The frequency can also be typed in MHz (confirm with **Enter**), adjusted with the ±100 kHz / ±1 MHz buttons, or with the mouse wheel over the spectrum (Shift+wheel: ±1 MHz).
-2. **Sample rate**: the visible bandwidth (2 to 20 MHz). The wider it is, the larger the recordings.
-3. **Gains**: recommended starting values are LNA 16 and VGA 20, with the amplifier off. **🎚 Auto gain (10 s)** adjusts the gain while the signal is transmitted: it decreases on saturation (or when the peak exceeds −3 dBFS) and increases at the end if the signal remains weak.
+2. **Sample rate**: the visible bandwidth (2 to 20 MHz; up to 40 MHz with the bladeRF). The wider it is, the larger the recordings.
+3. **Gains**: with the HackRF, recommended starting values are LNA 16 and VGA 20, with the amplifier off; with the bladeRF, a single gain (start at 30 dB). **🎚 Auto gain (10 s)** adjusts the gain while the signal is transmitted: it decreases on saturation (or when the peak exceeds −3 dBFS) and increases at the end if the signal remains weak.
 4. **▶ Start**. The **spectrum** (top) shows power per frequency, with the smoothed spectrum in green. The **waterfall** (below) keeps the history, with time flowing downwards. An FM station appears as a wide continuous band, a remote control as a short trace.
 5. **Indicators**: **ADC clipping** must stay at 0 % (otherwise reduce the gain); **Lost blocks** must stay at 0 (otherwise the computer cannot keep up: reduce the sample rate). **Channel level** and **Peak** give the power of the signal being listened to.
 6. **Listening**: **WFM** (FM radio), **NFM** (walkie-talkies, amateur radio) or **AM** (aviation) demodulation. A **click** on the spectrum selects the signal (the blue area shows the demodulated channel); a **double-click** re-centres the radio on it. The **squelch** mutes the audio below a threshold.
-7. **Recording** (bottom of the panel): name, antenna and filter used, duration, then **⏺ Record**. During recording, **📍 Marker** timestamps an action ("up button"…). The recording (raw IQ, .cs8) then appears in the Captures tab; a **red alert** reports a saturated recording.
+7. **Recording** (bottom of the panel): name, antenna and filter used, duration, then **⏺ Record**. During recording, **📍 Marker** timestamps an action ("up button"…). The recording (raw IQ: .cs8 with the HackRF, .cs16 with the bladeRF) then appears in the Captures tab; a **red alert** reports a saturated recording.
 
 ### Sweep: locating transmissions
 
@@ -123,6 +123,8 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
 - **Sweep**: choose a range (up to 1–6000 MHz) and a resolution, then **▶ Sweep**. The swept spectrum keeps the maximum in yellow (max-hold); the waterfall and the peak list fill up. Clicking a frequency sends it to the Live tab.
 - **Survey**: choose a range, a number of passes and a note ("night", "ANT500"), then **📋 Run survey**. The result is a per-band table showing the **peak** (dBFS), the **margin** above noise, the **occupied** share of the band and its **activity** (share of passes in which it transmits). Surveys are saved; the **Compare with** list compares two of them (day / night, antenna A / B), and **🗑 Delete this survey** removes the one shown (after confirmation). Sweep artifacts (a peak at the edge of a 20 MHz step, at a recurring position) are discarded.
+
+![Survey from 1 to 6000 MHz compared with another (difference column)](docs/img/inventaire.webp)
 
 - **Exploring a band**: in the survey table, clicking a band (or **🔍 Explore**) sweeps it alone, finely (2.5 to 100 kHz bins) and for longer (15 s to 2 min), to narrow things down to one transmitter:
   1. a **band waterfall** (time flows downwards) shows who transmits when;
@@ -132,11 +134,9 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
   Pattern and activity come from the sweep, in 0.1 s slots: a shorter emission counts as one slot. A weak transmitter (less than 14 dB above noise) has an uncertain pattern, flagged as such. Several devices on the same frequency show only once in the table: they are separated at analysis time, by their frames.
 
-![Survey from 1 to 6000 MHz compared with another (difference column)](docs/img/inventaire.webp)
-
 ### Cell towers: identifying nearby 2G, 4G and 5G towers
 
-**Search.** Tick the bands (700, 800, 900, 1800, 2100, 2600 MHz, and 3.5 GHz for 5G), set the antenna setup in use (📡, top right), then start **▶ Search**. The tool captures each band in 20 MHz slices (12 MHz for 5G) to detect cells, then takes a capture centred on each carrier to read its messages. The VGA gain adjusts automatically. A full search takes 1 min 40 s to 2 minutes (25 to 40 s of it for 5G): captures are decoded on several CPU cores, at low priority, while the HackRF records the next ones; it takes longer when the processor is busy with other work. Searches are saved. In the left panel, the bands, the note and the **Search** button come first; gains, capture duration and decoding options are under **Advanced settings**.
+**Search.** Tick the bands (700, 800, 900, 1800, 2100, 2600 MHz, and 3.5 GHz for 5G), set the antenna setup in use (📡, top right), then start **▶ Search**. The tool captures each band in 20 MHz slices (12 MHz for 5G) to detect cells, then takes a capture centred on each carrier to read its messages. The gain adjusts automatically (HackRF VGA, bladeRF single gain). A full search takes 1 min 40 s to 2 minutes (25 to 40 s of it for 5G): captures are decoded on several CPU cores, at low priority, while the radio records the next ones; it takes longer when the processor is busy with other work. Searches are saved. In the left panel, the bands, the note and the **Search** button come first; gains, capture duration and decoding options are under **Advanced settings**.
 
 **Overview.** At the top of the results, the 🪪 **Overview** card gathers all cells, 2G, 4G and 5G, in one table: operator, radio identifier (BSIC or PCI), area (LAC or TAC), cell identity, SNR, clock offset, load (4G) and watch verdict. The following sections give the details: 2G beacons, 5G, then the 4G table (collapsed by default).
 
@@ -175,15 +175,15 @@ If the SIB1 remains unreadable, the operator is inferred from the frequency bloc
 
 ![5G section: SIB1, SIB2 to 5, activity and clock of each cell (anonymised data)](docs/img/cells-5g.webp)
 
-**HackRF clock.** Base stations are GPS-synchronised: their apparent frequency offset measures the **HackRF clock error** (in ppm) and its drift during the search (indicator at the top of the results). This value is saved as a **calibration** (`captures/calibration.json`); the Live tab uses it to correct the tuning ("Corriger l'horloge du HackRF" option) and LTE capture analysis takes it into account. The same 4G decoder is used in capture analysis (**LTE / 4G** mode, or **Auto** in a 4G band).
+**Radio clock.** Base stations are GPS-synchronised: their apparent frequency offset measures the **radio clock error** (in ppm) and its drift during the search (indicator at the top of the results). This value is saved as a **calibration**, one per radio (`captures/calibration.json` for the HackRF, `captures/calibration-bladerf.json` for the bladeRF); the Live tab uses it to correct the tuning ("Correct the radio clock" option) and LTE capture analysis takes it into account. The same 4G decoder is used in capture analysis (**LTE / 4G** mode, or **Auto** in a 4G band).
 
 **Comparing two searches.** The **Comparer avec** (compare with) list in the left panel compares the search shown with another one, band by band: mean SNR difference, cells seen on one side only, SIB1s read on each side, and per-cell details. It is used to compare two antennas or two locations.
 
 ![Comparison of two searches, band by band](docs/img/cells-compare.webp)
 
-**Vigie (watch).** The **vigie** (🛡️, at the top of the results) examines each search for indicators of a fake cell tower ("IMSI catcher"); each indicator is explained and graded strong, medium, weak or informational (two medium indicators count as a strong one). In the table, 🛡️ marks the cells concerned, 👯 a duplicate PCI and 👻 a receiver ghost (HackRF artifact, discarded). Some checks rely on previous searches, others do not; details are given in [IMSI catchers: what is detected, what is not](#imsi-catchers-what-is-detected-what-is-not).
+**Vigie (watch).** The **vigie** (🛡️, at the top of the results) examines each search for indicators of a fake cell tower ("IMSI catcher"); each indicator is explained and graded strong, medium, weak or informational (two medium indicators count as a strong one). In the table, 🛡️ marks the cells concerned, 👯 a duplicate PCI and 👻 a receiver ghost (radio artifact, discarded). Some checks rely on previous searches, others do not; details are given in [IMSI catchers: what is detected, what is not](#imsi-catchers-what-is-detected-what-is-not).
 
-**Veille (periodic watch).** The **veille** (🛡️ Veille card in the left panel) re-runs the search every 5 minutes to 1 hour. It never uses the HackRF during a Live session or a sweep: the round is postponed, or interrupted if a Live session starts. Each round is saved in `captures/cells/` (about 0.2 MB); the watch runs as long as the server is running. The log and the 📋 **What changed** card sit below the search results, in a collapsed section whose title summarises the watch (rounds, alerts).
+**Veille (periodic watch).** The **veille** (🛡️ Veille card in the left panel) re-runs the search every 5 minutes to 1 hour. It never uses the radio during a Live session or a sweep: the round is postponed, or interrupted if a Live session starts. Each round is saved in `captures/cells/` (about 0.2 MB); the watch runs as long as the server is running. The log and the 📋 **What changed** card sit below the search results, in a collapsed section whose title summarises the watch (rounds, alerts).
 
 **Watch log.** It opens with two charts: the number of cells at each round (with the rounds where the watch found indicators), then each operator's average 4G load (per-cell detail on hover). It records, for each round, the verdict, the indicators and the number of cells that appeared or disappeared (list on hover; a click opens the corresponding search); an alert, together with a browser notification if permitted, is raised on any medium or strong indicator. A row's 🗑 button removes that round from the log, and **Clear the log** removes them all. When “also delete the searches made by these rounds” is ticked, the searches made by the watch are deleted too; never the ones started by hand. The “What changed” summary is computed from those searches.
 
@@ -217,7 +217,7 @@ The results include:
 - the **I/Q constellation** and the **spectrum of the extracted channel**;
 - the **decoded packets**, in PWM and NRZ, in hexadecimal and in bits. **×5** means 5 identical repetitions, i.e. the remote's code.
 
-In **LTE / 4G** mode, a cell-tower capture is read up to SIB1 (operator, area, identity), with the same decoder as the Cell towers tab and the HackRF clock correction.
+In **LTE / 4G** mode, a cell-tower capture is read up to SIB1 (operator, area, identity), with the same decoder as the Cell towers tab and the clock correction of the radio that recorded it.
 
 ![LTE / 4G mode on a capture: test cell 001-01 read up to SIB1](docs/img/analyse-lte.webp)
 
@@ -266,7 +266,7 @@ Several checks are taken from phone-side tools, restricted to what towers broadc
 | Scenario | Indicator | Level | Conditions |
 |---|---|---|---|
 | Software base station (srsRAN, OpenAirInterface) **left at defaults** | test PLMN 001-01; SIB2/SIB3 settings identical to the software's example file; announced reference power ≤ 5 dBm | strong; strong from 70 % of settings, medium from 50 %; medium | no reference; SIB2 read |
-| Software station **without GPS** (ordinary oscillator), even with a real PLMN | clock offset from all other cells (beyond 0.1 ppm, against ±0.05 ppm for a base station), confirmed by a second, shifted capture | strong (medium without re-check) | no reference; MIB read; several cells in the search to measure the HackRF drift |
+| Software station **without GPS** (ordinary oscillator), even with a real PLMN | clock offset from all other cells (beyond 0.1 ppm, against ±0.05 ppm for a base station), confirmed by a second, shifted capture | strong (medium without re-check) | no reference; MIB read; several cells in the search to measure the radio drift |
 | Software radio **leaking its oscillator** | spur on the centre subcarrier, which the standard leaves empty (> +8 dB above noise) | strong if seen in 2 captures, otherwise medium | no reference; carrier entirely inside a capture and away from its centre |
 | **Single transmit antenna** hardware | 1 antenna port when all the operator's cells have 2 or 4; narrower bandwidth than its own | medium; weak | at least 3 cells of the operator (reference or same search) |
 | Fake tower **not connected to the operator's network** (general case) | no paging in ≈ 1 s while the other cells broadcast some (median ≥ 2 per second) | medium | no reference; SIB2 read; cell received at ≥ 5 dB; at least 2 other cells with paging |
@@ -282,7 +282,7 @@ Several checks are taken from phone-side tools, restricted to what towers broadc
 | Station set up **in a hurry** | SIB1 scheduling only one SI message (no reselection SIB3/SIB5) | weak | no reference; SIB1 read |
 | **Unknown** or **foreign** PLMN | unknown French network; foreign country (normal only near a border) | medium | no reference; SIB1 read |
 | **Fake 2G station** (GSM) | new GSM beacon; beacon clock offset (> 0.5 ppm) | medium (strong beacon) or weak; medium, strong above 1 ppm if the decoding capture (another centre) finds the same offset, weak otherwise | beacon: reference of at least 2 searches with the 900/1800 bands; clock: no reference |
-| **Software 5G station without GPS** | cell clock offset from the HackRF drift measured on 4G (or, without 4G, from the median of the 5G cells): beyond 0.2 ppm, a wider threshold that reflects the precision of a measurement on the SSBs alone | strong if found again on a 2nd capture, otherwise medium | no reference; MIB read; 4G cells in the search, or at least 3 5G cells |
+| **Software 5G station without GPS** | cell clock offset from the radio drift measured on 4G (or, without 4G, from the median of the 5G cells): beyond 0.2 ppm, a wider threshold that reflects the precision of a measurement on the SSBs alone | strong if found again on a 2nd capture, otherwise medium | no reference; MIB read; 4G cells in the search, or at least 3 5G cells |
 | **Fake 5G station** compared with the reference | cell (frequency and PCI) never seen; area (TAC) never seen for the operator; identity (NCI) changed for a known frequency and PCI; SIB2 changed (priority, access threshold); SIB1 without other SIBs, or SIB5 without 4G carriers, when the operator's other 5G cells announce some | medium if received strongly, otherwise weak; same; medium; weak; weak | reference of at least 2 searches including 5G (new cell); SIB1 or SIB2 to 5 read |
 | **Fake 2G station** (GSM beacon contents) | test PLMN (MCC 001 or 999, the OpenBTS / Osmocom defaults); unknown or foreign PLMN; LAC area shared by no other beacon of the operator; empty neighbour list declared complete; reselection offset above 40 dB, or 20 to 40 dB while the other beacons stay at 10 dB or less (40 dB is common on real networks); paging by IMSI; no paging while another beacon broadcasts some | strong; medium; medium (strong beacon) or weak; medium; medium (weak with a single beacon to compare); weak (medium from 3); medium | no reference; system information read; LAC: at least 2 other beacons of the operator |
 | **Fake 2G station** (settings and neighbourhood) | periodic re-registration (T3212) under 30 min, or under 1 h; none of the beacons it announces as neighbours announces it back; more than 80 paging groups while the operator's other beacons have 80 at most; same cell identity (area and number) as a stronger beacon on another channel (info if 15 dB lower: receiver image), or as the one seen on another channel in earlier searches | medium, weak; medium (strong beacon) or weak; weak; medium; medium | no reference (SI3 read); neighbours: at least 2 announced beacons read; groups: 2 other beacons of the operator; identity: same search, or reference with the 900/1800 bands |
@@ -300,7 +300,7 @@ Several checks are taken from phone-side tools, restricted to what towers broadc
 | **Clone** of a cell that is **not audible here**, or received more than 20 dB below the clone | the second transmitter with the same PCI is not visible |
 | Clone **synchronised** within 62 µs of the real cell | mixed up with echoes and correlation sidelobes |
 | Well-configured **standalone 5G** (NR SA) or **3G** (UMTS) interceptor | in 5G: a station with a GPS clock, placed in the imitated operator's block, with its PLMN, area and SIBs copied, is not told apart; a clock offset below 0.2 ppm is not flagged; 5G paging is not read; 3G is not examined |
-| **Bands not searched**: 1500 MHz (B32), 2600 MHz TDD (B38), 2G 850/1900, 5G outside the 3.5 GHz band (700 MHz n28, 2100 MHz n1 shared with 4G, 26 GHz beyond the HackRF's range), or unticked bands | no capture |
+| **Bands not searched**: 1500 MHz (B32), 2600 MHz TDD (B38), 2G 850/1900, 5G outside the 3.5 GHz band (700 MHz n28, 2100 MHz n1 shared with 4G, 26 GHz beyond the radios' range), or unticked bands | no capture |
 | Fake 2G station on the **channel of an already known beacon**, with a GPS clock and copied settings (same LAC, neighbours, reselection) | the beacon is not "new", the clock is right and its contents look like the real beacons' (an identity copied onto **another** channel is flagged) |
 | **Jamming** 4G to push phones to 2G | no jamming check (only, indirectly, cells disappearing) |
 | Interceptor active **between two watch rounds**, or while the watch and server are stopped | no search while it transmits |
@@ -310,18 +310,18 @@ Several checks are taken from phone-side tools, restricted to what towers broadc
 
 ### Measurement methods
 
-- **Transmitter clock**: each cell's frequency measured on its reference signal (CRS, specific to its PCI) to within a hertz; all real cells follow the HackRF's drift (warm-up: about 0.2 ppm in 3 minutes), fitted robustly; a cell more than 0.1 ppm off is re-checked with a capture shifted by 3 MHz (if it disappears: ghost).
+- **Transmitter clock**: each cell's frequency measured on its reference signal (CRS, specific to its PCI) to within a hertz; all real cells follow the radio's drift (HackRF warming up: about 0.2 ppm in 3 minutes), fitted robustly; a cell more than 0.1 ppm off is re-checked with a capture shifted by 3 MHz (if it disappears: ghost).
 - **Centre subcarrier**: power of the centre bin compared with the expected noise, only when the carrier fits entirely in the capture and away from its centre.
 - **Software signature**: about twenty SIB2/SIB3 settings compared with the example files published with srsRAN 4G and OpenAirInterface.
 - **Paging**: read for ≈ 1 s at the occasions announced in SIB2; only counts are kept.
-- **4G load**: power of each RB (excluding the CRS, after the control region), subframe by subframe. Each RB is judged against itself, because the channel and the HackRF's filter make the level vary by a factor of 10 from one end of the carrier to the other. Its floor is the 10th percentile of its power (capped at 3 times the noise estimated on the CRS). It is occupied if it exceeds that floor by a quarter of the local CRS power. RBs that are too weak and the central RBs of the synchronisation subframes are excluded.
+- **4G load**: power of each RB (excluding the CRS, after the control region), subframe by subframe. Each RB is judged against itself, because the channel and the radio's filter make the level vary by a factor of 10 from one end of the carrier to the other. Its floor is the 10th percentile of its power (capped at 3 times the noise estimated on the CRS). It is occupied if it exceeds that floor by a quarter of the local CRS power. RBs that are too weak and the central RBs of the synchronisation subframes are excluded.
 - **Duplicate PCI**: synchronisation-signal correlation accumulated over 5 ms, search for a second peak outside ±62 µs, confirmed by the SSS.
-- **5G**: the transmitter resets the phase at the start of each OFDM symbol (TS 38.211 § 5.4); seen from the receiver, the phase rotates from one symbol to the next (up to 180°), which is compensated before any measurement. The SIB1 is read again using the SSB timing (frame, half-frame, beam) and the HackRF clock error. The SIB1 is read from a 0.36 s capture centred on the CORESET#0 (given by the MIB); its repetitions, about every 20 ms, are added up until a valid message is obtained. SIB2 to 5 are searched for in the window the SIB1 assigns to them (period and length), in the SI search space, including when it lies in a CORESET of its own rather than the CORESET#0; a second capture (1.4 s at most) is taken if that window falls after the first one; their reference signals are counted from the carrier's point A, not from the CORESET#0 as for the SIB1 (TS 38.211 § 7.4.1.1.2). 5G load counts the occupied resource blocks in the downlink slots, with a noise floor taken from the uplink slots. 5G paging is only read in the CORESET#0, at the occasions announced in SIB1; the full TDD frame (first and second pattern, period up to 20 ms) classifies the slots, and an occasion that touches an uplink symbol is skipped (TS 38.304). The clock of a 5G cell is the median of the frequencies measured on its SSBs; from one capture to another it varies by ±0.03 to 0.06 ppm on real cells, hence a 0.2 ppm threshold. Above 2.74 GHz the HackRF adds narrow spurs (up to +35 dB) on a 625 kHz grid; falling inside the SSB, they biased this measurement by 0.17 ppm for some capture centres: they are removed before analysis (pure tones, subtracted without touching the rest of the signal). The HackRF drift is measured again on a 4G cell after the 5G pass, so that 5G measurements are bracketed instead of extrapolated. A measurement on fewer than 3 SSBs stays indicative (≈ in the overview) and is not a watch finding.
+- **5G**: the transmitter resets the phase at the start of each OFDM symbol (TS 38.211 § 5.4); seen from the receiver, the phase rotates from one symbol to the next (up to 180°), which is compensated before any measurement. The SIB1 is read again using the SSB timing (frame, half-frame, beam) and the radio clock error. The SIB1 is read from a 0.36 s capture centred on the CORESET#0 (given by the MIB); its repetitions, about every 20 ms, are added up until a valid message is obtained. SIB2 to 5 are searched for in the window the SIB1 assigns to them (period and length), in the SI search space, including when it lies in a CORESET of its own rather than the CORESET#0; a second capture (1.4 s at most) is taken if that window falls after the first one; their reference signals are counted from the carrier's point A, not from the CORESET#0 as for the SIB1 (TS 38.211 § 7.4.1.1.2). 5G load counts the occupied resource blocks in the downlink slots, with a noise floor taken from the uplink slots. 5G paging is only read in the CORESET#0, at the occasions announced in SIB1; the full TDD frame (first and second pattern, period up to 20 ms) classifies the slots, and an occasion that touches an uplink symbol is skipped (TS 38.304). The clock of a 5G cell is the median of the frequencies measured on its SSBs; from one capture to another it varies by ±0.03 to 0.06 ppm on real cells, hence a 0.2 ppm threshold. Above 2.74 GHz the HackRF adds narrow spurs (up to +35 dB) on a 625 kHz grid; falling inside the SSB, they biased this measurement by 0.17 ppm for some capture centres: they are removed before analysis (pure tones, subtracted without touching the rest of the signal). The radio drift is measured again on a 4G cell after the 5G pass, so that 5G measurements are bracketed instead of extrapolated. A measurement on fewer than 3 SSBs stays indicative (≈ in the overview) and is not a watch finding.
 - **GSM beacons**: FCCH tone at +67.7 kHz at the exact multiframe rhythm; their clock is measured burst by burst (precision ±0.02 to 0.07 ppm); GMSK demodulation with an equaliser (MLSE), block decoding (convolutional code, interleaving, Fire code), neighbour frequency lists.
 
 ### Known false alarms that are filtered out
 
-Receiver ghosts (a "cell" that only exists with one capture centre: wrong clock, SIB1 never read): re-checked with a shifted capture and discarded. The HackRF's own spur at the capture centre and the aliasing of a carrier that overflows the capture: excluded from the centre-spur measurement. Distant new cells or cells of a neighbouring area: weak indicators only. Distant GSM beacons seen intermittently: weak. Control measurements on real searches: clocks within ±0.015 ppm, centre spur from −17 to −3 dB, 10 to 30 % of settings in common with the srsRAN/OAI examples, 2 to 60 pages per second with no IMSI, no duplicate PCI.
+Receiver ghosts (a "cell" that only exists with one capture centre: wrong clock, SIB1 never read): re-checked with a shifted capture and discarded. The radio's own spur at the capture centre and the aliasing of a carrier that overflows the capture: excluded from the centre-spur measurement. Distant new cells or cells of a neighbouring area: weak indicators only. Distant GSM beacons seen intermittently: weak. Control measurements on real searches: clocks within ±0.015 ppm, centre spur from −17 to −3 dB, 10 to 30 % of settings in common with the srsRAN/OAI examples, 2 to 60 pages per second with no IMSI, no duplicate PCI.
 
 ## Optional settings
 
@@ -357,13 +357,14 @@ The key stays on the local machine: it is neither sent to the Claude assistant n
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once
-.venv/bin/python -m pytest                      # 216 tests, about 3 min, no HackRF needed
+.venv/bin/python -m pytest                      # 232 tests, about 3 min, no radio needed
 .venv/bin/python -m hackrf_lab.reference enregistrer   # optional: real reference captures (HackRF required)
 ```
 
-The tests (`tests/` folder) use synthetic signals and a test Zigbee key, with no HackRF. Several reproduce fixed defects to prevent regressions. They cover:
+The tests (`tests/` folder) use synthetic signals and a test Zigbee key, with no radio plugged in. Several reproduce fixed defects to prevent regressions. They cover:
 - reception and captures: automatic gain, cropping and capture size, markers, signal processing (FFT, NFM/AM demodulation), spectrogram and statistics;
-- sweep: surveys (hackrf_sweep format, artifacts);
+- radios: selection and detection, 8- and 16-bit samples, single-gain auto gain, per-radio calibration, bladeRF unplugged or stalled, dropped samples;
+- sweep: surveys (hackrf_sweep format, artifacts, bladeRF software sweep), band exploration (transmitters, merged FSK, rhythm, likely type, bursts);
 - decoders: OOK/FSK, packet comparison and voting between repetitions (synthetic X3D frames), Zigbee (channels, frequency offset, inverted spectrum, Thread) and its decryption, ADS-B, LoRa (identification, full decoding, weak bursts);
 - LTE: convolutional and turbo codes, rate matching, cell search, MIB and SIB1 with 1, 2 or 4 antennas, DCI 1A and 1C, 1.4 to 20 MHz carriers, aliases, SIB content, targeted search, load (occupied RBs, synthetic cell with known load);
 - watch (vigie) and periodic watch (veille): synthetic fake cell, offset clock, ghosts, centre spur, srsRAN signature, paging, cloned cell (confirmed on two captures), isolated area, GSM beacons (detection, clock, full decoding of a synthetic beacon, rules, including those taken from SnoopSnitch), priority-based downgrade and incomplete SIB1 (Rayhunter), watch log (including a round whose search was deleted), period summary (new, disappeared, intermittent cells; persistent signs), GSM clock confirmed by the second capture, 5G NSA indicator compared per band, cell loads kept at each round;
@@ -371,7 +372,7 @@ The tests (`tests/` folder) use synthetic signals and a test Zigbee key, with no
 - English translation: every French text in the interface and server has a translation (`python tests/i18n_extract.py` lists missing ones), variable parts are kept, the English guide has the same structure as the French one;
 - web API and WebSocket.
 
-**Real reference captures.** Synthetic signals reproduce neither real noise, nor the channel, nor the HackRF's filter, nor neighbouring cells. `python -m hackrf_lab.reference enregistrer` takes, from the latest search, a capture centred on each cell (4G, 2G beacons, 5G) and keeps what the decoders read from it; the test `tests/test_reference.py` then re-reads these captures at every run and reports any difference (identities and messages identical, measurements within a tolerance; a read that improves is not an error). After an intended and verified change to the decoders, `python -m hackrf_lab.reference relire` updates the reference and shows the differences. These captures stay in `captures/reference/`, out of the repository: they would reveal the reception site. Without them, the test is skipped.
+**Real reference captures.** Synthetic signals reproduce neither real noise, nor the channel, nor the radio's filter, nor neighbouring cells. `python -m hackrf_lab.reference enregistrer` takes, from the latest search, a capture centred on each cell (4G, 2G beacons, 5G) and keeps what the decoders read from it; the test `tests/test_reference.py` then re-reads these captures at every run and reports any difference (identities and messages identical, measurements within a tolerance; a read that improves is not an error). After an intended and verified change to the decoders, `python -m hackrf_lab.reference relire` updates the reference and shows the differences. These captures stay in `captures/reference/`, out of the repository: they would reveal the reception site. Without them, the test is skipped.
 
 ### Architecture and API
 
@@ -380,8 +381,8 @@ The tests (`tests/` folder) use synthetic signals and a test Zigbee key, with no
 ```
 hackrf_lab/
   server.py       FastAPI web server: REST API, WebSocket /ws (spectrum, audio, sweep, status), interface
-  engines.py      live reception (libhackrf): spectrum, audio demodulation, recording, markers, auto gain;
-                  sweep (hackrf_sweep)
+  engines.py      live reception (libhackrf or libbladeRF): spectrum, audio demodulation, recording, markers,
+                  auto gain; sweep (hackrf_sweep or bladeRF software sweep)
   hackrf_dev.py   direct access to libhackrf (ctypes): live settings changes without restarting
   bladerf_dev.py  direct access to libbladeRF (ctypes): synchronous stream, gain, receive filter, FPGA tuning
   bladerf_sweep.py bladeRF software sweep (20 MHz steps, rows in hackrf_sweep format)
@@ -439,12 +440,12 @@ captures/         captures (not versioned except the demos); captures/inventorie
 | POST | `/api/rx/record`, `/api/rx/record/stop` | record (name, duration, antenna, filter) / stop |
 | POST | `/api/rx/marker` | place a marker in the current recording |
 | POST | `/api/rx/autogain` | start automatic gain (3 to 30 s) |
-| POST | `/api/sweep/start`, `/api/sweep/stop` | continuous hackrf_sweep |
+| POST | `/api/sweep/start`, `/api/sweep/stop` | continuous sweep |
 | POST / GET / DELETE | `/api/inventory`, `/api/inventory/{id}` | run, list, read (`?compare_to=`), delete a survey |
 | POST | `/api/explore`, `/api/explore/stop`, `/api/explore/capture` | explore a band (transmitters, pattern, type), stop it, capture a transmitter (bursts located) |
 | POST | `/api/cells/start`, `/api/cells/stop` | start (`bands`, gains, duration, `keep`, `note`) / stop a cell-tower search (progress over WebSocket) |
 | GET / DELETE | `/api/cells`, `/api/cells/{id}` | list, read (with per-operator summary, `?compare_to=` to compare two searches), delete a search |
-| GET / POST | `/api/calibration` | HackRF clock error measured on cell towers; enable / disable the correction (`apply`) |
+| GET / POST | `/api/calibration` | radio clock error measured on cell towers; enable / disable the correction (`apply`) |
 | GET | `/api/captures` | list of captures (with size) |
 | PATCH / DELETE | `/api/captures/{id}` | edit (name, notes, antenna, filter, markers…) / delete |
 | POST | `/api/captures/{id}/crop` | new capture limited to `[t0, t1]` |
