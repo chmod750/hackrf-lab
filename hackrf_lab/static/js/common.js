@@ -317,7 +317,10 @@ const Radio = {
     const sel = $("#radio-sel");
     sel.innerHTML = "";
     for (const [k, p] of Object.entries(this.profiles)) {
-      sel.add(new Option(`📻 ${p.label}${m.present && !m.present[k] ? " (non branché)" : ""}`, k));
+      // nom court dans l'en-tête (« HackRF », « bladeRF ») ; le nom complet en infobulle
+      const o = new Option(`📻 ${p.label.split(" ")[0]}${m.present && !m.present[k] ? " (non branché)" : ""}`, k);
+      o.title = p.label;
+      sel.add(o);
     }
     sel.value = m.kind;
     document.body.classList.toggle("radio-bladerf", m.kind === "bladerf");
