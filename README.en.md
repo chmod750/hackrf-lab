@@ -40,7 +40,8 @@ HackRF Lab is a local web laboratory for learning and radio analysis, built firs
 
 **Software**
 - **Linux**. Tested on Ubuntu 24.04; other systems are untested.
-- The **HackRF tools** (`hackrf_info`, `hackrf_transfer`, `hackrf_sweep`): the `hackrf` package (`sudo apt install hackrf`, which also installs the udev rules needed to use the radio without root privileges) or a build from source. Tested with libhackrf 0.9.2. Run `hackrf_info` to check that the radio is detected.
+- For the HackRF, the **HackRF tools** (`hackrf_info`, `hackrf_transfer`, `hackrf_sweep`): the `hackrf` package (`sudo apt install hackrf`, which also installs the udev rules needed to use the radio without root privileges) or a build from source. Tested with libhackrf 0.9.2. Run `hackrf_info` to check that the radio is detected.
+- For the bladeRF, **libbladeRF** and `bladeRF-cli` (see [Supported radios](#supported-radios-hackrf-one-or-bladerf-20-micro)). The HackRF tools are then not needed.
 - **Python 3.10 or later** with `venv` (`sudo apt install python3-venv`). Tested with Python 3.12. On first launch, `run.sh` creates the `.venv` environment and installs the dependencies listed in `requirements.txt` (FastAPI, NumPy, SciPy, cryptography, Anthropic SDK…).
 - **pycrate** (pure-Python ASN.1 decoder): `.venv/bin/pip install pycrate`, then restart the server. 4G cell towers broadcast their parameters in SIB messages encoded in compact ASN.1 (UPER). The lab decodes the MIB and SIB1 itself, but SIB2 and later do not delimit their fields: reading them requires the complete RRC grammar of the standard (3GPP TS 36.331), which pycrate provides. Without pycrate, the Cell towers tab still works but only lists the SIBs and their raw bytes: no 5G NSA, no 3G/2G, no other operator carriers, and no targeted search. pycrate is listed in `requirements.txt`, but `run.sh` only installs dependencies when it creates `.venv`: an existing installation must add it with the command above. pycrate is also used for 5G (without it, the 5G SIB1 is received but not interpreted: the operator is then inferred from the frequency) and for 2G (some neighbour lists).
 - A recent **web browser** (Chrome, Firefox).
@@ -197,7 +198,7 @@ If the SIB1 remains unreadable, the operator is inferred from the frequency bloc
 
 ### Captures & analysis: analysing a recording
 
-**1. Opening a capture.** The list on the left shows all captures, with search by name, note or frequency; the checkboxes allow bulk deletion. The **Import** button accepts PortaPack (.C16/.C8 + .TXT), RTL-SDR (.cu8) and GNU Radio (.cf32) files.
+**1. Opening a capture.** The list on the left shows all captures, with search by name, note or frequency; the checkboxes allow bulk deletion. The **Import** button accepts PortaPack (.C16/.C8 + .TXT), RTL-SDR (.cu8), GNU Radio (.cf32) and 16-bit (.cs16, such as the bladeRF's) files.
 
 ![An open capture: list, header, settings and spectrogram](docs/img/captures.webp)
 
@@ -205,7 +206,7 @@ If the SIB1 remains unreadable, the operator is inferred from the frequency bloc
 
 **2. Spectrogram.** Frequency is on the horizontal axis and time flows downwards. The header shows the name (editable), the capture details and indicators (level, noise, peak, saturation), the Antenna and Filter fields, and the notes. A **rectangle drawn** with the mouse around a signal defines the selection (dotted frame), which allows **🔍 Zoom to selection**, returning to the **full view** or **✂ Keep this portion** (creates a new cropped capture without modifying the original). **FFT size**, **Mean / Peak** and **Contrast** control the display. The lower spectrum shows the mean (blue) and the maximum (yellow), with the selected band highlighted.
 
-**3. Analysis.** In the **Selection** card, the **Auto** mode followed by **⚙ Analyse** successively tries ADS-B, Zigbee, LoRa and LTE when the band allows it, then chooses OOK or FSK from the instantaneous frequency. A long analysis can be interrupted with **⏹ Stop**, and starting a new analysis stops the previous one. On a very choppy signal (noise, Wi-Fi), the pulse search stops after the first 300,000 transitions and says so. A mode can also be forced, the threshold adjusted, and the demodulated selection **played** (🔊) or **exported** (.cs8 or PortaPack).
+**3. Analysis.** In the **Selection** card, the **Auto** mode followed by **⚙ Analyse** successively tries ADS-B, Zigbee, LoRa and LTE when the band allows it, then chooses OOK or FSK from the instantaneous frequency. A long analysis can be interrupted with **⏹ Stop**, and starting a new analysis stops the previous one. On a very choppy signal (noise, Wi-Fi), the pulse search stops after the first 300,000 transitions and says so. A mode can also be forced, the threshold adjusted, and the demodulated selection **played** (🔊) or **exported** (.cs8, in 8 bits even for a bladeRF capture, or PortaPack).
 
 ![OOK analysis of a remote-control burst: summary, envelope, instantaneous frequency](docs/img/analyse-ook.webp)
 

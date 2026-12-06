@@ -40,7 +40,8 @@ HackRF Lab est un laboratoire web local destiné à l'apprentissage et à l'anal
 
 **Logiciel**
 - **Linux**. Testé sous Ubuntu 24.04 ; les autres systèmes ne sont pas testés.
-- Les **outils HackRF** (`hackrf_info`, `hackrf_transfer`, `hackrf_sweep`) : paquet `hackrf` (`sudo apt install hackrf`, qui installe également les règles udev permettant d'utiliser la radio sans droits root) ou compilation depuis les sources. Testé avec libhackrf 0.9.2. La commande `hackrf_info` permet de vérifier que la radio est détectée.
+- Pour le HackRF, les **outils HackRF** (`hackrf_info`, `hackrf_transfer`, `hackrf_sweep`) : paquet `hackrf` (`sudo apt install hackrf`, qui installe également les règles udev permettant d'utiliser la radio sans droits root) ou compilation depuis les sources. Testé avec libhackrf 0.9.2. La commande `hackrf_info` permet de vérifier que la radio est détectée.
+- Pour le bladeRF, **libbladeRF** et `bladeRF-cli` (voir [Radios prises en charge](#radios-prises-en-charge--hackrf-one-ou-bladerf-20-micro)). Les outils HackRF ne sont alors pas nécessaires.
 - **Python 3.10 ou supérieur** avec `venv` (`sudo apt install python3-venv`). Testé avec Python 3.12. Au premier lancement, `run.sh` crée l'environnement `.venv` et installe les dépendances de `requirements.txt` (FastAPI, NumPy, SciPy, cryptography, SDK Anthropic…).
 - **pycrate** (décodeur ASN.1 en Python pur) : `.venv/bin/pip install pycrate`, puis redémarrage du serveur. Les antennes relais 4G diffusent leurs paramètres dans des messages SIB codés en ASN.1 compact (UPER). Le laboratoire décode lui-même le MIB et le SIB1, mais les SIB 2 et suivants ne délimitent pas leurs champs : leur lecture exige la grammaire RRC complète de la norme (3GPP TS 36.331), que fournit pycrate. Sans pycrate, l'onglet Antennes relais reste fonctionnel mais n'affiche que la liste des SIB et leurs octets bruts : ni 5G NSA, ni 3G/2G, ni autres porteuses de l'opérateur, et pas de recherche ciblée. pycrate figure dans `requirements.txt`, mais `run.sh` n'installe les dépendances qu'à la création de `.venv` : une installation existante doit l'ajouter avec la commande ci-dessus. pycrate sert aussi en 5G (sans lui, le SIB1 5G est reçu mais pas interprété : l'opérateur est alors déduit de la fréquence) et en 2G (certaines listes de voisines).
 - Un **navigateur** récent (Chrome, Firefox).
@@ -197,7 +198,7 @@ Si le SIB1 reste illisible, l'opérateur est déduit du bloc de fréquences que 
 
 ### Captures et analyse : étude d'un enregistrement
 
-**1. Ouverture d'une capture.** La liste de gauche présente toutes les captures, avec une recherche par nom, note ou fréquence ; les cases à cocher permettent des suppressions groupées. Le bouton **Importer** accepte les fichiers du PortaPack (.C16/.C8 + .TXT), de RTL-SDR (.cu8) et de GNU Radio (.cf32).
+**1. Ouverture d'une capture.** La liste de gauche présente toutes les captures, avec une recherche par nom, note ou fréquence ; les cases à cocher permettent des suppressions groupées. Le bouton **Importer** accepte les fichiers du PortaPack (.C16/.C8 + .TXT), de RTL-SDR (.cu8), de GNU Radio (.cf32) et les fichiers 16 bits (.cs16, comme ceux du bladeRF).
 
 ![Capture ouverte : liste, en-tête, réglages et spectrogramme](docs/img/captures.webp)
 
@@ -205,7 +206,7 @@ Si le SIB1 reste illisible, l'opérateur est déduit du bloc de fréquences que 
 
 **2. Spectrogramme.** La fréquence est en abscisse et le temps s'écoule vers le bas. L'en-tête présente le nom (modifiable), les caractéristiques et des indicateurs (niveau, bruit, pic, saturation), les champs Antenne et Filtre, ainsi que les notes. Un **rectangle tracé** à la souris autour d'un signal définit la sélection (cadre pointillé), qui permet de **🔍 Zoomer sur la sélection**, de revenir à la **Vue complète** ou de **✂ Garder cette portion** (création d'une nouvelle capture découpée, sans modification de l'original). **Taille FFT**, **Moyenne / Crête** et **Contraste** règlent l'affichage. Le spectre inférieur présente la moyenne (bleu) et le maximum (jaune), la bande sélectionnée étant surlignée.
 
-**3. Analyse.** Dans la carte **Sélection**, le mode **Auto** suivi de **⚙ Analyser** essaie successivement ADS-B, Zigbee, LoRa et LTE lorsque la bande s'y prête, puis choisit OOK ou FSK d'après la fréquence instantanée. Une analyse longue s'interrompt avec **⏹ Arrêter**, et lancer une nouvelle analyse arrête la précédente. Sur un signal très haché (bruit, Wi-Fi), la recherche d'impulsions s'arrête aux 300 000 premières transitions et l'indique. Il est également possible d'imposer un mode, de régler le seuil, d'**écouter** la sélection démodulée (🔊) ou de l'**exporter** (.cs8 ou PortaPack).
+**3. Analyse.** Dans la carte **Sélection**, le mode **Auto** suivi de **⚙ Analyser** essaie successivement ADS-B, Zigbee, LoRa et LTE lorsque la bande s'y prête, puis choisit OOK ou FSK d'après la fréquence instantanée. Une analyse longue s'interrompt avec **⏹ Arrêter**, et lancer une nouvelle analyse arrête la précédente. Sur un signal très haché (bruit, Wi-Fi), la recherche d'impulsions s'arrête aux 300 000 premières transitions et l'indique. Il est également possible d'imposer un mode, de régler le seuil, d'**écouter** la sélection démodulée (🔊) ou de l'**exporter** (.cs8, en 8 bits même pour une capture du bladeRF, ou PortaPack).
 
 ![Analyse OOK d'une salve de télécommande : résumé, enveloppe, fréquence instantanée](docs/img/analyse-ook.webp)
 
