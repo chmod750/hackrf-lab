@@ -123,7 +123,8 @@ const Caps = {
     const x3d = Math.abs(m.fc - 868.95e6) < m.sr / 2 - 125e3;
     $("#pk-profile").value = x3d ? "x3d" : "";
     $$(".pk-custom").forEach((d) => (d.hidden = x3d));
-    const gains = m.lna != null ? ` · LNA ${m.lna} dB · VGA ${m.vga} dB${m.amp ? " · ampli" : ""}` : "";
+    const gains = (m.radio === "bladerf" ? " · bladeRF" : "") + (m.gain != null && m.lna == null ? ` · gain ${m.gain} dB`
+      : m.lna != null ? ` · LNA ${m.lna} dB · VGA ${m.vga} dB${m.amp ? " · ampli" : ""}` : "");
     $("#an-info").textContent = `${fmtHz(m.fc)} · échantillonnage ${fmtHz(m.sr, 2)} · ${fmtDur(m.duration)} · ${m.samples.toLocaleString(I18N.locale)} échantillons · ${fmtBytes(m.samples * ({ cs8: 2, cu8: 2, cs16: 4, cf32: 8 }[m.format]))}${gains}${m.usb_drops ? ` · ⚠ ${m.usb_drops} blocs perdus` : ""}${m.clip_max_pct ? ` · ${m.clip_max_pct > 0.2 ? "⚠ " : ""}saturation max ${m.clip_max_pct} %` : ""}`;
     this.updSel();
     this.pk = null; $("#pk-out").innerHTML = "";

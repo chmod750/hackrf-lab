@@ -1730,7 +1730,31 @@ window.I18N_EN = {
   "🗼 Stations nouvelles": "🗼 New stations",
   "HackRF Lab (stations de base, idée NetMonster)": "HackRF Lab (base stations, NetMonster idea)",
   "Nouvelle station de l'opérateur ; station connue dont le SIB1 n'avait jamais été lu (écartée : la cellule doit aussi être nouvelle).": "New station of the operator; known station whose SIB1 had never been read (excluded: the cell must also be new).",
-  "Station de base jamais vue pour {}, dont {} stations sont connues ici : nouvelle station, ou identité inventée par une fausse antenne.": "Base station never seen for {}, which has {} stations known here: a new station, or an identity invented by a fake tower."
+  "Station de base jamais vue pour {}, dont {} stations sont connues ici : nouvelle station, ou identité inventée par une fausse antenne.": "Base station never seen for {}, which has {} stations known here: a new station, or an identity invented by a fake tower.",
+  "Configuration du flux": "Stream setup",
+  "Lecture du gain": "Reading the gain",
+  "Ouverture du bladeRF": "Opening the bladeRF",
+  "Plage de gain": "Gain range",
+  "libbladeRF introuvable ({})": "libbladeRF not found ({})",
+  "(non branché)": "(not plugged in)",
+  "{} inactif": "{} idle",
+  "Corriger l'horloge de la radio": "Correct the radio clock",
+  "Radio de réception utilisée par le labo (une seule à la fois)": "Receiver used by the lab (one at a time)",
+  "Taille : 2 octets (HackRF, 8 bits) ou 4 octets (bladeRF, 12 bits) × échantillonnage par seconde (ex. 2,4 MHz → 4,8 ou 9,6 Mo/s).": "Size: 2 bytes (HackRF, 8 bits) or 4 bytes (bladeRF, 12 bits) × sample rate per second (e.g. 2.4 MHz → 4.8 or 9.6 MB/s).",
+  "Le bruit de fond est très bas : tu peux monter le gain pour mieux voir les signaux faibles.": "The noise floor is very low: you can raise the gain to see weak signals better.",
+  "Réglage terminé : gain {} dB": "Adjustment done: gain {} dB",
+  "⚠ Le convertisseur sature : baisse le gain. Sinon tu verras de faux signaux (« images » et harmoniques).": "⚠ The ADC is clipping: lower the gain. Otherwise you will see false signals (\"images\" and harmonics).",
+  "⚠ Saturation pendant l'enregistrement ({} % d'échantillons écrêtés). Arrête l'enregistrement, utilise « Gain auto » (ou baisse le {}), puis recommence.": "⚠ Clipping during the recording ({} % of samples clipped). Stop the recording, use \"Auto gain\" (or lower the {}), then start again.",
+  "Radio inconnue : {}": "Unknown radio: {}",
+  "Radio inconnue": "Unknown radio",
+  "signal faible : gain +{} dB": "weak signal: gain +{} dB",
+  "{} : gain au minimum ({} dB)": "{}: gain at minimum ({} dB)",
+  "Fréquence hors plage pour le {} ({} MHz – {} GHz)": "Frequency out of range for the {} ({} MHz – {} GHz)",
+  "Gain hors plage": "Gain out of range",
+  "La radio est en cours d'utilisation (Live, balayage, recherche ou veille) : arrête-la avant d'en changer.": "The radio is in use (Live, sweep, search or watch): stop it before switching.",
+  "Le {} est en cours d'utilisation par le labo.": "The {} is in use by the lab.",
+  "{} indisponible : {}": "{} unavailable: {}",
+  "Échantillonnage hors plage pour le {} ({} – {} MHz)": "Sample rate out of range for the {} ({} – {} MHz)"
  },
  "same": [
   "(GNSS)",
@@ -1811,6 +1835,8 @@ window.I18N_EN = {
   "SnoopSnitch K2",
   "SnoopSnitch R1",
   "SnoopSnitch T1",
-  "SnoopSnitch R2 (CatcherCatcher)"
+  "SnoopSnitch R2 (CatcherCatcher)",
+  "· bladeRF",
+  "bladeRF 2.0 micro"
  ]
 };

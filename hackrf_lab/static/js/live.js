@@ -21,7 +21,7 @@ const PRESETS = [
 ];
 
 const Live = {
-  p: { freq: 100e6, sr: 2.4e6, lna: 16, vga: 20, amp: false, bias: false, nfft: 2048, demod: "", demod_offset: 0, squelch: null },
+  p: { freq: 100e6, sr: 2.4e6, lna: 16, vga: 20, amp: false, gain: 30, bias: false, nfft: 2048, demod: "", demod_offset: 0, squelch: null },
   running: false,
   smooth: null, hold: null, last: null,
   dbMin: -100, dbMax: -20,
@@ -56,7 +56,11 @@ const Live = {
     const gain = (id, k) => {
       $(id).oninput = (e) => { this.p[k] = +e.target.value; $(id + "-v").textContent = e.target.value + " dB"; this.pushSoon(); };
     };
-    gain("#lv-lna", "lna"); gain("#lv-vga", "vga");
+    gain("#lv-lna", "lna"); gain("#lv-vga", "vga"); gain("#lv-gain", "gain");
+    // radio changée : un échantillonnage que la nouvelle radio n'accepte pas est ramené à 20 MHz
+    WS.on("radio-changed", (m) => {
+      if (m.profile && this.p.sr > m.profile.sr_max) { this.p.sr = 20e6; $("#lv-sr").value = 20e6; this.updRes(); }
+    });
     $("#lv-amp").onchange = (e) => { this.p.amp = e.target.checked; this.push(); };
     $("#lv-bias").onchange = (e) => { this.p.bias = e.target.checked; $("#lv-bias-warn").hidden = !e.target.checked; this.push(); };
     $("#lv-start").onclick = () => this.start();
@@ -104,7 +108,7 @@ const Live = {
     WS.on("status", (m) => this.onStatus(m));
     WS.on("recorded", (m) => {
       if (!m.meta) { toast("Enregistrement annulé : " + m.reason, true); return; }
-      toast(`Enregistré : ${m.meta.name} (${fmtDur(m.meta.duration)}, ${fmtBytes(m.meta.samples * 2)})` + (m.reason ? ` — ${m.reason}` : ""));
+      toast(`Enregistré : ${m.meta.name} (${fmtDur(m.meta.duration)}, ${fmtBytes(m.meta.samples * Radio.bps(m.meta.format))})` + (m.reason ? ` — ${m.reason}` : ""));
       Caps.refresh();
     });
     this.showFreq(); this.updRes(); this.setX();
@@ -225,10 +229,14 @@ const Live = {
     $("#lv-pow").textContent = m.power != null ? m.power.toFixed(1) + " dBFS" : "—";
     $("#m-pow-bar").style.width = m.power != null ? Math.max(0, Math.min(100, (m.power + 90) * 1.25)) + "%" : "0";
     let adv = "";
-    if (clip > 1) adv = "⚠ Le convertisseur sature : baisse le gain LNA ou VGA, ou coupe l'ampli RF. Sinon tu verras de faux signaux (« images » et harmoniques).";
+    if (clip > 1) adv = Radio.kind === "bladerf"
+      ? "⚠ Le convertisseur sature : baisse le gain. Sinon tu verras de faux signaux (« images » et harmoniques)."
+      : "⚠ Le convertisseur sature : baisse le gain LNA ou VGA, ou coupe l'ampli RF. Sinon tu verras de faux signaux (« images » et harmoniques).";
     else if (this.smooth) {
       const s = [...this.smooth].sort((a, b) => a - b), floor = s[Math.floor(s.length / 2)];
-      if (floor < -95) adv = "Le bruit de fond est très bas : tu peux monter le gain VGA pour mieux voir les signaux faibles.";
+      if (floor < -95) adv = Radio.kind === "bladerf"
+        ? "Le bruit de fond est très bas : tu peux monter le gain pour mieux voir les signaux faibles."
+        : "Le bruit de fond est très bas : tu peux monter le gain VGA pour mieux voir les signaux faibles.";
     }
     $("#lv-advice").textContent = adv;
     $("#mk-btn").disabled = !m.rec;
@@ -242,7 +250,7 @@ const Live = {
     }
     const alarm = m.rec && m.clip_recent > 0.2;
     $("#lv-alarm").hidden = !alarm;
-    if (alarm) $("#lv-alarm").textContent = `⚠ Saturation pendant l'enregistrement (${m.clip_recent.toFixed(1)} % d'échantillons écrêtés). Arrête l'enregistrement, utilise « Gain auto » (ou baisse le VGA), puis recommence.`;
+    if (alarm) $("#lv-alarm").textContent = `⚠ Saturation pendant l'enregistrement (${m.clip_recent.toFixed(1)} % d'échantillons écrêtés). Arrête l'enregistrement, utilise « Gain auto » (ou baisse le ${Radio.kind === "bladerf" ? "gain" : "VGA"}), puis recommence.`;
     $("#mk-list").textContent = m.rec && m.rec.markers && m.rec.markers.length
       ? "Repères : " + m.rec.markers.map((x) => `${x.t.toFixed(1)} s ${x.label}`).join(" · ") : "";
     if (m.rec) {
@@ -276,13 +284,14 @@ const Live = {
   },
   onAutogain(m) {
     if (m.params) {  // reflète les nouveaux gains dans les curseurs
-      for (const k of ["lna", "vga"]) { this.p[k] = m.params[k]; $("#lv-" + k).value = m.params[k]; $(`#lv-${k}-v`).textContent = m.params[k] + " dB"; }
+      for (const k of ["lna", "vga", "gain"]) { this.p[k] = m.params[k]; $("#lv-" + k).value = m.params[k]; $(`#lv-${k}-v`).textContent = m.params[k] + " dB"; }
       this.p.amp = m.params.amp; $("#lv-amp").checked = m.params.amp;
     }
     const steps = (m.steps || []).join(", ");
     if (m.done) {
       $("#lv-ag-info").textContent = m.error ? "Réglage interrompu : " + m.error
-        : `Réglage terminé : LNA ${m.params.lna} dB, VGA ${m.params.vga} dB${m.params.amp ? ", ampli" : ""}` +
+        : (Radio.kind === "bladerf" ? `Réglage terminé : gain ${m.params.gain} dB`
+          : `Réglage terminé : LNA ${m.params.lna} dB, VGA ${m.params.vga} dB${m.params.amp ? ", ampli" : ""}`) +
           (m.peak_dbfs != null ? `, crête ${m.peak_dbfs} dBFS` : " (aucun signal fort vu)") + (steps ? ` — ${steps}` : "");
       toast("🎚 " + $("#lv-ag-info").textContent);
     } else {

@@ -103,7 +103,7 @@ class CaptureStore:
         s1 = min(meta["samples"], int(t1 * sr))
         if s1 - s0 < 1000:
             raise ValueError("Portion trop courte")
-        extra = {k: meta[k] for k in ("lna", "vga", "amp", "antenna", "rf_filter", "source") if k in meta}
+        extra = {k: meta[k] for k in ("lna", "vga", "amp", "gain", "radio", "antenna", "rf_filter", "source") if k in meta}
         new = self.new(name or f"{meta['name']} ({t0:.2f}–{t1:.2f} s)", meta["fc"], sr, meta["format"], **extra)
         new["notes"] = (meta.get("notes", "") + f"\n[Découpé de « {meta['name']} », {t0:.3f}–{t1:.3f} s]").strip()
         new["markers"] = [dict(t=round(m["t"] - s0 / sr, 3), label=m["label"],

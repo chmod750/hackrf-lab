@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import analysis, calib, cells, inventory, packets, veille as veille_mod, vigie
+from . import analysis, calib, cells, inventory, packets, radio as radio_mod, veille as veille_mod, vigie
 from .captures import EXT_FORMAT, FORMATS, CaptureStore, parse_mayhem_txt
 from .assistant import Assistant
 from .engines import Hub, RxEngine, SweepEngine
@@ -22,8 +22,9 @@ from .engines import Hub, RxEngine, SweepEngine
 ROOT = Path(__file__).resolve().parent
 STORE = CaptureStore(ROOT.parent / "captures")
 hub = Hub()
-CALIB = calib.Calibration(STORE.root / "calibration.json")
-rx = RxEngine(hub, STORE, CALIB)
+RADIO = radio_mod.Selector(STORE.root / "radio.json")
+CALIB = calib.PerRadio(STORE.root, RADIO)
+rx = RxEngine(hub, STORE, CALIB, RADIO)
 sweep = SweepEngine(hub)
 CELLS_DIR = STORE.root / "cells"
 cellsurvey = cells.CellSurvey(hub, CELLS_DIR, CALIB)
@@ -75,17 +76,46 @@ def _err(e):
 
 
 # ------------------------------------------------------------------ matériel
+def _radio_busy():
+    return rx.running or sweep.running or cellsurvey.running
+
+
+@app.get("/api/radio")
+async def radio_get():
+    return await run_in_threadpool(lambda: dict(RADIO.info(), busy=_radio_busy()))
+
+
+class RadioParams(BaseModel):
+    kind: str
+
+
+@app.post("/api/radio")
+async def radio_set(p: RadioParams):
+    if p.kind not in radio_mod.PROFILES:
+        _err("Radio inconnue")
+    if p.kind != RADIO.get() and (_radio_busy() or veille.status().get("running")):
+        _err("La radio est en cours d'utilisation (Live, balayage, recherche ou veille) : arrête-la avant d'en changer.")
+    RADIO.set(p.kind)
+    info = await run_in_threadpool(RADIO.info)
+    hub.json(type="radio", **info)
+    hub.json(type="calibration", **CALIB.get())
+    return dict(info, busy=False)
+
+
 @app.get("/api/device")
 async def device():
-    if rx.running or sweep.running or cellsurvey.running:
-        return dict(busy=True, info="Le HackRF est en cours d'utilisation par le labo.")
+    kind = RADIO.get()
+    label = radio_mod.PROFILES[kind]["label"]
+    if _radio_busy():
+        return dict(busy=True, info=f"Le {label} est en cours d'utilisation par le labo.")
 
     def info():
+        cmd = ["bladeRF-cli", "-e", "info; version"] if kind == "bladerf" else ["hackrf_info"]
         try:
-            r = subprocess.run(["hackrf_info"], capture_output=True, text=True, timeout=5)
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
             return dict(busy=False, info=(r.stdout + r.stderr).strip())
         except Exception as e:
-            return dict(busy=False, info=f"hackrf_info indisponible : {e}")
+            return dict(busy=False, info=f"{cmd[0]} indisponible : {e}")
 
     return await run_in_threadpool(info)
 
@@ -204,6 +234,7 @@ class RxParams(BaseModel):
     lna: Optional[int] = None
     vga: Optional[int] = None
     amp: Optional[bool] = None
+    gain: Optional[int] = None
     bias: Optional[bool] = None
     nfft: Optional[int] = None
     fps: Optional[float] = None
@@ -220,10 +251,13 @@ def _rxp(p: RxParams):
         d["demod"] = None
     if p.clear_squelch:
         d["squelch"] = None
-    if "freq" in d and not (1e6 <= d["freq"] <= 6e9):
-        _err("Fréquence hors plage (1 MHz – 6 GHz)")
-    if "sr" in d and not (2e6 <= d["sr"] <= 20e6):
-        _err("Échantillonnage hors plage (2 – 20 MHz)")
+    pr = RADIO.profile()
+    if "freq" in d and not (pr["freq_min"] <= d["freq"] <= pr["freq_max"]):
+        _err(f"Fréquence hors plage pour le {pr['label']} ({pr['freq_min'] / 1e6:g} MHz – {pr['freq_max'] / 1e9:g} GHz)")
+    if "sr" in d and not (pr["sr_min"] <= d["sr"] <= pr["sr_max"]):
+        _err(f"Échantillonnage hors plage pour le {pr['label']} ({pr['sr_min'] / 1e6:g} – {pr['sr_max'] / 1e6:g} MHz)")
+    if "gain" in d and not (pr.get("gain_min", -99) <= d["gain"] <= pr.get("gain_max", 99)):
+        _err("Gain hors plage")
     return d
 
 

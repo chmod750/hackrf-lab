@@ -1,4 +1,4 @@
-"""Moteurs temps réel : réception live (libhackrf) et balayage (hackrf_sweep)."""
+"""Moteurs temps réel : réception live (libhackrf ou libbladeRF) et balayage (hackrf_sweep ou balayage logiciel)."""
 import asyncio
 import collections
 import json
@@ -10,8 +10,8 @@ import time
 
 import numpy as np
 
-from .dsp import Demodulator, iq_from_bytes, psd_db
-from .hackrf_dev import HackRF
+from . import radio as radio_mod
+from .dsp import Demodulator, psd_db
 
 
 class Hub:
@@ -65,13 +65,17 @@ def gain_step(lna, vga, amp, clip_pct, peak_dbfs, final=False):
     return lna, vga, amp, None
 
 
-DEFAULTS = dict(freq=100.0e6, sr=2.4e6, lna=16, vga=20, amp=False, bias=False,
+DEFAULTS = dict(freq=100.0e6, sr=2.4e6, lna=16, vga=20, amp=False, gain=30, bias=False,
                 nfft=2048, fps=20, demod=None, demod_offset=0.0, squelch=None)
 
 
 class RxEngine:
-    def __init__(self, hub, store, calib=None):
+    def __init__(self, hub, store, calib=None, radio=None):
         self.hub, self.store = hub, store
+        self.radio = radio or radio_mod.Selector()  # radio choisie (HackRF ou bladeRF)
+        self.kind = None   # radio ouverte pendant la réception
+        self.dtype = np.int8
+        self.bps = 2       # octets par échantillon complexe
         self.calib = calib  # correction d'horloge (calib.Calibration) : appliquée à l'oscillateur seulement
         self.p = dict(DEFAULTS)
         self.dev = None
@@ -99,8 +103,10 @@ class RxEngine:
             self.p.update({k: v for k, v in params.items() if k in DEFAULTS})
             if self.running:
                 return self.apply(**params)
-            self.dev = HackRF()
-            self.dev.open()
+            self.kind = self.radio.get()
+            self.dev = radio_mod.open_device(self.kind)
+            self.dtype = radio_mod.dtype_of(self.dev.fmt)
+            self.bps = radio_mod.bytes_per_sample(self.dev.fmt)
             try:
                 self._configure_all()
                 self.dev.on_data = self._on_data
@@ -140,9 +146,7 @@ class RxEngine:
         d.set_sample_rate(p["sr"])
         d.set_bb_filter(p["sr"] * 0.75)
         d.set_freq(self._lo(p["freq"]))
-        d.set_lna(p["lna"])
-        d.set_vga(p["vga"])
-        d.set_amp(p["amp"])
+        d.set_gains(p)
         d.set_bias_tee(p["bias"])
 
     def apply(self, **params):
@@ -167,12 +171,16 @@ class RxEngine:
             if old["freq"] != p["freq"]:
                 self.dev.set_freq(self._lo(p["freq"]))
                 self.settle_until = time.time() + self.SETTLE
-            if old["lna"] != p["lna"]:
-                self.dev.set_lna(p["lna"])
-            if old["vga"] != p["vga"]:
-                self.dev.set_vga(p["vga"])
-            if old["amp"] != p["amp"]:
-                self.dev.set_amp(p["amp"])
+            if self.kind == "bladerf":
+                if old["gain"] != p["gain"]:
+                    self.dev.set_gain(p["gain"])
+            else:
+                if old["lna"] != p["lna"]:
+                    self.dev.set_lna(p["lna"])
+                if old["vga"] != p["vga"]:
+                    self.dev.set_vga(p["vga"])
+                if old["amp"] != p["amp"]:
+                    self.dev.set_amp(p["amp"])
             if old["bias"] != p["bias"]:
                 self.dev.set_bias_tee(p["bias"])
             if any(old[k] != p[k] for k in ("demod", "sr", "squelch")):
@@ -205,13 +213,13 @@ class RxEngine:
             if not self.running:
                 raise RuntimeError("La réception n'est pas démarrée")
             p = self.p
-            meta = self.store.new(name, p["freq"], p["sr"], "cs8",
-                                  lna=p["lna"], vga=p["vga"], amp=p["amp"], source="live",
+            gains = {k: p[k] for k in radio_mod.PROFILES[self.kind]["gains"]}
+            meta = self.store.new(name, p["freq"], p["sr"], self.dev.fmt, radio=self.kind, **gains, source="live",
                                   ppm_corr=self.calib.applied_ppm() if self.calib else 0.0,
                                   antenna=(antenna or "").strip()[:60], rf_filter=(rf_filter or "").strip()[:60])
             self.rec_clip_max = 0.0
             f = open(self.store.data_path(meta), "wb")
-            target = int(float(seconds) * p["sr"]) * 2 if seconds else None
+            target = int(float(seconds) * p["sr"]) * self.bps if seconds else None
             with self.rec_lock:
                 self.rec = dict(meta=meta, f=f, bytes=0, target=target, drops=0, t0=time.time(), markers=[])
             return meta
@@ -221,7 +229,7 @@ class RxEngine:
         rec = self.rec
         if not rec:
             raise RuntimeError("Aucun enregistrement en cours")
-        t = round(rec["bytes"] / 2 / self.p["sr"], 3)
+        t = round(rec["bytes"] / self.bps / self.p["sr"], 3)
         mk = dict(t=t, label=(label or f"Repère {len(rec['markers']) + 1}").strip()[:80])
         rec["markers"].append(mk)
         self.hub.json(type="marker", marker=mk)
@@ -266,9 +274,8 @@ class RxEngine:
                     rec["f"].write(data_w)
                     rec["bytes"] += len(data_w)
                     if data_w:
-                        a8 = np.frombuffer(data_w, np.int8)
-                        self.rec_clip_max = max(self.rec_clip_max,
-                                                float(np.count_nonzero((a8 >= 127) | (a8 <= -127))) / len(a8) * 100)
+                        _, cl = radio_mod.peak_clip(np.frombuffer(data_w, self.dtype))
+                        self.rec_clip_max = max(self.rec_clip_max, cl)
             if done:
                 threading.Thread(target=self.stop_record, daemon=True).start()
         try:
@@ -290,9 +297,8 @@ class RxEngine:
             p = self.p
             now = time.time()
             # crête et saturation de chaque bloc (pour l'alerte et le gain automatique)
-            a8 = np.frombuffer(data, np.int8)
-            pk = int(np.abs(a8[::3].astype(np.int16)).max()) / 128 if len(a8) else 0.0
-            cl = float(np.count_nonzero((a8 >= 127) | (a8 <= -127))) / max(1, len(a8)) * 100
+            raw = np.frombuffer(data, self.dtype)
+            pk, cl = radio_mod.peak_clip(raw)
             with self.recent_lock:
                 self.recent.append((now, pk, cl))
                 while self.recent and now - self.recent[0][0] > 1.0:
@@ -300,7 +306,7 @@ class RxEngine:
             demod = self.demod
             if demod is not None:
                 try:
-                    x = iq_from_bytes(data)
+                    x = radio_mod.iq(raw)
                     audio, power = demod.process(x)
                     self.stats["power"] = round(power, 1)
                     if len(audio):
@@ -315,16 +321,14 @@ class RxEngine:
                 last_fft = now
                 nfft = int(p["nfft"])
                 need = nfft * 8 * 2
-                raw = data[-need:] if len(data) >= need else data
-                a = np.frombuffer(raw, np.int8)
-                self.stats["clip"] = float(np.mean(np.abs(a.astype(np.int16)) >= 127)) * 100
-                x = a.astype(np.float32).view(np.complex64) / 128
-                spec = psd_db(x, nfft)
+                a = raw[-need:] if len(raw) >= need else raw
+                self.stats["clip"] = radio_mod.peak_clip(a)[1]
+                spec = psd_db(radio_mod.iq(a), nfft)
                 self.hub.send(b"\x01" + struct.pack("<dd", p["freq"], p["sr"]) + spec.tobytes())
 
             if now - last_status >= 0.5:
                 dt = now - t_rate
-                self.stats["rate"] = bytes_count / 2 / dt if dt > 0 else 0
+                self.stats["rate"] = bytes_count / self.bps / dt if dt > 0 else 0
                 bytes_count, t_rate = 0, now
                 last_status = now
                 self.hub.json(type="status", **self.status())
@@ -334,11 +338,11 @@ class RxEngine:
         r = None
         if rec:
             r = dict(id=rec["meta"]["id"], name=rec["meta"]["name"],
-                     seconds=rec["bytes"] / 2 / self.p["sr"],
-                     target=(rec["target"] / 2 / self.p["sr"]) if rec["target"] else None,
+                     seconds=rec["bytes"] / self.bps / self.p["sr"],
+                     target=(rec["target"] / self.bps / self.p["sr"]) if rec["target"] else None,
                      mb=rec["bytes"] / 1e6, drops=rec["drops"], markers=rec.get("markers", []))
         pk, cl = self.recent_levels()
-        return dict(mode="rx" if self.running else None, params=self.p,
+        return dict(mode="rx" if self.running else None, params=self.p, radio=self.kind if self.running else None,
                     clip=round(self.stats["clip"], 3), power=self.stats["power"],
                     peak_dbfs=round(20 * np.log10(pk + 1e-6), 1) if pk else None, clip_recent=round(cl, 2),
                     rate=round(self.stats["rate"]), drops=self.drops, rec=r, error=self.error,
@@ -380,10 +384,9 @@ class RxEngine:
                     time.sleep(0.5)
                     pk, cl = self.recent_levels()
                     best_peak = max(best_peak, pk)
-                    lna, vga, amp, why = gain_step(self.p["lna"], self.p["vga"], self.p["amp"], cl,
-                                                   20 * np.log10(pk + 1e-6) if pk else None)
+                    change, why = radio_mod.gain_step(self.kind, self.p, cl, 20 * np.log10(pk + 1e-6) if pk else None)
                     if why:
-                        self.apply(lna=lna, vga=vga, amp=amp)
+                        self.apply(**change)
                         self._discard_stale()  # les blocs en attente datent de l'ancien gain
                         best_peak = 0.0
                         self.autogain_state["steps"].append(why)
@@ -392,9 +395,9 @@ class RxEngine:
                 if not self.running:  # réception arrêtée pendant le réglage : on ne touche plus aux gains
                     raise RuntimeError("réception arrêtée pendant le réglage")
                 peak_db = 20 * np.log10(best_peak + 1e-6) if best_peak else None
-                lna, vga, amp, why = gain_step(self.p["lna"], self.p["vga"], self.p["amp"], 0, peak_db, final=True)
+                change, why = radio_mod.gain_step(self.kind, self.p, 0, peak_db, final=True)
                 if why:
-                    self.apply(lna=lna, vga=vga, amp=amp)
+                    self.apply(**change)
                     self.autogain_state["steps"].append(why)
                 self.autogain_state.update(running=False, remaining=0,
                                            peak_dbfs=round(peak_db, 1) if peak_db else None)

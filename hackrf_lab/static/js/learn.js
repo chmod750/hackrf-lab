@@ -148,6 +148,7 @@ if (I18N.lang === "en") $("#learn").setAttribute("data-i18n-skip", "");
 
 // ------------------------------------------------------------------ démarrage
 Antennas.init();
+Radio.init();
 Live.init();
 WS.on("antenna", () => Live.showFreq());
 $("#lv-ppm").onchange = (e) => Live.setCalib(e.target.checked);

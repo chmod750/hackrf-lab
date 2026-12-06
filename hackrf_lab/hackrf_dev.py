@@ -27,6 +27,17 @@ class Transfer(ctypes.Structure):
     ]
 
 
+class DeviceList(ctypes.Structure):
+    _fields_ = [
+        ("serial_numbers", ctypes.POINTER(ctypes.c_char_p)),
+        ("usb_board_ids", ctypes.c_void_p),
+        ("usb_device_index", ctypes.c_void_p),
+        ("devicecount", ctypes.c_int),
+        ("usb_devices", ctypes.c_void_p),
+        ("usb_devicecount", ctypes.c_int),
+    ]
+
+
 CALLBACK = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.POINTER(Transfer))
 
 _lib = None
@@ -72,6 +83,8 @@ def lib():
             "hackrf_set_amp_enable": ([vp, u8], i),
             "hackrf_set_antenna_enable": ([vp, u8], i),
             "hackrf_error_name": ([i], ctypes.c_char_p),
+            "hackrf_device_list": ([], ctypes.POINTER(DeviceList)),
+            "hackrf_device_list_free": ([ctypes.POINTER(DeviceList)], None),
         }
         for name, (args, res) in sig.items():
             f = getattr(l, name)
@@ -90,7 +103,26 @@ def _check(r, what):
         raise HackRFError(f"{what}: {name} ({r})")
 
 
+def devices():
+    """Numéros de série des HackRF branchés ([] si aucun ou bibliothèque absente). N'ouvre pas l'appareil."""
+    try:
+        l = lib()
+    except HackRFError:
+        return []
+    lst = l.hackrf_device_list()
+    if not lst:
+        return []
+    try:
+        d = lst.contents
+        return [(d.serial_numbers[k] or b"").decode(errors="replace").lstrip("0") or "?" for k in range(d.devicecount)]
+    finally:
+        l.hackrf_device_list_free(lst)
+
+
 class HackRF:
+    kind = "hackrf"
+    fmt = "cs8"
+
     def __init__(self):
         self.dev = ctypes.c_void_p()
         self._cb = None
@@ -126,6 +158,12 @@ class HackRF:
 
     def set_amp(self, on):
         _check(lib().hackrf_set_amp_enable(self.dev, 1 if on else 0), "Ampli RF")
+
+    def set_gains(self, p):
+        """Gains du HackRF d'après un dictionnaire de réglages (lna, vga, amp)."""
+        self.set_lna(p["lna"])
+        self.set_vga(p["vga"])
+        self.set_amp(p["amp"])
 
     def set_bias_tee(self, on):
         _check(lib().hackrf_set_antenna_enable(self.dev, 1 if on else 0), "Alimentation antenne")

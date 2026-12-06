@@ -300,11 +300,41 @@ const Tabs = {
 };
 $$("nav button").forEach((b) => b.addEventListener("click", () => Tabs.show(b.dataset.tab)));
 
+// ------------------------------------------------------------------ radio choisie (HackRF ou bladeRF)
+const Radio = {
+  kind: "hackrf", profile: null, profiles: {},
+  get label() { return (this.profile && this.profile.label) || "HackRF"; },
+  async init() {
+    $("#radio-sel").onchange = async (e) => {
+      try { this.apply(await api("/api/radio", { method: "POST", body: { kind: e.target.value } })); }
+      catch (er) { $("#radio-sel").value = this.kind; }
+    };
+    WS.on("radio", (m) => this.apply(m));
+    try { this.apply(await api("/api/radio")); } catch (e) {}
+  },
+  apply(m) {
+    this.kind = m.kind; this.profile = m.profile; this.profiles = m.profiles || this.profiles;
+    const sel = $("#radio-sel");
+    sel.innerHTML = "";
+    for (const [k, p] of Object.entries(this.profiles)) {
+      sel.add(new Option(`📻 ${p.label}${m.present && !m.present[k] ? " (non branché)" : ""}`, k));
+    }
+    sel.value = m.kind;
+    document.body.classList.toggle("radio-bladerf", m.kind === "bladerf");
+    document.body.classList.toggle("radio-hackrf", m.kind !== "bladerf");
+    setPill(this.mode);
+    WS.emit("radio-changed", m);
+  },
+  // octets par échantillon complexe d'une capture (format .cs8 : 2, .cs16 : 4)
+  bps(fmt) { return fmt === "cs16" ? 4 : fmt === "cf32" ? 8 : 2; },
+};
+
 function setPill(mode) {
+  Radio.mode = mode;
   const p = $("#devpill");
   p.classList.toggle("on", !!mode);
   p.textContent = mode === "rx" ? "● Réception en cours" : mode === "sweep" ? "● Balayage en cours"
-    : mode === "cells" ? "● Recherche d'antennes relais" : "HackRF inactif";
+    : mode === "cells" ? "● Recherche d'antennes relais" : `${Radio.label} inactif`;
 }
 
 // ------------------------------------------------------------------ colonne de gauche redimensionnable
