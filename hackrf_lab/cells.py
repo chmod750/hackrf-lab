@@ -1283,6 +1283,54 @@ def announced(result):
     return dict(operators=out, missing=sorted(missing.values(), key=lambda x: x["f_mhz"]))
 
 
+def _site_keys(result):
+    """{(opérateur, eNB)} des cellules 4G confirmées dont le SIB1 est lu."""
+    out = set()
+    for c in result.get("cells", []):
+        s1 = c.get("sib1") or {}
+        if c.get("confirmed") and not c.get("ghost") and s1.get("enb_id") is not None:
+            out.add((operator_of(c), s1["enb_id"]))
+    return out
+
+
+def sites(result, history=()):
+    """Cellules 4G regroupées par station de base (eNB = ECI ÷ 256, le reste est le n° de secteur), par
+    opérateur : une station porte souvent plusieurs bandes et trois secteurs. history : recherches plus
+    anciennes, pour dire dans combien d'entre elles (parmi celles qui ont exploré une de ses bandes) la
+    station a été vue. Interface seulement : l'eNB situe l'antenne, il n'est jamais transmis à l'assistant."""
+    groups, unassigned = {}, 0
+    for c in result.get("cells", []):
+        if not c.get("confirmed") or c.get("ghost"):
+            continue
+        s1 = c.get("sib1") or {}
+        if s1.get("enb_id") is None:
+            unassigned += 1
+            continue
+        op = operator_of(c)
+        g = groups.setdefault((op, s1["enb_id"]), dict(operator=op, enb_id=s1["enb_id"], tacs=set(), cells=[]))
+        if s1.get("tac") is not None:
+            g["tacs"].add(s1["tac"])
+        loads = [m for m in c.get("load") or [] if m.get("load_pct") is not None]
+        best = max(loads, key=lambda m: m.get("snr_db") if m.get("snr_db") is not None else -99) if loads else None
+        g["cells"].append(dict(f_mhz=round(c["f_dl_hz"] / 1e5) / 10, band=c.get("band_tag"), pci=c.get("pci"),
+                               sector=s1.get("local_cell_id"), snr_db=c.get("snr_db"),
+                               load_pct=best and best["load_pct"]))
+    hist = [(r, set((r.get("params") or {}).get("bands", [])), _site_keys(r))
+            for r in history if r.get("created", 0) < result.get("created", 0) and r.get("id") != result.get("id")]
+    out = []
+    for (op, enb), g in groups.items():
+        g["cells"].sort(key=lambda x: (x["f_mhz"], x["sector"] if x["sector"] is not None else -1))
+        bands = sorted({x["band"] for x in g["cells"] if x["band"]})
+        snrs = [x["snr_db"] for x in g["cells"] if x["snr_db"] is not None]
+        explored = [keys for _, b, keys in hist if b & set(bands)]
+        out.append(dict(operator=op, enb_id=enb, tacs=sorted(g["tacs"]), bands=bands, cells=g["cells"],
+                        sectors=sorted({x["sector"] for x in g["cells"] if x["sector"] is not None}),
+                        best_snr_db=max(snrs) if snrs else None,
+                        seen=sum(1 for keys in explored if (op, enb) in keys), of=len(explored)))
+    out.sort(key=lambda s: (s["operator"], -(s["best_snr_db"] if s["best_snr_db"] is not None else -99)))
+    return dict(sites=out, unassigned=unassigned)
+
+
 def summary(result):
     """Résumé par opérateur et par bande (pour l'interface et l'assistant)."""
     ops = {}

@@ -146,6 +146,7 @@ const Cells = {
     if (ops.length) h += `<div class="cl-ops">${ops.map(([op, v]) => `<div class="cl-op${F === op ? " cl-op-on" : ""}" data-op="${cellsEsc(op)}" title="${F === op ? "Retirer le filtre" : "Ne montrer que " + cellsEsc(op)}"><b>${cellsEsc(op)}</b>${(v.plmns || []).length ? ` <span class="tag" title="PLMN = MCC (pays) - MNC (réseau)">${v.plmns.map(cellsEsc).join(" · ")}</span>` : ""}<br>
       <span class="hint">${v.cells ? `${v.cells} cellule(s) 4G · ${v.carriers.map((f) => frNum(f, 1)).join(" · ")} MHz · ${v.bands.join(", ")}` : "aucune cellule 4G lue"}${(v.nr_ssb || []).length ? ` · 5G : ${v.nr_ssb.length} SSB` : ""}</span></div>`).join("")}</div>`;
     h += this.overviewHtml(d, conf);
+    h += this.sitesHtml(d);
     h += this.announcedHtml(d);
     h += this.gsmHtml(d);
     h += this.nrHtml(d);
@@ -222,6 +223,29 @@ const Cells = {
         <td>${cellsEsc(r.id)}</td><td>${cellsEsc(r.zone)}</td><td>${cellsEsc(r.cell)}</td><td>${r.snr != null ? fr(r.snr) + " dB" : "—"}</td><td>${clk(r.clock, r.weak)}</td><td>${r.load || '<span class="hint">—</span>'}</td><td>${r.vig || '<span class="hint">—</span>'}</td></tr>`;
     }
     return h + "</tbody></table></details>";
+  },
+  // Stations de base 4G : cellules regroupées par eNB (ECI = station × 256 + secteur), par opérateur
+  sitesHtml(d) {
+    const S = d.sites;
+    if (!S) return "";
+    if (S.error) return `<p class="hint">🗼 Stations indisponibles : ${cellsEsc(S.error)}</p>`;
+    const F = this.opFilter, list = S.sites.filter((s) => !F || s.operator === F);
+    if (!list.length) return "";
+    const fr = (v) => String(v).replace(".", I18N.dec);
+    const byOp = {};
+    for (const s of list) byOp[s.operator] = (byOp[s.operator] || 0) + 1;
+    let h = `<details class="cl-overview" open><summary><b>🗼 Stations de base 4G</b> <span class="hint">: ${list.length} station(s) — ${Object.entries(byOp).map(([o, n]) => `${cellsEsc(o)} ${n}`).join(" · ")}</span></summary>
+      <table class="lte"><thead><tr><th>Opérateur</th><th title="N° de station (eNB) = identité de cellule (ECI) ÷ 256">Station (eNB)</th><th>Bandes</th><th title="Une ligne par cellule : fréquence, n° de secteur (reste de l'ECI ÷ 256), PCI, RSB, charge">Cellules</th><th>Meilleur RSB</th><th title="Recherches plus anciennes, parmi celles qui ont exploré au moins une de ses bandes, où la station a été vue">Déjà vue</th></tr></thead><tbody>`;
+    for (const s of list) {
+      const cl = s.cells.map((c) => `${fr(c.f_mhz.toFixed(1))} MHz <span class="hint">${cellsEsc(c.band || "")}</span> · ${L("secteur")} ${c.sector ?? "—"} · PCI ${c.pci ?? "—"}`
+        + ` <span class="hint">${c.snr_db != null ? fr(c.snr_db) + " dB" : ""}${c.load_pct != null ? ` · ${L("charge")} ${Math.round(c.load_pct)} %` : ""}</span>`).join("<br>");
+      h += `<tr><td><b>${cellsEsc(s.operator)}</b></td><td>${s.enb_id}${s.tacs.length ? `<br><span class="hint">TAC ${s.tacs.join(", ")}</span>` : ""}</td>
+        <td>${s.bands.map((b) => `<span class="tag">${cellsEsc(b)}</span>`).join(" ")}</td><td>${cl}</td>
+        <td>${s.best_snr_db != null ? fr(s.best_snr_db) + " dB" : "—"}</td>
+        <td>${s.of ? `${s.seen} / ${s.of}` : '<span class="hint">—</span>'}</td></tr>`;
+    }
+    h += `</tbody></table><p class="hint">Une station porte souvent plusieurs bandes et trois secteurs (directions) ; seules les cellules reçues ici apparaissent. L'opérateur numérote les secteurs à sa façon (souvent un chiffre par direction et un par bande).${S.unassigned ? ` ${S.unassigned} cellule(s) confirmée(s) sans SIB1 lu ne sont rattachées à aucune station.` : ""} Ces numéros situent les antennes : ne pas les publier.</p></details>`;
+    return h;
   },
   // Comparaison cellule par cellule avec une autre recherche (référence = A, recherche affichée = B)
   compareHtml(d) {

@@ -100,6 +100,8 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 
 **Vue d'ensemble.** En tête des résultats, la carte 🪪 **Vue d'ensemble** réunit toutes les cellules, 2G, 4G et 5G, dans un même tableau : opérateur, identifiant radio (BSIC ou PCI), zone (LAC ou TAC), identité de la cellule, RSB, écart d'horloge, charge (4G) et verdict de la vigie. Les sections suivantes en donnent le détail : balises 2G, 5G, puis tableau 4G (replié par défaut).
 
+**Stations de base.** La carte 🗼 **Stations de base 4G** regroupe les cellules 4G par station (eNB, tiré de l'identité de cellule : ECI = station × 256 + secteur) et par opérateur : bandes portées, cellules reçues (fréquence, secteur, PCI, RSB, charge), meilleur RSB, et nombre de recherches plus anciennes (parmi celles qui ont exploré une de ses bandes) où la station a déjà été vue. Une station porte souvent plusieurs bandes et trois secteurs. Idée reprise de NetMonster ; les numéros de station restent dans l'interface et ne sont jamais transmis à l'assistant.
+
 ![Vigie, cartes par opérateur et vue d'ensemble d'une recherche (données anonymisées : une station de test 001-01 y est signalée)](docs/img/cells-overview.webp)
 
 **Opérateurs et porteuses annoncées.** Les cartes en tête des résultats résument chaque opérateur (cellules, porteuses, PLMN) ; un clic sur une carte, ou le menu **Opérateur**, filtre l'ensemble de la page. La section « 📣 Ce que le réseau annonce » liste les porteuses 4G déclarées par chaque opérateur (✓ reçue, ✗ non trouvée) et indique s'il annonce la 5G, la 3G ou la 2G. Avec l'option « Chercher ensuite les porteuses annoncées » (activée par défaut), chaque porteuse annoncée mais non trouvée fait l'objet d'une nouvelle capture d'une seconde, avec une détection plus sensible. Une porteuse toujours absente n'est généralement pas émise localement : un opérateur annonce souvent la même liste sur toute une région.
@@ -314,7 +316,7 @@ La clé reste sur la machine locale : elle n'est ni transmise à l'assistant Cla
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # une seule fois
-.venv/bin/python -m pytest                      # 213 tests, environ 3 min, sans HackRF
+.venv/bin/python -m pytest                      # 214 tests, environ 3 min, sans HackRF
 .venv/bin/python -m hackrf_lab.reference enregistrer   # facultatif : captures réelles de référence (HackRF requis)
 ```
 

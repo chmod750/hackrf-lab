@@ -492,6 +492,10 @@ async def cells_get(cid: str, compare_to: Optional[str] = None):
         d["vigie"] = dict(error=f"{type(e).__name__}: {e}")
     d["summary"] = cells.summary(d)
     d["announced"] = cells.announced(d)
+    try:
+        d["sites"] = await run_in_threadpool(lambda: cells.sites(d, _all_cells()))
+    except Exception as e:   # comme la vigie : ne jamais empêcher l'affichage
+        d["sites"] = dict(error=f"{type(e).__name__}: {e}")
     d["pycrate"] = cells.lte_rrc.pycrate_available()
     if compare_to:
         o = _cells(compare_to)

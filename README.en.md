@@ -100,6 +100,8 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
 **Overview.** At the top of the results, the 🪪 **Overview** card gathers all cells, 2G, 4G and 5G, in one table: operator, radio identifier (BSIC or PCI), area (LAC or TAC), cell identity, SNR, clock offset, load (4G) and watch verdict. The following sections give the details: 2G beacons, 5G, then the 4G table (collapsed by default).
 
+**Base stations.** The 🗼 **4G base stations** card groups 4G cells by station (eNB, taken from the cell identity: ECI = station × 256 + sector) and by operator: bands carried, cells received (frequency, sector, PCI, SNR, load), best SNR, and the number of earlier searches (among those that explored one of its bands) in which the station was already seen. A station often carries several bands and three sectors. Idea taken from NetMonster; station numbers stay in the interface and are never sent to the assistant.
+
 ![Watch, operator cards and overview of a search (anonymised data: a 001-01 test station is flagged)](docs/img/cells-overview.webp)
 
 **Operators and announced carriers.** The cards at the top of the results summarise each operator (cells, carriers, PLMN); clicking a card, or using the **Operator** menu, filters the whole page. The "📣 What the network announces" section lists the 4G carriers declared by each operator (✓ received, ✗ not found) and whether it announces 5G, 3G or 2G. With the "Chercher ensuite les porteuses annoncées" option (enabled by default), each carrier announced but not found is captured again for one second with more sensitive detection. A carrier that is still missing is usually not transmitted locally: operators often announce the same list across a whole region.
@@ -314,7 +316,7 @@ The key stays on the local machine: it is neither sent to the Claude assistant n
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once
-.venv/bin/python -m pytest                      # 213 tests, about 3 min, no HackRF needed
+.venv/bin/python -m pytest                      # 214 tests, about 3 min, no HackRF needed
 .venv/bin/python -m hackrf_lab.reference enregistrer   # optional: real reference captures (HackRF required)
 ```
 

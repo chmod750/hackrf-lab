@@ -1710,7 +1710,19 @@ window.I18N_EN = {
   "{} ({}) : même identité de cellule (zone et numéro) qu'une balise plus forte sur un autre canal : identité copiée ?": "{} ({}): same cell identity (area and number) as a stronger beacon on another channel: copied identity?",
   "{} ({}) : réenregistrement périodique toutes les {} min (T3212) ; les opérateurs règlent 1 h ou plus : la station veut revoir souvent les téléphones.": "{} ({}): periodic re-registration every {} min (T3212); operators set 1 h or more: the station wants to see the phones often.",
   "{} ({}) : réenregistrement périodique toutes les {} min (T3212), plus court que l'heure habituelle des opérateurs.": "{} ({}): periodic re-registration every {} min (T3212), shorter than the usual hour of operators.",
-  "{} ({}) : {} groupes d'appel, contre {} au plus sur les autres balises de l'opérateur (configuration inhabituelle).": "{} ({}): {} paging groups, against at most {} on the operator's other beacons (unusual configuration)."
+  "{} ({}) : {} groupes d'appel, contre {} au plus sur les autres balises de l'opérateur (configuration inhabituelle).": "{} ({}): {} paging groups, against at most {} on the operator's other beacons (unusual configuration).",
+  "Bandes": "Bands",
+  "Déjà vue": "Seen before",
+  "Meilleur RSB": "Best SNR",
+  "N° de station (eNB) = identité de cellule (ECI) ÷ 256": "Station number (eNB) = cell identity (ECI) ÷ 256",
+  "Recherches plus anciennes, parmi celles qui ont exploré au moins une de ses bandes, où la station a été vue": "Earlier searches, among those that explored at least one of its bands, in which the station was seen",
+  "Une ligne par cellule : fréquence, n° de secteur (reste de l'ECI ÷ 256), PCI, RSB, charge": "One line per cell: frequency, sector number (remainder of ECI ÷ 256), PCI, SNR, load",
+  "Une station porte souvent plusieurs bandes et trois secteurs (directions) ; seules les cellules reçues ici apparaissent. L'opérateur numérote les secteurs à sa façon (souvent un chiffre par direction et un par bande).{} Ces numéros situent les antennes : ne pas les publier.": "A station often carries several bands and three sectors (directions); only the cells received here are shown. Each operator numbers its sectors its own way (often one digit for the direction and one for the band).{} These numbers locate the antennas: do not publish them.",
+  "{} cellule(s) confirmée(s) sans SIB1 lu ne sont rattachées à aucune station.": "{} confirmed cell(s) without a read SIB1 are not attached to any station.",
+  "🗼 Stations de base 4G": "🗼 4G base stations",
+  "🗼 Stations indisponibles : {}": "🗼 Stations unavailable: {}",
+  "secteur": "sector",
+  "charge": "load"
  },
  "same": [
   "(GNSS)",

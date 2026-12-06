@@ -500,3 +500,29 @@ def test_veille_digest_regular_intermittent_new_gone():
     # aucune recherche avant : rien à comparer, tout reste « régulier »
     d2 = V.digest(win, hours=24, now=43 * H)
     assert d2["ref_kind"] == "aucune" and d2["new"] == [] and d2["gone"] == []
+
+
+def test_sites_group_cells_by_enb():
+    """Stations de base : cellules regroupées par eNB et opérateur ; « déjà vue » compté sur les recherches qui
+    ont exploré une de ses bandes ; cellules sans SIB1 comptées à part. Identités inventées."""
+    def cell(f, pci, enb, sector, mnc="15", band="B3", snr=8.0):
+        c = _cell(f, pci, mnc=mnc, band=band, snr=snr)
+        c["sib1"].update(enb_id=enb, local_cell_id=sector)
+        c["load"] = [{"snr_db": snr - 1, "load_pct": 10.0}, {"snr_db": snr, "load_pct": 30.0}]
+        return c
+    now = [cell(1810.0, 1, 500, 1), cell(806.0, 2, 500, 11, band="B20", snr=15.0), cell(1830.0, 3, 501, 2),
+           cell(1860.0, 4, 500, 1, mnc="10")]                     # même n° chez un autre opérateur : autre station
+    blind = _cell(1850.0, 5)
+    del blind["sib1"]
+    cur = _search(5, now + [blind], bands=("B3", "B20"))
+    old = [_search(1, [cell(1810.0, 1, 500, 1)], bands=("B3",)), _search(2, [], bands=("B1",)),
+           _search(3, [cell(1830.0, 3, 501, 2)], bands=("B3",))]
+    s = cells.sites(cells.enrich(cur), [cells.enrich(r) for r in old] + [cur])
+    assert s["unassigned"] == 1
+    by = {(x["operator"], x["enb_id"]): x for x in s["sites"]}
+    assert len(by) == 3
+    big = max(s["sites"], key=lambda x: len(x["cells"]))
+    assert big["enb_id"] == 500 and big["bands"] == ["B20", "B3"] and big["sectors"] == [1, 11]
+    assert big["best_snr_db"] == 15.0 and [c["load_pct"] for c in big["cells"]] == [30.0, 30.0]
+    assert (big["seen"], big["of"]) == (1, 2)       # la recherche B1 seule n'a exploré aucune de ses bandes
+    assert sorted(op for op, enb in by if enb == 500) == ["Free", "SFR"]
