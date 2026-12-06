@@ -70,6 +70,11 @@ Le laboratoire fonctionne avec un **HackRF One** ou un **bladeRF 2.0 micro** (xA
 - Les captures de référence (`reference.py`) restent au HackRF.
 - Essai réel (bandes B20 et B8, même antenne) : mêmes cellules 4G confirmées qu'au HackRF, avec leur SIB1 ; le RSB varie de ±3 dB d'une capture à l'autre (signal reçu), et monter le gain au-delà de 40 dB ne fait que saturer.
 
+**Quelle radio choisir** (d'après des essais croisés : les deux radios branchées, une antenne 2,4 GHz chacune, recherches alternées sur cinq bandes 4G)
+- **bladeRF** pour les antennes relais, la vigie et la veille : son horloge est juste (+0,2 ppm, contre −2,5 à −3 ppm pour le HackRF) et dérive peu en chauffant, ce qui aide la vigie à juger l'horloge des cellules (tolérance d'une station : 0,05 ppm). Aussi pour un signal faible à côté d'un fort (12 bits : environ 24 dB de dynamique en plus, en théorie), pour voir 40 MHz d'un coup en Live, et pour des inventaires propres (aucun artefact, contre 17 émetteurs parasites au HackRF sur 1–6000 MHz).
+- **HackRF** sous 70 MHz (ondes courtes, VHF basse), pour balayer vite (inventaire 1–6000 MHz en 8 s, contre 26 s), sur le terrain avec le PortaPack, pour les captures de référence, et pour des fichiers deux fois plus petits (.cs8).
+- **Pas de différence mesurée** en sensibilité ni en durée de recherche : mêmes cellules trouvées (11 à 13 confirmées, 8 à 11 avec SIB1), environ 84 s chacune, RSB moyen à 1 dB près. Les écarts cellule par cellule (jusqu'à ±6 dB, dans les deux sens, reproductibles sur chaque radio) suivent la position des antennes, pas la radio.
+
 **Logiciel** : libbladeRF et `bladeRF-cli` (paquet `bladerf`, ou compilation depuis les sources, avec les règles udev). Testé avec libbladeRF 2.6.1, micrologiciel 2.6.0, FPGA 0.16.0. `bladeRF-cli -p` vérifie que la radio est détectée.
 
 ## Démarrage
