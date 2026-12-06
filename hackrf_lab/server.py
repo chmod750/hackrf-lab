@@ -25,9 +25,9 @@ hub = Hub()
 RADIO = radio_mod.Selector(STORE.root / "radio.json")
 CALIB = calib.PerRadio(STORE.root, RADIO)
 rx = RxEngine(hub, STORE, CALIB, RADIO)
-sweep = SweepEngine(hub)
+sweep = SweepEngine(hub, RADIO)
 CELLS_DIR = STORE.root / "cells"
-cellsurvey = cells.CellSurvey(hub, CELLS_DIR, CALIB)
+cellsurvey = cells.CellSurvey(hub, CELLS_DIR, CALIB, RADIO)
 assistant = Assistant(STORE)
 
 
@@ -341,6 +341,7 @@ class SweepParams(BaseModel):
     lna: int = 24
     vga: int = 20
     amp: bool = False
+    gain: int = 30
 
 
 @app.post("/api/sweep/start")
@@ -376,6 +377,7 @@ class InventoryParams(BaseModel):
     lna: int = 24
     vga: int = 20
     amp: bool = False
+    gain: int = 30
     sweeps: int = 25
     note: str = ""
 
@@ -389,7 +391,7 @@ async def inventory_run(p: InventoryParams):
     await run_in_threadpool(sweep.stop)
     await asyncio.sleep(0.3)
     try:
-        return await run_in_threadpool(inventory.run, outdir=INV_DIR, **p.model_dump())
+        return await run_in_threadpool(inventory.run, outdir=INV_DIR, radio=RADIO.get(), **p.model_dump())
     except Exception as e:
         _err(e)
 
@@ -435,6 +437,7 @@ class CellsParams(BaseModel):
     lna: int = 24
     vga: int = 20
     amp: bool = False
+    gain: int = 30
     seconds: float = 0.25
     keep: bool = False
     note: str = ""
@@ -458,7 +461,7 @@ async def cells_start(p: CellsParams):
     try:
         cellsurvey.start(p.bands, p.lna, p.vga, p.amp, p.seconds, store=STORE, keep=p.keep, note=p.note,
                          antenna=p.antenna[:80], rf_filter=p.rf_filter[:80], si=p.si,
-                         targeted=p.targeted, gsm_decode=p.gsm_decode)
+                         targeted=p.targeted, gsm_decode=p.gsm_decode, gain=p.gain)
     except Exception as e:
         _err(e)
     return cellsurvey.status()

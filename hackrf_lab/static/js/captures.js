@@ -564,7 +564,7 @@ const Caps = {
     let h = `<h3>LTE / 4G</h3>
       <span class="pill">${d.candidates} fréquence(s) examinée(s)</span>
       <span class="pill"><b>${conf.length} cellule(s)</b> confirmée(s) (MIB lu)</span>
-      ${d.ppm != null ? `<span class="pill">horloge du HackRF : ${d.ppm > 0 ? "+" : ""}${d.ppm} ppm</span>` : ""}
+      ${d.ppm != null ? `<span class="pill">horloge de la radio : ${d.ppm > 0 ? "+" : ""}${d.ppm} ppm</span>` : ""}
       ${d.truncated ? '<span class="pill">0,5 premières secondes seulement</span>' : ""}`;
     h += conf.length ? "" : `<p class="hint" style="font-size:13px">💡 Aucune cellule confirmée. Il faut une capture d'au moins 2 MHz de large
       dans une bande descendante 4G (700, 800, 900, 1800, 2100 ou 2600 MHz), et pour lire le SIB1 la porteuse entière dans la capture

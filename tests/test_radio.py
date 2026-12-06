@@ -66,10 +66,86 @@ def test_api_radio_et_plages(tmp_path, monkeypatch):
     assert c.post("/api/radio", json=dict(kind="bladerf")).json()["kind"] == "bladerf"
     assert c.get("/api/radio").json()["profile"]["fmt"] == "cs16"
     assert c.post("/api/radio", json=dict(kind="x")).status_code == 400
-    # 40 MHz : accepté pour le bladeRF seulement ; 1 MHz : hors plage du bladeRF (47 MHz minimum)
+    # 40 MHz : accepté pour le bladeRF seulement ; 1 MHz : hors plage du bladeRF (70 MHz minimum)
     assert server._rxp(server.RxParams(sr=40e6))["sr"] == 40e6
     with pytest.raises(Exception):
         server._rxp(server.RxParams(freq=1e6))
     sel.set("hackrf")
     with pytest.raises(Exception):
         server._rxp(server.RxParams(sr=40e6))
+
+
+def test_balayage_bladerf_pas_alignes_sur_20_mhz():
+    from hackrf_lab import bladerf_sweep as bs
+    c = bs.centers(80e6, 1100e6)
+    assert c[0] == 90e6 and c[-1] == 1090e6 and len(c) == 51
+    assert bs.centers(1e6, 100e6)[0] == 70e6            # rien sous 70 MHz (limite de libbladeRF)
+    assert bs.centers(5990e6, 6000e6) == [5990e6]
+
+
+class _FauxBladeRF:
+    """bladeRF simulé : une porteuse à 945,2 MHz sur un bruit faible, quelle que soit la fréquence d'accord."""
+    gain = None
+
+    def __init__(self):
+        self.fc, self.rng = 0.0, np.random.default_rng(1)
+
+    def set_freq(self, hz):
+        self.fc = hz
+
+    def _read(self, buf, n):
+        t = np.arange(n) / 28e6
+        x = 30 * (self.rng.standard_normal(n) + 1j * self.rng.standard_normal(n))
+        if abs(945.2e6 - self.fc) < 10e6:
+            x += 8000 * np.exp(2j * np.pi * (945.2e6 - self.fc) * t)
+        buf[0::2], buf[1::2] = x.real.astype(np.int16), x.imag.astype(np.int16)
+
+
+def test_pas_de_balayage_bladerf_place_la_porteuse():
+    from hackrf_lab import bladerf_sweep as bs
+    sw = bs.Sweeper.__new__(bs.Sweeper)
+    sw.dev, sw.nfft = _FauxBladeRF(), 112
+    sw.bw, sw.keep, sw.navg = bs.SR / 112, 80, 146
+    sw.buf = np.empty(2 * 40000, np.int16)
+    lo, bw, v = sw.step(950e6)
+    assert (lo, bw, len(v)) == (940e6, 250e3, 80)
+    assert abs(lo + (np.argmax(v) + 0.5) * bw - 945.2e6) <= bw
+    assert v.max() - np.median(v) > 40
+
+
+class _FauxBladeRFCaptures:
+    """bladeRF simulé pour la recherche : niveau proportionnel au gain, saturé au-dessus de 40 dB."""
+
+    def __init__(self):
+        self.gains = []
+
+    def set_gain(self, g):
+        self.g = g
+
+    def set_freq(self, hz):
+        pass
+
+    def read_samples(self, n, skip=0):
+        self.gains.append(self.g)
+        amp = min(2047, 10 ** ((self.g - 10) / 20) * 20)
+        x = np.full(2 * n, int(amp), np.int16) << 4
+        return x
+
+
+def test_recherche_bladerf_ajuste_le_gain_et_garde_du_cs16(tmp_path):
+    from hackrf_lab import cells
+    from hackrf_lab.captures import CaptureStore
+    s = cells.CellSurvey(None, tmp_path)
+    s._dev = _FauxBladeRFCaptures()
+    gain = dict(gain=0)
+    raw, info = s._capture_auto(tmp_path / "c.cs8", 800e6, 0.001, gain, False)
+    assert raw.dtype == np.int16 and s._dev.gains == [0, 6, 12]      # trop faible : +6 dB, deux fois
+    assert info["gain"] == 12 and "vga" not in info
+    gain = dict(gain=60)
+    s._dev.gains = []
+    s._capture_auto(tmp_path / "c.cs8", 800e6, 0.001, gain, False)
+    assert s._dev.gains == [60, 54, 48]                               # saturé : −6 dB
+    store = CaptureStore(tmp_path / "caps")
+    s._keep(store, raw, 800e6, dict(gain=12), False, ("", "", "B20", "B20"))
+    m = store.list()[0]
+    assert (m["format"], m["radio"], m["gain"], m["samples"]) == ("cs16", "bladerf", 12, len(raw) // 2)

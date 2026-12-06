@@ -2,12 +2,13 @@
 
 🇫🇷 [Version française](README.md)
 
-HackRF Lab is a local web laboratory for learning and radio analysis with a **HackRF One** (and, optionally, a PortaPack): real-time display and listening, recording, signal analysis, identification of 2G, 4G and 5G cell towers, measurement of their activity (4G load) and detection of fake cell towers ("IMSI catchers"). Interface in French or English.
+HackRF Lab is a local web laboratory for learning and radio analysis with a **HackRF One** (and, optionally, a PortaPack) or a **bladeRF 2.0 micro**: real-time display and listening, recording, signal analysis, identification of 2G, 4G and 5G cell towers, measurement of their activity (4G load) and detection of fake cell towers ("IMSI catchers"). Interface in French or English.
 
 <!-- sommaire -->
 **Contents**
 
 - [Prerequisites](#prerequisites)
+- [Supported radios: HackRF One or bladeRF 2.0 micro](#supported-radios-hackrf-one-or-bladerf-20-micro)
 - [Starting the server](#starting-the-server)
 - [Getting started](#getting-started)
 - [Interface guide](#interface-guide)
@@ -33,7 +34,7 @@ HackRF Lab is a local web laboratory for learning and radio analysis with a **Ha
 ## Prerequisites
 
 **Hardware**
-- A **HackRF One** connected over USB. With a PortaPack (Mayhem firmware), the **HackRF** application must be running on the PortaPack so that the computer can control the radio.
+- A **HackRF One** or a **bladeRF 2.0 micro** connected over USB (see [Supported radios](#supported-radios-hackrf-one-or-bladerf-20-micro)); for the HackRF: With a PortaPack (Mayhem firmware), the **HackRF** application must be running on the PortaPack so that the computer can control the radio.
 - An **antenna** suited to the band under study.
 - Optional: a PortaPack, to record in the field and import the files into the lab afterwards.
 
@@ -44,6 +45,30 @@ HackRF Lab is a local web laboratory for learning and radio analysis with a **Ha
 - **pycrate** (pure-Python ASN.1 decoder): `.venv/bin/pip install pycrate`, then restart the server. 4G cell towers broadcast their parameters in SIB messages encoded in compact ASN.1 (UPER). The lab decodes the MIB and SIB1 itself, but SIB2 and later do not delimit their fields: reading them requires the complete RRC grammar of the standard (3GPP TS 36.331), which pycrate provides. Without pycrate, the Cell towers tab still works but only lists the SIBs and their raw bytes: no 5G NSA, no 3G/2G, no other operator carriers, and no targeted search. pycrate is listed in `requirements.txt`, but `run.sh` only installs dependencies when it creates `.venv`: an existing installation must add it with the command above. pycrate is also used for 5G (without it, the 5G SIB1 is received but not interpreted: the operator is then inferred from the frequency) and for 2G (some neighbour lists).
 - A recent **web browser** (Chrome, Firefox).
 - Optional: an Anthropic API key for the Claude assistant (see [Optional settings](#optional-settings)).
+
+## Supported radios: HackRF One or bladeRF 2.0 micro
+
+The lab works with a **HackRF One** or a **bladeRF 2.0 micro** (xA4 or xA9), one radio at a time. Choose the radio in the header (📻); the choice is saved in `captures/radio.json`. Without a saved choice, the bladeRF is used if it is plugged in, otherwise the HackRF. The radio cannot be switched during Live, a sweep, a search or the watch.
+
+| | HackRF One | bladeRF 2.0 micro |
+|---|---|---|
+| Frequencies | 1 MHz – 6 GHz | 70 MHz – 6 GHz (libbladeRF limit) |
+| Sample rate (Live) | 2 – 20 MHz | 1 – 40 MHz (30 and 40 MHz added) |
+| Samples | 8 bits, `.cs8` captures | 12 bits, `.cs16` captures (shifted to 16-bit full scale): about 24 dB more dynamic range, files twice as large |
+| Gain | LNA, VGA, +11 dB amp | a single gain, −15 to 60 dB (split by the AD9361 chip) |
+| Sweep | `hackrf_sweep` (6 GHz in under a second) | software sweep: 20 MHz steps tuned by the FPGA (≈ 6 ms), about 2.5 GHz per second |
+| Cell tower search | `hackrf_transfer` for each capture | radio kept open for the whole search (no program restart per capture) |
+| Clock | ±10 ppm at 25 °C (measured: −2.3 ppm) | compensated oscillator, ±1 ppm (measured: +0.15 ppm) |
+
+**What changes with the bladeRF**
+- **Clock calibration per radio**: `captures/calibration.json` (HackRF) and `captures/calibration-bladerf.json` (bladeRF). Each capture records the radio that made it; the analysis corrects the clock with that radio's calibration.
+- **Converter noise**: with the chip's default receive filter (DEC1), noise is lowest in the centre but rises by about 12 dB towards the edges (±0.43 × sample rate). Live and recordings keep this setting. The sweep and the cell tower search use the DEC2 filter: flat noise across the whole width, 2 to 3 dB higher in the centre. Without it, the survey saw "signal" at the edge of every 20 MHz step.
+- **Auto gain** (Live, cell tower search): it acts on the single gain, in 6 dB steps (clipping) or up to aim for a peak around −9 dBFS (weak signal).
+- **LoRa watch** (command line): `--radio bladerf --gain 45`. Without `--radio`, the radio chosen in the interface.
+- Reference captures (`reference.py`) stay on the HackRF.
+- Real test (bands B20 and B8, same antenna): same confirmed 4G cells as with the HackRF, with their SIB1; the SNR varies by ±3 dB from one capture to the next (received signal), and raising the gain above 40 dB only causes clipping.
+
+**Software**: libbladeRF and `bladeRF-cli` (`bladerf` package, or a build from source, with the udev rules). Tested with libbladeRF 2.6.1, firmware 2.6.0, FPGA 0.16.0. `bladeRF-cli -p` checks that the radio is detected.
 
 ## Starting the server
 
@@ -343,6 +368,9 @@ hackrf_lab/
   engines.py      live reception (libhackrf): spectrum, audio demodulation, recording, markers, auto gain;
                   sweep (hackrf_sweep)
   hackrf_dev.py   direct access to libhackrf (ctypes): live settings changes without restarting
+  bladerf_dev.py  direct access to libbladeRF (ctypes): synchronous stream, gain, receive filter, FPGA tuning
+  bladerf_sweep.py bladeRF software sweep (20 MHz steps, rows in hackrf_sweep format)
+  radio.py        selected radio (HackRF or bladeRF): profiles, saved choice, 8/16-bit samples, auto gain
   dsp.py          stateful signal-processing blocks (frequency shift, filters, decimation, demodulators)
   captures.py     capture storage (IQ file + .json), cs8/cu8/cs16/cf32 formats, cropping
   analysis.py     spectrogram, statistics, activity detection, Auto/OOK/FSK/Zigbee/ADS-B/LoRa analysis, WAV, export
@@ -375,7 +403,7 @@ hackrf_lab/
   nr_tx.py        synthetic SSB, SIB1, SI and paging transmitter, for tests only
   reference.py    real reference captures: recording, re-reading, comparison (kept out of the repo)
   veille.py       searches re-run at regular intervals, log and alerts of the watch
-  calib.py        HackRF clock calibration from cell towers (tuning correction)
+  calib.py        clock calibration of each radio from cell towers (tuning correction)
   assistant.py    Claude assistant (tools: activity, analysis, packet comparison)
   static/         interface (HTML, CSS, JS with no external dependency); js/i18n.js translates the display
                   from the js/i18n-en.js catalogue (key = French text); Learn guide: learn.js, learn-en.js
@@ -389,7 +417,8 @@ captures/         captures (not versioned except the demos); captures/inventorie
 | Method | Route | Purpose |
 |---|---|---|
 | GET | `/api/status` | reception, sweep and cell-tower search state |
-| GET | `/api/device` | output of `hackrf_info` (if the HackRF is free) |
+| GET | `/api/device` | output of `hackrf_info` or `bladeRF-cli -e info` (if the radio is free) |
+| GET, POST | `/api/radio` | selected radio, plugged-in radios, profiles / switch radio (`kind`: `hackrf` or `bladerf`) |
 | POST | `/api/rx/start`, `/api/rx/set`, `/api/rx/stop` | start, adjust (frequency, sample rate, gains, demodulation), stop reception |
 | POST | `/api/rx/record`, `/api/rx/record/stop` | record (name, duration, antenna, filter) / stop |
 | POST | `/api/rx/marker` | place a marker in the current recording |

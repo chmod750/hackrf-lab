@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import gsm, gsm_rx, lte, lte_rrc
+from . import gsm, gsm_rx, lte, lte_rrc, radio as radio_mod
 from . import nr as nr5g, nr_sib1
 
 FS = 20e6
@@ -193,28 +193,65 @@ def capture(path, fc, seconds, lna, vga, amp, timeout=30):
     return raw
 
 
+# bladeRF : capture par lecture directe (appareil ouvert pour toute la recherche). Filtre de réception DEC2 :
+# bruit plat jusqu'à ±8,6 MHz, alors que DEC1 le fait monter de 6 dB à ±6 MHz et de 12 dB vers ±8,6 MHz,
+# là où lte.scan cherche encore des cellules (voir bladerf_dev)
+BLADERF_RXFIR = 3          # bladerf_dev.RXFIR_DEC2
+BLADERF_SKIP = 20000       # échantillons jetés au début de chaque capture (1 ms : régime transitoire)
+
+
+def bladerf_setup(dev):
+    """Réglages du bladeRF pour les captures de la recherche (après ouverture, ou après un balayage)."""
+    dev.set_tuning_fpga()
+    dev.set_rx_fir(BLADERF_RXFIR)
+    dev.set_sample_rate(FS)
+    dev.set_bb_filter(FS)
+    if dev.gain is not None:
+        dev.set_gain(dev.gain)
+
+
+def capture_bladerf(dev, fc, seconds, gain):
+    dev.set_gain(gain)
+    dev.set_freq(fc)
+    return dev.read_samples(int(FS * seconds), skip=BLADERF_SKIP)
+
+
 def levels(raw):
-    a = np.abs(raw.astype(np.int16))
-    return float(np.mean(a >= 127) * 100), float(np.sqrt(np.mean(raw.astype(np.float32) ** 2)))
+    """(% saturé, niveau efficace à l'échelle 8 bits) d'une capture brute (HackRF int8 ou bladeRF int16)."""
+    return radio_mod.levels(raw)
 
 
-def nr_energy(lna, vga, amp, f0=3400, f1=3800):
-    """Blocs occupés en 3,4–3,8 GHz (balayage hackrf_sweep) → [(début MHz, fin MHz, marge dB)]."""
-    cmd = ["hackrf_sweep", "-f", f"{f0}:{f1}", "-w", "250000", "-l", str(int(lna) // 8 * 8),
-           "-g", str(int(vga) // 2 * 2), "-a", "1" if amp else "0", "-N", "8"]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+def nr_energy(lna, vga, amp, f0=3400, f1=3800, dev=None, gain=None):
+    """Blocs occupés en 3,4–3,8 GHz → [(début MHz, fin MHz, marge dB)]. Balayage hackrf_sweep, ou balayage
+    logiciel avec le bladeRF ouvert `dev` (gain `gain`)."""
     acc = {}
-    for line in r.stdout.splitlines():
-        p = line.split(",")
-        if len(p) < 7:
-            continue
+    if dev is not None:
+        from . import bladerf_sweep
+        sw = bladerf_sweep.Sweeper(dev, 250e3, gain)
         try:
-            lo, w = float(p[2]), float(p[4])
-            v = [float(x) for x in p[6:]]
-        except ValueError:
-            continue
-        for i, x in enumerate(v):
-            acc.setdefault(round((lo + (i + 0.5) * w) / 1e5), []).append(x)
+            rows = [r for _ in range(8) for r in sw.sweep(f0 * 1e6, f1 * 1e6)]
+        finally:
+            sw.stop()
+            bladerf_setup(dev)
+        for lo, w, v in rows:
+            for i, x in enumerate(v):
+                acc.setdefault(round((lo + (i + 0.5) * w) / 1e5), []).append(float(x))
+        acc = {k: v for k, v in acc.items() if f0 * 10 <= k <= f1 * 10}
+    else:
+        cmd = ["hackrf_sweep", "-f", f"{f0}:{f1}", "-w", "250000", "-l", str(int(lna) // 8 * 8),
+               "-g", str(int(vga) // 2 * 2), "-a", "1" if amp else "0", "-N", "8"]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        for line in r.stdout.splitlines():
+            p = line.split(",")
+            if len(p) < 7:
+                continue
+            try:
+                lo, w = float(p[2]), float(p[4])
+                v = [float(x) for x in p[6:]]
+            except ValueError:
+                continue
+            for i, x in enumerate(v):
+                acc.setdefault(round((lo + (i + 0.5) * w) / 1e5), []).append(x)
     if not acc:
         return []
     f = np.array(sorted(acc)) / 10
@@ -313,7 +350,7 @@ def nr_operators(result):
 # Fonctions de niveau module (appelées dans un autre processus) : elles reçoivent les octets bruts de la capture.
 
 def _iq(raw):
-    return raw.astype(np.float32).view(np.complex64) / 128
+    return radio_mod.iq(raw)
 
 
 def _nr_scan_job(raw, fc, f_lo, f_hi, ppm):
@@ -565,9 +602,11 @@ def _clean(c):
 class CellSurvey:
     """Moteur en tâche de fond. Progression envoyée sur le hub (type « cells »)."""
 
-    def __init__(self, hub, outdir: Path, calib=None):
+    def __init__(self, hub, outdir: Path, calib=None, radio=None):
         self.hub = hub
         self.calib = calib
+        self.radio = radio or radio_mod.Selector()
+        self._dev = None     # bladeRF ouvert pendant la recherche (le HackRF passe par hackrf_transfer)
         self.outdir = Path(outdir)
         self.thread = None
         self.stop_flag = threading.Event()
@@ -578,16 +617,18 @@ class CellSurvey:
         return self.thread is not None and self.thread.is_alive()
 
     def start(self, bands, lna=24, vga=20, amp=False, seconds=0.25, nr=True, store=None, keep=False, note="",
-              antenna="", rf_filter="", si=True, targeted=True, gsm_decode=True):
+              antenna="", rf_filter="", si=True, targeted=True, gsm_decode=True, gain=30):
         if self.running:
             raise RuntimeError("une recherche est déjà en cours")
         self.stop_flag.clear()
+        kind = self.radio.get()
         self.state = dict(running=True, step=0, steps=0, message="préparation…", cells=[], error=None,
-                          params=dict(bands=bands, lna=lna, vga=vga, amp=amp, seconds=seconds, nr=nr,
-                                      keep=keep, note=note, antenna=antenna, rf_filter=rf_filter, si=si,
+                          params=dict(bands=bands, lna=lna, vga=vga, amp=amp, gain=gain, radio=kind, seconds=seconds,
+                                      nr=nr, keep=keep, note=note, antenna=antenna, rf_filter=rf_filter, si=si,
                                       targeted=targeted, gsm_decode=gsm_decode))
         self.thread = threading.Thread(target=self._run, args=(bands, lna, vga, amp, seconds, nr, store, keep, note,
-                                                               antenna, rf_filter, si, targeted, gsm_decode),
+                                                               antenna, rf_filter, si, targeted, gsm_decode, kind,
+                                                               gain),
                                        daemon=True)
         self.thread.start()
 
@@ -605,21 +646,29 @@ class CellSurvey:
                       n_cells=len(self.state["cells"]))
 
     def _run(self, bands, lna, vga, amp, seconds, nr, store, keep, note, antenna="", rf_filter="", si=True,
-             targeted=True, gsm_decode=True):
+             targeted=True, gsm_decode=True, kind="hackrf", gain_db=30):
         t0 = self._t0 = time.time()
         sel = [b for b in lte_rrc.DL_RANGES if b[2] in bands]
         lte_bands = [b for b in sel if b[2] != "n78"]
         steps = [(b, fc) for b in lte_bands for fc in plan(b[0], b[1])]
         self.state["steps"] = len(steps) + (1 if nr and any(b[2] == "n78" for b in sel) else 0)
         result = dict(id=time.strftime("%Y%m%d-%H%M%S"), created=t0, note=note,
-                      params=dict(bands=bands, lna=lna, vga=vga, amp=amp, seconds=seconds, antenna=antenna,
-                                  rf_filter=rf_filter, si=si, targeted=targeted),
+                      params=dict(bands=bands, radio=kind, seconds=seconds, antenna=antenna,
+                                  rf_filter=rf_filter, si=si, targeted=targeted,
+                                  **(dict(gain=gain_db) if kind == "bladerf" else dict(lna=lna, vga=vga, amp=amp))),
                       captures=[], cells=[], nr=None, ppm=None)
         ppm = None   # mesuré pendant cette recherche
         hint = (self.calib.d.get("ppm") if self.calib else None)  # calibration précédente : point de départ
-        gain = dict(lna=lna, vga=vga)
+        gain = dict(gain=int(gain_db)) if kind == "bladerf" else dict(lna=lna, vga=vga)
         try:
-            with _decoder() as pool, tempfile.TemporaryDirectory(prefix="hackrf-cells-") as tmp:
+            with contextlib.ExitStack() as radio_ctx, _decoder() as pool, \
+                    tempfile.TemporaryDirectory(prefix="hackrf-cells-") as tmp:
+                if kind == "bladerf":
+                    from .bladerf_dev import BladeRF
+                    self._dev = radio_ctx.enter_context(BladeRF())
+                    radio_ctx.callback(setattr, self, "_dev", None)
+                    self._dev.gain = int(gain_db)
+                    bladerf_setup(self._dev)
                 pending = []
 
                 def take(band, fc, fut):
@@ -652,7 +701,7 @@ class CellSurvey:
                     raw, info = self._capture_auto(Path(tmp) / "c.cs8", fc, seconds, gain, amp)
                     result["captures"].append(dict(fc=fc, band=band[2], **info))
                     if keep and store is not None:
-                        self._keep(store, raw, fc, gain, amp, band, antenna, rf_filter)
+                        self._keep(store, raw, fc, info, amp, band, antenna, rf_filter)
                     # décodée sur un autre cœur pendant les captures suivantes ; la calibration précédente peut
                     # être fausse (autre HackRF, température) : grille large si rien n'est confirmé avec elle
                     guess = ppm if ppm is not None else hint
@@ -725,7 +774,7 @@ class CellSurvey:
                     clock_analysis(result)
                 if nr and any(b[2] == "n78" for b in sel) and not self.stop_flag.is_set():
                     self._emit(step=self.state["steps"] - 1, message="5G 3,5 GHz : balayage de présence")
-                    result["nr"] = nr_energy(gain["lna"], gain["vga"], amp)
+                    result["nr"] = nr_energy(gain.get("lna"), gain.get("vga"), amp, dev=self._dev, gain=gain.get("gain"))
                     # SSB sur toute la bande : la nuit, une cellule TDD peu chargée n'émet guère que ses SSB (5 % du
                     # temps au plus), invisibles en puissance moyenne (réel : aucun bloc au balayage, une cellule lue)
                     if not self.stop_flag.is_set():
@@ -966,7 +1015,7 @@ class CellSurvey:
         c = max(best, key=lambda c: c.get("snr_db") or -99)
         f = c["f_dl_hz"]
         note = result["clock_bracket"] = dict(ok=False, pci=c.get("pci"), f_mhz=round(f / 1e6, 1))
-        self._emit(message=f"horloge du HackRF après la 5G : cellule {c['pci']} ({f / 1e6:.1f} MHz)")
+        self._emit(message=f"horloge de la radio après la 5G : cellule {c['pci']} ({f / 1e6:.1f} MHz)")
         with tempfile.TemporaryDirectory(prefix="hackrf-cells-") as tmp:
             self._bracket_capture(result, Path(tmp), c, f, note, gain, amp, ppm)
 
@@ -978,7 +1027,7 @@ class CellSurvey:
                 note["why"] = str(ex)
                 continue
             result["captures"].append(dict(fc=f, band="horloge", seconds=0.35, **info))
-            x = raw.astype(np.float32).view(np.complex64) / 128
+            x = radio_mod.iq(raw)
             res = lte.scan(x[:int(FS * 0.3)], FS, f, f_lo=f - 0.15e6, f_hi=f + 0.15e6, ppm=ppm, x_full=x,
                            want_sib1=False)
             o = next((o for o in res["cells"] if o.get("confirmed") and o.get("pci") == c.get("pci")), None)
@@ -1023,7 +1072,7 @@ class CellSurvey:
         raw, info = self._capture_auto(tmp / "c.cs8", f, dur, gain, amp)
         result["captures"].append(dict(fc=f, band="SIB" if not sensitive else "ciblée", seconds=round(dur, 2), **info))
         if keep and store is not None:
-            self._keep(store, raw, f, gain, amp, ("", "", "SIB1", f"{f / 1e6:.1f} MHz"), antenna, rf_filter)
+            self._keep(store, raw, f, info, amp, ("", "", "SIB1", f"{f / 1e6:.1f} MHz"), antenna, rf_filter)
         return pool.submit(_lte_centered_job, raw, f, ppm, si, sensitive, self._t())
 
     def _centered_take(self, result, fut):
@@ -1038,18 +1087,25 @@ class CellSurvey:
         return n_ok
 
     def _capture_auto(self, path, fc, seconds, gain, amp):
-        """Capture avec ajustement du VGA : baisse si ça sature, hausse si c'est trop faible."""
+        """Capture avec ajustement du gain (VGA du HackRF, gain du bladeRF) : baisse si ça sature, hausse si
+        c'est trop faible (niveau efficace sous 4 à l'échelle 8 bits)."""
+        k = "gain" if self._dev is not None else "vga"
+        lo, hi = (-15, 60) if k == "gain" else (0, 62)
         for _ in range(3):
-            raw = capture(path, fc, seconds, gain["lna"], gain["vga"], amp)
+            used = dict(gain)    # gain de cette capture (celui de `gain` peut encore bouger pour la suivante)
+            if self._dev is not None:
+                raw = capture_bladerf(self._dev, fc, seconds, gain["gain"])
+            else:
+                raw = capture(path, fc, seconds, gain["lna"], gain["vga"], amp)
             clip, rms = levels(raw)
-            if clip > 0.05 and gain["vga"] >= 6:
-                gain["vga"] -= 6
+            if clip > 0.05 and gain[k] >= lo + 6:
+                gain[k] -= 6
                 continue
-            if rms < 4 and clip == 0 and gain["vga"] <= 56:
-                gain["vga"] += 6
+            if rms < 4 and clip == 0 and gain[k] <= hi - 6:
+                gain[k] += 6
                 continue
             break
-        return raw, dict(lna=gain["lna"], vga=gain["vga"], clip_pct=round(clip, 3), rms=round(rms, 1))
+        return raw, dict(**used, clip_pct=round(clip, 3), rms=round(rms, 1))
 
     @staticmethod
     def _merge(result, c):
@@ -1089,9 +1145,11 @@ class CellSurvey:
 
     @staticmethod
     def _keep(store, raw, fc, gain, amp, band, antenna="", rf_filter=""):
-        meta = store.new(f"Antennes relais {band[3]} – {fc / 1e6:.1f} MHz", fc, FS, "cs8",
-                         lna=gain["lna"], vga=gain["vga"], amp=amp, source="cells", antenna=antenna,
-                         rf_filter=rf_filter)
+        bladerf = raw.dtype == np.int16
+        meta = store.new(f"Antennes relais {band[3]} – {fc / 1e6:.1f} MHz", fc, FS, "cs16" if bladerf else "cs8",
+                         **(dict(radio="bladerf", gain=gain["gain"]) if bladerf
+                            else dict(lna=gain["lna"], vga=gain["vga"], amp=amp)),
+                         source="cells", antenna=antenna, rf_filter=rf_filter)
         raw.tofile(store.data_path(meta))
         store.finalize(meta)
 

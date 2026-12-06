@@ -16,7 +16,7 @@ const Sweep = {
       if (this.running) this.start();
     };
     $("#sw-f0").onchange = $("#sw-f1").onchange = () => this.setRange();
-    for (const k of ["lna", "vga"]) $(`#sw-${k}`).oninput = (e) => ($(`#sw-${k}-v`).textContent = e.target.value + " dB");
+    for (const k of ["lna", "vga", "gain"]) $(`#sw-${k}`).oninput = (e) => ($(`#sw-${k}-v`).textContent = e.target.value + " dB");
     $("#sw-start").onclick = () => this.start();
     $("#sw-stop").onclick = () => this.stop();
     $("#sw-auto").onclick = () => this.autoScale();
@@ -49,7 +49,7 @@ const Sweep = {
     this.setRange();
     const body = {
       f0: Math.floor(+$("#sw-f0").value), f1: Math.ceil(+$("#sw-f1").value), bin: +$("#sw-bin").value,
-      lna: +$("#sw-lna").value, vga: +$("#sw-vga").value, amp: $("#sw-amp").checked,
+      lna: +$("#sw-lna").value, vga: +$("#sw-vga").value, amp: $("#sw-amp").checked, gain: +$("#sw-gain").value,
     };
     await api("/api/sweep/start", { method: "POST", body });
     this.running = true; this.autoDone = false;
@@ -131,7 +131,7 @@ const Sweep = {
   async runInventory() {
     const [a, b] = $("#inv-range").value === "cur" ? [+$("#sw-f0").value, +$("#sw-f1").value] : $("#inv-range").value.split(":").map(Number);
     const body = { f0: a, f1: b, sweeps: +$("#inv-n").value || 25, note: $("#inv-note").value,
-      lna: +$("#sw-lna").value, vga: +$("#sw-vga").value, amp: $("#sw-amp").checked, bin_hz: (b - a) > 1500 ? 500000 : 250000 };
+      lna: +$("#sw-lna").value, vga: +$("#sw-vga").value, amp: $("#sw-amp").checked, gain: +$("#sw-gain").value, bin_hz: (b - a) > 1500 ? 500000 : 250000 };
     if (this.running) await this.stop();
     $("#inv-go").disabled = true; $("#inv-go").textContent = "Inventaire en cours…";
     try {
@@ -152,7 +152,7 @@ const Sweep = {
     const sgn = (v, unit) => v == null ? "" : `<span class="${v > 0 ? "dpos" : v < 0 ? "dneg" : ""}">${v > 0 ? "+" : ""}${v}${unit}</span>`;
     let h = `<h3>📋 Inventaire du ${new Date(d.created * 1000).toLocaleString(I18N.locale)} ${d.note ? "— " + esc(d.note) : ""}</h3>
       <span class="pill">${d.params.f0}–${d.params.f1} MHz</span><span class="pill">${d.params.sweeps} passes en ${d.duration_s} s</span>
-      <span class="pill">LNA ${d.params.lna} / VGA ${d.params.vga}${d.params.amp ? " / ampli" : ""}</span><span class="pill">bruit ${d.noise_floor_db} dB</span>
+      <span class="pill">${d.params.radio === "bladerf" ? `bladeRF · gain ${d.params.gain} dB` : `LNA ${d.params.lna} / VGA ${d.params.vga}${d.params.amp ? " / ampli" : ""}`}</span><span class="pill">bruit ${d.noise_floor_db} dB</span>
       <span class="pill"><b>${d.active_bands}</b> bande(s) avec un signal à plus de 10 dB du bruit</span>`;
     h += `<table style="margin-top:8px"><thead><tr><th>Bande</th><th>MHz</th><th>Crête</th><th>Marge</th><th>Occupée</th><th>Activité</th>${cmp ? "<th>Écart (marge / occupée)</th>" : ""}</tr></thead><tbody>`;
     for (const b of d.bands) {

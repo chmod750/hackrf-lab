@@ -26,7 +26,7 @@ const Cells = {
     this.updAnt();
     $("#cl-all").onclick = () => { $$("#cl-bands input").forEach((c) => (c.checked = true)); this.updAnt(); };
     $("#cl-none").onclick = () => { $$("#cl-bands input").forEach((c) => (c.checked = false)); this.updAnt(); };
-    for (const k of ["lna", "vga"]) $(`#cl-${k}`).oninput = (e) => ($(`#cl-${k}-v`).textContent = e.target.value + " dB");
+    for (const k of ["lna", "vga", "gain"]) $(`#cl-${k}`).oninput = (e) => ($(`#cl-${k}-v`).textContent = e.target.value + " dB");
     $("#cl-sec").oninput = (e) => ($("#cl-sec-v").textContent = (+e.target.value).toFixed(2).replace(".", I18N.dec) + " s");
     $("#cl-start").onclick = () => this.start();
     $("#cl-stop").onclick = () => this.stop();
@@ -65,7 +65,7 @@ const Cells = {
     const bad = this.updAnt();
     if (bad.length && !confirm(L(`Le montage branché (${Antennas.setupLabel(Antennas.cur(), Antennas.fmFilter())}) est mal adapté à ${bad.join(", ")}. Chercher quand même ?`))) return;
     if (Sweep.running) await Sweep.stop();
-    const body = { bands, lna: +$("#cl-lna").value, vga: +$("#cl-vga").value, amp: $("#cl-amp").checked,
+    const body = { bands, lna: +$("#cl-lna").value, vga: +$("#cl-vga").value, amp: $("#cl-amp").checked, gain: +$("#cl-gain").value,
       seconds: +$("#cl-sec").value, keep: $("#cl-keep").checked, note: $("#cl-note").value, si: $("#cl-si").checked, targeted: $("#cl-tgt").checked,
       antenna: Antennas.cur() ? Antennas.byId(Antennas.cur()).name : "",
       rf_filter: Antennas.fmFilter() ? "coupe-bande FM 88–108 MHz" : "" };
@@ -135,10 +135,10 @@ const Cells = {
     let h = `<h3>📶 Recherche du ${new Date(d.created * 1000).toLocaleString(I18N.locale)}${d.note ? " — " + cellsEsc(d.note) : ""}</h3>
       <span class="pill">${d.params.bands.join(" · ")}</span><span class="pill">${d.captures.length} capture(s) en ${d.duration_s} s</span>
       <span class="pill"><b>${conf.length} cellule(s)</b> confirmée(s)</span>
-      ${d.ppm != null ? `<span class="pill" title="Écart mesuré entre la fréquence reçue et le raster exact (100 kHz) des antennes, précises à 0,05 ppm : c'est l'erreur d'horloge de ton HackRF.">horloge du HackRF : ${d.ppm > 0 ? "+" : ""}${frNum(d.ppm)} ppm${d.calibration_saved ? " · retenue comme correction" : ""}</span>` : ""}
+      ${d.ppm != null ? `<span class="pill" title="Écart mesuré entre la fréquence reçue et le raster exact (100 kHz) des antennes, précises à 0,05 ppm : c'est l'erreur d'horloge de ta radio.">horloge de la radio : ${d.ppm > 0 ? "+" : ""}${frNum(d.ppm)} ppm${d.calibration_saved ? " · retenue comme correction" : ""}</span>` : ""}
       ${d.params.antenna ? `<span class="pill">📡 ${cellsEsc(d.params.antenna)}${d.params.rf_filter ? " + " + cellsEsc(d.params.rf_filter) : ""}</span>` : ""}
       ${d.stopped ? '<span class="pill warnc">arrêtée avant la fin</span>' : ""}
-      ${d.clock ? `<span class="pill" title="Horloge mesurée finement sur le CRS de chaque cellule (${d.clock.n} mesures) : la courbe commune est la dérive du HackRF ; les vraies stations de base s'en écartent de moins de 0,05 ppm.">dérive du HackRF ${String(d.clock.start_ppm).replace(".", I18N.dec)} → ${String(d.clock.end_ppm).replace(".", I18N.dec)} ppm en ${Math.round(d.clock.span_s)} s · dispersion ±${String(d.clock.scatter_ppm).replace(".", I18N.dec)} ppm</span>` : ""}`;
+      ${d.clock ? `<span class="pill" title="Horloge mesurée finement sur le CRS de chaque cellule (${d.clock.n} mesures) : la courbe commune est la dérive de la radio ; les vraies stations de base s'en écartent de moins de 0,05 ppm.">dérive de la radio ${String(d.clock.start_ppm).replace(".", I18N.dec)} → ${String(d.clock.end_ppm).replace(".", I18N.dec)} ppm en ${Math.round(d.clock.span_s)} s · dispersion ±${String(d.clock.scatter_ppm).replace(".", I18N.dec)} ppm</span>` : ""}`;
     if (F) h += `<span class="pill">filtre : <b>${cellsEsc(F)}</b> <button class="cl-op-clear" title="Retirer le filtre">✕</button></span>`;
     h += this.vigieHtml(d);
     if (d.comparison) h += this.compareHtml(d);
@@ -216,7 +216,7 @@ const Cells = {
     if (!shown.length) return "";
     const n = (g) => shown.filter((r) => r.g === g).length;
     let h = `<details class="cl-overview" open><summary><b>🪪 Vue d'ensemble</b> <span class="hint">: ${shown.length} cellule(s) — 2G ${n("2G")} · 4G ${n("4G")} · 5G ${n("5G")} ; détails dans les sections suivantes</span></summary>
-      <table class="lte"><thead><tr><th>Génération</th><th>Fréquence</th><th>Opérateur</th><th>Identifiant radio</th><th>Zone</th><th>Cellule</th><th>RSB</th><th title="Écart à la dérive du HackRF ; une station de base tient ±0,05 ppm">Horloge (ppm)</th><th title="Part des blocs de ressources occupés (charge descendante) ; 5G : sur la largeur captée seulement">Charge</th><th>Vigie</th></tr></thead><tbody>`;
+      <table class="lte"><thead><tr><th>Génération</th><th>Fréquence</th><th>Opérateur</th><th>Identifiant radio</th><th>Zone</th><th>Cellule</th><th>RSB</th><th title="Écart à la dérive de la radio ; une station de base tient ±0,05 ppm">Horloge (ppm)</th><th title="Part des blocs de ressources occupés (charge descendante) ; 5G : sur la largeur captée seulement">Charge</th><th>Vigie</th></tr></thead><tbody>`;
     for (const r of shown) {
       h += `<tr><td><span class="tag">${r.g}</span></td><td>${fr(r.f.toFixed(r.g === "5G" ? 2 : 1))} MHz <span class="hint">${r.band}</span></td>
         <td>${r.op === this.UNKNOWN ? '<span class="hint">non lu</span>' : `<b>${cellsEsc(r.op)}</b>`}${r.plmn ? `<br><span class="hint">${cellsEsc(r.plmn)}</span>` : ""}</td>
@@ -307,7 +307,7 @@ const Cells = {
         tags.push(once ? `<span class="tag" title="Second émetteur de même PCI vu dans une seule capture sur ${obs.length} : détection fortuite probable">👯 même PCI ×2 (une fois)</span>`
           : '<span class="tag warnc" title="Un second émetteur de même PCI, à un autre instant de trame : trace d\'une copie de cellule">👯 même PCI ×2</span>');
       }
-      if (c.ghost) tags.push('<span class="tag" title="Fantôme du récepteur : absente d\'une capture décalée de 3 MHz (image ou raie du HackRF, pas un émetteur)">👻 fantôme</span>');
+      if (c.ghost) tags.push('<span class="tag" title="Fantôme du récepteur : absente d\'une capture décalée de 3 MHz (image ou raie de la radio, pas un émetteur)">👻 fantôme</span>');
       if (c.found_by === "SIB5") tags.push('<span class="tag" title="Trouvée par la recherche ciblée, grâce à l\'annonce d\'une autre cellule (SIB5)">ciblée</span>');
       if (tags.length) st += "<br>" + tags.join(" ");
       t += `<tr class="${c.confirmed ? "" : "cl-unconf"}"><td>${fr((c.f_dl_hz / 1e6).toFixed(1))} MHz${b.band ? ` <span class="hint" title="${cellsEsc(b.name || "")}">B${b.band}</span>` : ""}${b.earfcn != null ? `<br><span class="hint">EARFCN ${b.earfcn}</span>` : ""}</td>
@@ -362,7 +362,7 @@ const Cells = {
     if (c.si_error) rows.push(["Autres SIB", `<span class="hint">${cellsEsc(c.si_error)}</span>`]);
     return `<table class="dx-table">${rows.map(([k, v]) => `<tr><td><b>${k}</b></td><td>${v}</td></tr>`).join("")}</table>`;
   },
-  // Écart de l'horloge de la cellule à la dérive du HackRF (mesure fine sur le CRS)
+  // Écart de l'horloge de la cellule à la dérive de la radio (mesure fine sur le CRS)
   clockHtml(c) {
     if (c.clock_dev_ppm == null) return '<span class="hint">non mesurée (recherche antérieure, ou cellule trop faible)</span>';
     const fr = (v, d) => (v > 0 ? "+" : "") + v.toFixed(d).replace(".", I18N.dec);
@@ -371,7 +371,7 @@ const Cells = {
       : a <= 0.1 ? '<span class="lv-faible">à la limite</span>' : '<span class="lv-moyen">hors tolérance</span>';
     const chk = { "confirmée": "confirmé par une 2e capture décalée", "non confirmée": `non retrouvé à la 2e capture (${c.clock_recheck_ppm != null ? fr(c.clock_recheck_ppm, 3) + " ppm" : "—"})`,
       "absente": "absente de la 2e capture décalée : fantôme du récepteur", "sans mesure": "2e capture sans mesure" }[c.clock_check];
-    return `${fr(c.clock_dev_ppm, 4)} ppm (${fr(c.clock_dev_hz, 0)} Hz) par rapport à la dérive du HackRF · ${st}${chk ? " · " + chk : ""}
+    return `${fr(c.clock_dev_ppm, 4)} ppm (${fr(c.clock_dev_hz, 0)} Hz) par rapport à la dérive de la radio · ${st}${chk ? " · " + chk : ""}
       <span class="hint">(${(c.clock || []).length} mesure(s))</span>`;
   },
   // Balises 2G (GSM) : détectées en 1re passe, lues (SCH, messages système, paging) sur une capture de 2 s
@@ -456,12 +456,12 @@ const Cells = {
     const m = (r && r.messages || []).filter((m) => m.ok);
     return `📜 <b>SIB${Object.keys(x).map((k) => k.slice(3)).sort().join(", ")}</b> : ${li.join(" · ")}${m.length ? ` <span class="hint">(RSB du PDSCH ${fr(m[0].pdsch_snr_db)} dB, ${m[0].tbs} bits${m[0].combined > 1 ? `, ${m[0].combined} réceptions combinées` : ""})</span>` : ""}`;
   },
-  // Horloge d'une cellule 5G : écart à la dérive du HackRF (4G) ou aux autres cellules 5G
+  // Horloge d'une cellule 5G : écart à la dérive de la radio (4G) ou aux autres cellules 5G
   nrClockHtml(c) {
     if (c.clock_dev_ppm == null) return "";
     const fr = (v) => String(v).replace(".", I18N.dec);
     const d = c.clock_dev_ppm, bad = !c.clock_weak && Math.abs(d) > (c.clock_thr_ppm || 0.2);
-    return `⏱️ horloge <span class="${bad ? "warnc" : "ok"}">${d > 0 ? "+" : ""}${fr(d.toFixed(3))} ppm</span> <span class="hint">(${d > 0 ? "+" : ""}${Math.round(c.clock_dev_hz)} Hz, par rapport ${c.clock_ref === "4G" ? "à la dérive du HackRF mesurée en 4G" : "aux autres cellules 5G"}${c.clock_err_ppm != null ? `, ± ${fr(c.clock_err_ppm.toFixed(3))} ppm` : ""}${c.clock_check ? ` · 2e capture : ${cellsEsc(c.clock_check)}` : ""}${c.clock_weak ? " · mesurée sur moins de 3 SSB : indicative, ignorée par la vigie" : ""} ; seuil de la vigie ${fr((c.clock_thr_ppm || 0.2).toFixed(2))} ppm ; station de base : ±0,05 ppm)</span>`;
+    return `⏱️ horloge <span class="${bad ? "warnc" : "ok"}">${d > 0 ? "+" : ""}${fr(d.toFixed(3))} ppm</span> <span class="hint">(${d > 0 ? "+" : ""}${Math.round(c.clock_dev_hz)} Hz, par rapport ${c.clock_ref === "4G" ? "à la dérive de la radio mesurée en 4G" : "aux autres cellules 5G"}${c.clock_err_ppm != null ? `, ± ${fr(c.clock_err_ppm.toFixed(3))} ppm` : ""}${c.clock_check ? ` · 2e capture : ${cellsEsc(c.clock_check)}` : ""}${c.clock_weak ? " · mesurée sur moins de 3 SSB : indicative, ignorée par la vigie" : ""} ; seuil de la vigie ${fr((c.clock_thr_ppm || 0.2).toFixed(2))} ppm ; station de base : ±0,05 ppm)</span>`;
   },
   // Contenu du SIB1 5G d'une cellule (ou raison de l'échec)
   nrSib1Html(c, sr) {
@@ -580,7 +580,7 @@ const Cells = {
     return `<p class="hint" style="font-size:13px;margin-top:10px">💡 <b>PCI</b> : identifiant physique (0–503), réutilisé de loin en loin ; il se lit dans les signaux de synchronisation.
       <b>EARFCN</b> : numéro de canal de la porteuse. <b>TAC</b> : zone de suivi (groupe de stations où un téléphone en veille peut bouger sans se signaler).
       <b>ECI</b> : identité unique de la cellule chez l'opérateur = n° de station (eNB) × 256 + n° de secteur. <b>Antennes</b> : 2 ou 4 = diversité d'émission.
-      <b>Signal</b> : puissance du signal de référence (relative au maximum du HackRF) et rapport signal/bruit mesurés.
+      <b>Signal</b> : puissance du signal de référence (relative au maximum de la radio) et rapport signal/bruit mesurés.
       Un SIB1 « illisible » sur une porteuse où deux cellules du même site arrivent à niveau égal est normal : leurs données se superposent (déplace l'antenne).<br>
       ⚠️ TAC + ECI permettent de retrouver l'emplacement exact des antennes sur les cartes publiques, donc à peu près le tien : ne les publie pas.</p>`;
   },

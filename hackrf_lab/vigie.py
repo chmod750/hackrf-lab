@@ -237,7 +237,7 @@ def nr_clock_findings(ssb):
             thr = c.get("clock_thr_ppm") or C.NR_CLOCK_SUSPECT_PPM
             if abs(dev) <= thr or c.get("clock_weak"):     # moins de 3 SSB : mesure indicative, pas un indice
                 continue
-            ref = "la dérive du HackRF mesurée sur les cellules 4G" if c.get("clock_ref") == "4G" else "les autres cellules 5G"
+            ref = "la dérive de la radio mesurée sur les cellules 4G" if c.get("clock_ref") == "4G" else "les autres cellules 5G"
             tail = f"{dev:+.3f} ppm ({c.get('clock_dev_hz') or 0:+.0f} Hz)".replace(".", ",")
             w = f"Cellule 5G à {_mhz(e['ss_ref_mhz'])} MHz (PCI {c['pci']})"
             chk = c.get("clock_check")
@@ -758,8 +758,8 @@ def analyse(result, history_results):
         if c.get("confirmed") and c.get("ghost"):
             cells_out.append(dict(f_mhz=_f(c), pci=c.get("pci"), operator=C.operator_of(c), band=_band(c), verdict="info",
                                   findings=[_finding("info", "fantome", "Fantôme du récepteur : vue avec un seul centre de "
-                                                     "capture, absente d'une capture décalée de 3 MHz (image ou raie du "
-                                                     "HackRF, pas un émetteur). Écartée des autres contrôles.")]))
+                                                     "capture, absente d'une capture décalée de 3 MHz (image ou raie de "
+                                                     "la radio, pas un émetteur). Écartée des autres contrôles.")]))
     for c in cur:
         others = [(result["id"], result.get("created", 0), o) for o in cur if o is not c]
         ref = Reference(h_entries + others, hist)

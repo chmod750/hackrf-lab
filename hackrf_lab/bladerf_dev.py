@@ -22,9 +22,13 @@ RX0 = 0                  # BLADERF_CHANNEL_RX(0)
 LAYOUT_RX_X1 = 0         # BLADERF_RX_X1
 FORMAT_SC16_Q11 = 0      # BLADERF_FORMAT_SC16_Q11
 GAIN_MGC = 1             # BLADERF_GAIN_MGC (gain manuel)
+# filtre FIR de réception de la puce. DEC1 (défaut) : bruit le plus bas au centre, mais qui remonte d'environ
+# 12 dB vers ±0,43 × l'échantillonnage (mise en forme du bruit du convertisseur) ; DEC2 : bruit plat jusqu'aux
+# bords, 2 à 3 dB plus haut au centre. Le Live et les captures gardent DEC1, le balayage prend DEC2.
+RXFIR_DEC1, RXFIR_DEC2 = 2, 3
 ERR_TIMEOUT = -6
 
-FREQ_MIN, FREQ_MAX = 47e6, 6e9      # couverture garantie du xA4 (70 MHz–6 GHz annoncés, ≈ 47 MHz en pratique)
+FREQ_MIN, FREQ_MAX = 70e6, 6e9      # plage acceptée par libbladeRF pour le bladeRF 2.0 (accord refusé sous 70 MHz)
 SR_MIN, SR_MAX = 520834, 61.44e6    # au-delà de 40 Méch/s en 16 bits, l'USB 3 sature : on s'en tient à 40
 SR_PRACTICAL_MAX = 40e6
 BW_MIN, BW_MAX = 200e3, 56e6
@@ -88,6 +92,8 @@ def lib():
             "bladerf_sync_rx": ([vp, vp, u, vp, u], i),
             "bladerf_strerror": ([i], ctypes.c_char_p),
             "bladerf_log_set_verbosity": ([i], None),
+            "bladerf_set_rfic_rx_fir": ([vp, i], i),
+            "bladerf_set_tuning_mode": ([vp, i], i),
         }
         for name, (args, res) in sig.items():
             f = getattr(l, name)
@@ -140,6 +146,8 @@ class BladeRF:
     def open(self):
         _check(lib().bladerf_open(ctypes.byref(self.dev), None), "Ouverture du bladeRF")
         _check(lib().bladerf_set_gain_mode(self.dev, RX0, GAIN_MGC), "Gain manuel")
+        # réglage de la puce conservé d'une ouverture à l'autre : on repart toujours du filtre par défaut
+        _check(lib().bladerf_set_rfic_rx_fir(self.dev, RXFIR_DEC1), "Filtre de réception")
 
     def close(self):
         if self.dev:
@@ -199,6 +207,14 @@ class BladeRF:
         self._set(lib().bladerf_get_gain, RX0, ctypes.byref(g), what="Lecture du gain")
         return g.value
 
+    def set_tuning_fpga(self):
+        """Accord exécuté par le FPGA (≈ 6 ms au lieu de 18). Remet le filtre de réception à DEC1 :
+        à appeler avant set_rx_fir."""
+        self._set(lib().bladerf_set_tuning_mode, 1, what="Mode d'accord")
+
+    def set_rx_fir(self, mode):
+        self._set(lib().bladerf_set_rfic_rx_fir, mode, what="Filtre de réception")
+
     def set_bias_tee(self, on):
         self._set(lib().bladerf_set_bias_tee, RX0, bool(on), what="Alimentation antenne")
 
@@ -255,14 +271,28 @@ class BladeRF:
             self._sync_stop()
             self.streaming = False
 
-    def read_samples(self, n):
-        """Lecture bloquante de n échantillons complexes (flux démarré puis arrêté ici) → int16 entrelacés."""
+    def chunks(self, n):
+        """Flux continu : blocs successifs de n échantillons complexes (int16 entrelacés, tableau neuf à chaque
+        bloc). Le flux s'arrête quand le générateur est fermé."""
+        self._sync_start(16384)
+        try:
+            while True:
+                buf = np.empty(2 * n, np.int16)
+                self._read(buf, n)
+                yield buf
+        finally:
+            self._sync_stop()
+
+    def read_samples(self, n, skip=0):
+        """Lecture bloquante de n échantillons complexes (flux démarré puis arrêté ici) → int16 entrelacés.
+        `skip` échantillons sont lus puis jetés au début (régime transitoire après un accord)."""
         block = 32768
-        out = np.empty(2 * ((n + block - 1) // block) * block, np.int16)
+        n_all = n + skip
+        out = np.empty(2 * ((n_all + block - 1) // block) * block, np.int16)
         self._sync_start(block)
         try:
             for k in range(0, len(out) // 2, block):
                 self._read(out[2 * k:2 * (k + block)], block)
         finally:
             self._sync_stop()
-        return out[:2 * n]
+        return out[2 * skip:2 * n_all]

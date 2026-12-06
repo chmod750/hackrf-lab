@@ -410,18 +410,22 @@ class RxEngine:
 
 
 class SweepEngine:
-    def __init__(self, hub):
+    def __init__(self, hub, radio=None):
         self.hub = hub
-        self.proc = None
+        self.radio = radio or radio_mod.Selector()
+        self.proc = None       # hackrf_sweep (HackRF)
         self.thread = None
-        self.p = dict(f0=80, f1=1100, bin=250000, lna=24, vga=20, amp=False)
+        self._stop = threading.Event()   # balayage logiciel (bladeRF)
+        self.p = dict(f0=80, f1=1100, bin=250000, lna=24, vga=20, amp=False, gain=30)
         self.error = None
         self.count = 0
         self._acc, self._last_emit = None, 0.0
 
     @property
     def running(self):
-        return self.proc is not None and self.proc.poll() is None
+        if self.proc is not None:
+            return self.proc.poll() is None
+        return self.thread is not None and self.thread.is_alive() and not self._stop.is_set()
 
     def start(self, **params):
         self.stop()
@@ -430,6 +434,8 @@ class SweepEngine:
         f0, f1 = int(p["f0"]), int(p["f1"])
         if f1 <= f0:
             f1 = f0 + 20
+        if self.radio.get() == "bladerf":
+            return self._start_bladerf(f0, f1)
         cmd = ["hackrf_sweep", "-f", f"{f0}:{f1}", "-w", str(int(p["bin"])),
                "-l", str(int(p["lna"]) // 8 * 8), "-g", str(int(p["vga"]) // 2 * 2),
                "-a", "1" if p["amp"] else "0", "-n"]
@@ -442,7 +448,31 @@ class SweepEngine:
         self.thread.start()
         threading.Thread(target=self._stderr, args=(self.proc,), daemon=True).start()
 
+    def _start_bladerf(self, f0, f1):
+        from . import bladerf_sweep
+        p = self.p
+        self.error = None
+        self.count = 0
+        self._acc, self._last_emit = None, 0.0
+        self._stop = threading.Event()
+        stop = self._stop
+
+        def run():
+            try:
+                bladerf_sweep.run(f0 * 1e6, f1 * 1e6, p["bin"], p["gain"], None, stop=stop,
+                                  on_sweep=lambda rows: self._emit(rows, f0 * 1e6, f1 * 1e6))
+            except Exception as e:  # ex. bladeRF débranché ou occupé
+                self.error = str(e)
+                self.hub.json(type="sweep_error", error=self.error)
+
+        self.thread = threading.Thread(target=run, daemon=True)
+        self.thread.start()
+
     def stop(self):
+        if self.proc is None and self.thread is not None:
+            self._stop.set()
+            self.thread.join(timeout=5)
+            self.thread = None
         if self.proc:
             if self.proc.poll() is None:
                 self.proc.terminate()
@@ -451,6 +481,7 @@ class SweepEngine:
                 except subprocess.TimeoutExpired:
                     self.proc.kill()
             self.proc = None
+            self.thread = None
 
     def _stderr(self, proc):
         for line in proc.stderr:
@@ -513,4 +544,5 @@ class SweepEngine:
             self.hub.json(type="sweep_error", error=self.error or f"hackrf_sweep terminé ({proc.returncode})")
 
     def status(self):
-        return dict(mode="sweep" if self.running else None, params=self.p, error=self.error, count=self.count)
+        return dict(mode="sweep" if self.running else None, params=self.p, error=self.error, count=self.count,
+                    radio=self.radio.get())

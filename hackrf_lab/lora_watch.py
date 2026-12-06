@@ -1,7 +1,8 @@
-"""Veille LoRa : écoute longue avec hackrf_transfer, déclenchement sur l'énergie, identification des salves
-(lora.identify) et enregistrement des seules salves LoRa dans captures/.
+"""Veille LoRa : écoute longue (hackrf_transfer, ou flux direct du bladeRF), déclenchement sur l'énergie,
+identification des salves (lora.identify) et enregistrement des seules salves LoRa dans captures/.
 
     .venv/bin/python -m hackrf_lab.lora_watch --minutes 120
+    .venv/bin/python -m hackrf_lab.lora_watch --radio bladerf --gain 45
 
 Journal (une ligne JSON par salve, LoRa ou non) : captures/lora_watch/<date>.jsonl
 """
@@ -17,7 +18,7 @@ from pathlib import Path
 import numpy as np
 from scipy.signal import resample_poly
 
-from . import lora, lorawan
+from . import lora, lorawan, radio as radio_mod
 from .captures import CaptureStore
 
 ROOT = Path(__file__).resolve().parent.parent / "captures"
@@ -34,8 +35,11 @@ def log(*a):
 
 
 class Watch:
-    def __init__(self, fc, sr, lna, vga, amp, minutes, max_gb):
+    def __init__(self, fc, sr, lna, vga, amp, minutes, max_gb, radio="hackrf", gain=45):
         self.fc, self.sr, self.lna, self.vga, self.amp = fc, sr, lna, vga, amp
+        self.radio, self.gain = radio, gain
+        self.fmt = radio_mod.PROFILES[radio]["fmt"]
+        self.dtype = radio_mod.dtype_of(self.fmt)
         self.end = time.time() + minutes * 60
         self.max_bytes = max_gb * 1e9
         self.saved_bytes = 0
@@ -48,15 +52,49 @@ class Watch:
         self.freqs = (np.arange(NFFT) - NFFT // 2) * sr / NFFT
 
     # ---- acquisition ---------------------------------------------------------
-    def run(self):
+    def _hackrf_chunks(self, nbytes):
         cmd = ["hackrf_transfer", "-r", "-", "-f", str(int(self.fc)), "-s", str(int(self.sr)),
                "-l", str(self.lna), "-g", str(self.vga), "-a", "1" if self.amp else "0"]
         log("lancement :", " ".join(cmd))
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        buf = b""
+        try:
+            while True:
+                while len(buf) < nbytes:
+                    d = proc.stdout.read(nbytes - len(buf))
+                    if not d:
+                        raise RuntimeError("hackrf_transfer s'est arrêté")
+                    buf += d
+                raw, buf = buf[:nbytes], buf[nbytes:]
+                yield raw
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+    def _bladerf_chunks(self, n):
+        from .bladerf_dev import BladeRF
+        log(f"lancement : bladeRF {self.fc / 1e6:.3f} MHz, {self.sr / 1e6:g} Méch/s, gain {self.gain} dB")
+        with BladeRF() as dev:
+            dev.set_sample_rate(self.sr)
+            dev.set_bb_filter(self.sr * 0.75)
+            dev.set_freq(self.fc)
+            dev.set_gain(self.gain)
+            gen = dev.chunks(n)
+            try:
+                for a in gen:
+                    yield a.tobytes()
+            finally:
+                gen.close()
+
+    def run(self):
         worker = threading.Thread(target=self.work, daemon=True)
         worker.start()
         chunk = int(self.sr * 0.1)
-        nbytes = chunk * 2
+        nbytes = chunk * radio_mod.bytes_per_sample(self.fmt)
+        source = self._bladerf_chunks(chunk) if self.radio == "bladerf" else self._hackrf_chunks(nbytes)
         frame_s = NFFT * AVG / self.sr
         ring = deque(maxlen=int(PRE_S / 0.1) + 1)
         hist = deque(maxlen=int(3.0 / frame_s))     # puissances lissées des trames récentes (bruit)
@@ -64,20 +102,14 @@ class Watch:
         ev = None                                   # événement en cours
         t_stream = 0.0
         last_report = time.time()
-        buf = b""
         nchunk = 0
         try:
             while time.time() < self.end:
-                while len(buf) < nbytes:
-                    d = proc.stdout.read(nbytes - len(buf))
-                    if not d:
-                        raise RuntimeError("hackrf_transfer s'est arrêté")
-                    buf += d
-                raw, buf = buf[:nbytes], buf[nbytes:]
-                a = np.frombuffer(raw, np.int8)
-                clip = float(np.mean(np.abs(a) >= 127))
+                raw = next(source)
+                a = np.frombuffer(raw, self.dtype)
+                clip = radio_mod.peak_clip(a)[1] / 100
                 self.stats["clip_max"] = max(self.stats["clip_max"], clip)
-                x = (a[0::2].astype(np.float32) + 1j * a[1::2].astype(np.float32)) / 128
+                x = radio_mod.iq(a)
                 nf = len(x) // (NFFT * AVG)
                 P = np.abs(np.fft.fft(x[: nf * NFFT * AVG].reshape(nf * AVG, NFFT) * self.win, axis=1)) ** 2
                 P = np.fft.fftshift(P.reshape(nf, AVG, NFFT).mean(axis=1), axes=1)
@@ -118,11 +150,7 @@ class Watch:
                     last_report = time.time()
                     log("état :", self.stats, "file :", self.q.qsize())
         finally:
-            proc.terminate()
-            try:
-                proc.wait(5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+            source.close()
             self.q.put(None)
             worker.join(timeout=120)
             log("fin :", self.stats)
@@ -176,8 +204,7 @@ class Watch:
 
     def identify(self, item):
         t_start = time.time()
-        a = np.frombuffer(item["raw"], np.int8)
-        x = ((a[0::2].astype(np.float32) + 1j * a[1::2].astype(np.float32)) / 128).astype(np.complex64)
+        x = radio_mod.iq(np.frombuffer(item["raw"], self.dtype))
         results = []
         for c in item["clusters"]:
             span = c["t_last"] - c["t_first"]
@@ -235,8 +262,9 @@ class Watch:
                 meta = self.store.new(
                     f"LoRa {l0['sync_name']} {l0['f_hz']/1e6:.3f} MHz SF{l0['sf']} {l0['bw']/1e3:g} kHz" if l0["frame_valid"]
                     else f"LoRa non confirmé {l0['f_hz']/1e6:.3f} MHz (pente {' = '.join(l0.get('same_slope', []))})",
-                    self.fc, self.sr, "cs8", lna=self.lna, vga=self.vga, amp=self.amp,
-                    source="lora_watch")
+                    self.fc, self.sr, self.fmt, source="lora_watch",
+                    **(dict(radio="bladerf", gain=self.gain) if self.radio == "bladerf"
+                       else dict(lna=self.lna, vga=self.vga, amp=self.amp)))
                 meta["notes"] = f"Veille LoRa du {rec['time']}. " + "; ".join(
                     f"{l['f_hz']/1e6:.4f} MHz : salve non confirmée (morceau de salve, préambule incomplet ; "
                     f"même pente : {', '.join(l.get('same_slope', []))})" if not l["frame_valid"] else
@@ -267,10 +295,14 @@ def main():
     ap.add_argument("--lna", type=int, default=32)
     ap.add_argument("--vga", type=int, default=16)
     ap.add_argument("--amp", type=int, default=1)
+    ap.add_argument("--radio", choices=radio_mod.KINDS, default=None,
+                    help="radio (par défaut : celle choisie dans l'interface, sinon le bladeRF s'il est branché)")
+    ap.add_argument("--gain", type=int, default=45, help="gain du bladeRF (dB)")
     ap.add_argument("--minutes", type=float, default=120)
     ap.add_argument("--max-gb", type=float, default=3.0)
     a = ap.parse_args()
-    Watch(a.fc, a.sr, a.lna, a.vga, bool(a.amp), a.minutes, a.max_gb).run()
+    kind = a.radio or radio_mod.Selector(ROOT / "radio.json").get()
+    Watch(a.fc, a.sr, a.lna, a.vga, bool(a.amp), a.minutes, a.max_gb, kind, a.gain).run()
 
 
 if __name__ == "__main__":

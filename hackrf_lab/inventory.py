@@ -1,4 +1,5 @@
-"""Inventaire automatique des signaux reçus (balayage hackrf_sweep en plusieurs passes).
+"""Inventaire automatique des signaux reçus (balayage en plusieurs passes : hackrf_sweep, ou balayage logiciel
+avec le bladeRF).
 
 Pour chaque bande connue : niveau crête, marge au-dessus du bruit, part occupée, activité (part du temps où
 ça émet). Liste des émetteurs permanents, avec repérage des artefacts du balayage. Les inventaires sont
@@ -35,19 +36,21 @@ BANDS = [
 ]
 
 
-def artefact_flags(freqs_hz, bin_hz, widths=None, min_repeat=3):
-    """Repère les artefacts de hackrf_sweep parmi des pics. Renvoie une raison (ou None) par pic.
+def artefact_flags(freqs_hz, bin_hz, widths=None, min_repeat=3, radio="hackrf"):
+    """Repère les artefacts du balayage parmi des pics. Renvoie une raison (ou None) par pic.
 
     Indices exigés ENSEMBLE (une position seule ne suffit pas : une vraie station peut être à 100,0 MHz,
     et les canaux TNT reviennent tous les 40 MHz) :
     - position : les parasites de hackrf_sweep se placent au bord des pas de 20 MHz (à moins de 0,2 MHz
-      ou de 0,75 point d'un multiple de 20 MHz) ; à résolution fine (≤ 50 kHz), aussi sur une grille de 2,5 MHz ;
+      ou de 0,75 point d'un multiple de 20 MHz) ; à résolution fine (≤ 50 kHz), aussi sur une grille de 2,5 MHz
+      (HackRF seulement) ; le balayage du bladeRF a les mêmes pas de 20 MHz, et sa raie DC au milieu de
+      chaque pas (…10 MHz) est déjà effacée ;
     - répétition : la même position revient sur au moins `min_repeat` pics ;
     - à résolution fine, finesse : un parasite occupe 1 à 3 points, une vraie émission (FM : ~200 kHz) bien plus.
     """
     mhz = np.asarray(freqs_hz, float) / 1e6
     bin_mhz = bin_hz / 1e6
-    fine = bin_hz <= 50e3
+    fine = bin_hz <= 50e3 and radio == "hackrf"
     widths = np.ones(len(mhz)) if widths is None else np.asarray(widths)
     narrow = (widths <= 3) if fine else np.ones(len(mhz), bool)
     out = [None] * len(mhz)
@@ -77,7 +80,7 @@ def artefact_flags(freqs_hz, bin_hz, widths=None, min_repeat=3):
             out[i] = f"bord de pas du balayage, position répétée (…{f % 20:.2f} MHz)"
         elif grid[i]:
             out[i] = "grille de 2,5 MHz du balayage (pic étroit, position répétée)"
-        elif f < 30:
+        elif f < 30 and radio == "hackrf":
             out[i] = "sous 30 MHz (HackRF peu fiable)"
     return out
 
@@ -126,7 +129,7 @@ def parse_sweep(lines):
     return sweeps[0][0], np.array([d for _, d in sweeps]), bin_hz
 
 
-def analyse(F, D, bin_hz):
+def analyse(F, D, bin_hz, radio="hackrf"):
     med, hold = np.median(D, 0), D.max(0)
     floor = percentile_filter(med, 20, size=101)
     duty = (D > floor + 8).mean(0)
@@ -140,28 +143,41 @@ def analyse(F, D, bin_hz):
                           margin_db=round(float(marg.max()), 1), occupied_pct=round(float((marg > 10).mean() * 100), 1),
                           activity_pct=round(float(duty[w].max() * 100))))
     pk, _ = find_peaks(med - floor, height=15, distance=6)
-    flags = artefact_flags(F[pk], bin_hz, peak_widths_bins(med - floor, pk))
+    flags = artefact_flags(F[pk], bin_hz, peak_widths_bins(med - floor, pk), radio=radio)
     carriers = [dict(f_mhz=round(F[i] / 1e6, 3), above_floor_db=round(float(med[i] - floor[i]), 1),
                      activity_pct=round(float(duty[i] * 100)), artefact=fl) for i, fl in zip(pk, flags)]
     return dict(noise_floor_db=round(float(np.median(floor)), 1), bands=bands,
                 active_bands=sum(1 for b in bands if b["margin_db"] >= 10), carriers=carriers)
 
 
-def run(f0=1, f1=6000, bin_hz=500000, lna=24, vga=20, amp=False, sweeps=25, note="", outdir=None, timeout=180):
-    cmd = ["hackrf_sweep", "-f", f"{int(f0)}:{int(f1)}", "-w", str(int(bin_hz)), "-l", str(int(lna) // 8 * 8),
-           "-g", str(int(vga) // 2 * 2), "-a", "1" if amp else "0", "-N", str(int(sweeps)), "-n"]
+def run(f0=1, f1=6000, bin_hz=500000, lna=24, vga=20, amp=False, sweeps=25, note="", outdir=None, timeout=180,
+        radio="hackrf", gain=30):
     t = time.time()
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    if r.returncode != 0 and not r.stdout:
-        raise RuntimeError("hackrf_sweep : " + (r.stderr.strip().splitlines() or ["échec"])[-1])
-    F, D, bw = parse_sweep(r.stdout.splitlines())
-    res = analyse(F, D, bw)
+    if radio == "bladerf":
+        from . import bladerf_sweep
+        F, D, bw = bladerf_sweep.run(f0 * 1e6, f1 * 1e6, bin_hz, gain, int(sweeps))
+        m = (F >= f0 * 1e6) & (F <= f1 * 1e6)
+        F, D = F[m], D[:, m]
+        gains = dict(gain=gain)
+    else:
+        F, D, bw = _hackrf_sweep(f0, f1, bin_hz, lna, vga, amp, sweeps, timeout)
+        gains = dict(lna=lna, vga=vga, amp=amp)
+    res = analyse(F, D, bw, radio)
     res.update(id=time.strftime("%Y%m%d-%H%M%S"), created=time.time(), duration_s=round(time.time() - t, 1),
-               params=dict(f0=f0, f1=f1, bin_hz=bin_hz, lna=lna, vga=vga, amp=amp, sweeps=len(D)), note=note)
+               params=dict(f0=f0, f1=f1, bin_hz=bin_hz, radio=radio, **gains, sweeps=len(D)), note=note)
     if outdir:
         Path(outdir).mkdir(parents=True, exist_ok=True)
         (Path(outdir) / f"{res['id']}.json").write_text(json.dumps(res, ensure_ascii=False))
     return res
+
+
+def _hackrf_sweep(f0, f1, bin_hz, lna, vga, amp, sweeps, timeout):
+    cmd = ["hackrf_sweep", "-f", f"{int(f0)}:{int(f1)}", "-w", str(int(bin_hz)), "-l", str(int(lna) // 8 * 8),
+           "-g", str(int(vga) // 2 * 2), "-a", "1" if amp else "0", "-N", str(int(sweeps)), "-n"]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if r.returncode != 0 and not r.stdout:
+        raise RuntimeError("hackrf_sweep : " + (r.stderr.strip().splitlines() or ["échec"])[-1])
+    return parse_sweep(r.stdout.splitlines())
 
 
 def compare(a, b):

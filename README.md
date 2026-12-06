@@ -2,12 +2,13 @@
 
 🇬🇧 [English version](README.en.md)
 
-HackRF Lab est un laboratoire web local destiné à l'apprentissage et à l'analyse radio avec un **HackRF One** (et, en option, un PortaPack) : visualisation et écoute en temps réel, enregistrement, analyse de signaux, identification des antennes relais 2G, 4G et 5G, mesure de leur activité (charge 4G) et détection de fausses antennes relais (« IMSI catchers »). Interface en français ou en anglais.
+HackRF Lab est un laboratoire web local destiné à l'apprentissage et à l'analyse radio avec un **HackRF One** (et, en option, un PortaPack) ou un **bladeRF 2.0 micro** : visualisation et écoute en temps réel, enregistrement, analyse de signaux, identification des antennes relais 2G, 4G et 5G, mesure de leur activité (charge 4G) et détection de fausses antennes relais (« IMSI catchers »). Interface en français ou en anglais.
 
 <!-- sommaire -->
 **Sommaire**
 
 - [Prérequis](#prérequis)
+- [Radios prises en charge : HackRF One ou bladeRF 2.0 micro](#radios-prises-en-charge--hackrf-one-ou-bladerf-20-micro)
 - [Démarrage](#démarrage)
 - [Premiers pas](#premiers-pas)
 - [Guide de l'interface](#guide-de-linterface)
@@ -33,7 +34,7 @@ HackRF Lab est un laboratoire web local destiné à l'apprentissage et à l'anal
 ## Prérequis
 
 **Matériel**
-- Un **HackRF One** connecté en USB. Avec un PortaPack (micrologiciel Mayhem), l'application **HackRF** doit être lancée sur le PortaPack pour que l'ordinateur puisse piloter la radio.
+- Un **HackRF One** ou un **bladeRF 2.0 micro** connecté en USB (voir [Radios prises en charge](#radios-prises-en-charge--hackrf-one-ou-bladerf-20-micro)) ; pour le HackRF : Avec un PortaPack (micrologiciel Mayhem), l'application **HackRF** doit être lancée sur le PortaPack pour que l'ordinateur puisse piloter la radio.
 - Une **antenne** adaptée à la bande étudiée.
 - En option : un PortaPack, pour enregistrer sur le terrain puis importer les fichiers dans le laboratoire.
 
@@ -44,6 +45,30 @@ HackRF Lab est un laboratoire web local destiné à l'apprentissage et à l'anal
 - **pycrate** (décodeur ASN.1 en Python pur) : `.venv/bin/pip install pycrate`, puis redémarrage du serveur. Les antennes relais 4G diffusent leurs paramètres dans des messages SIB codés en ASN.1 compact (UPER). Le laboratoire décode lui-même le MIB et le SIB1, mais les SIB 2 et suivants ne délimitent pas leurs champs : leur lecture exige la grammaire RRC complète de la norme (3GPP TS 36.331), que fournit pycrate. Sans pycrate, l'onglet Antennes relais reste fonctionnel mais n'affiche que la liste des SIB et leurs octets bruts : ni 5G NSA, ni 3G/2G, ni autres porteuses de l'opérateur, et pas de recherche ciblée. pycrate figure dans `requirements.txt`, mais `run.sh` n'installe les dépendances qu'à la création de `.venv` : une installation existante doit l'ajouter avec la commande ci-dessus. pycrate sert aussi en 5G (sans lui, le SIB1 5G est reçu mais pas interprété : l'opérateur est alors déduit de la fréquence) et en 2G (certaines listes de voisines).
 - Un **navigateur** récent (Chrome, Firefox).
 - En option : une clé API Anthropic pour l'assistant Claude (voir [Réglages facultatifs](#réglages-facultatifs)).
+
+## Radios prises en charge : HackRF One ou bladeRF 2.0 micro
+
+Le laboratoire fonctionne avec un **HackRF One** ou un **bladeRF 2.0 micro** (xA4 ou xA9), une seule radio à la fois. La radio se choisit dans l'en-tête (📻) ; le choix est enregistré dans `captures/radio.json`. Sans choix enregistré, le bladeRF est pris s'il est branché, sinon le HackRF. On ne peut pas changer de radio pendant le Live, un balayage, une recherche ou la veille.
+
+| | HackRF One | bladeRF 2.0 micro |
+|---|---|---|
+| Fréquences | 1 MHz – 6 GHz | 70 MHz – 6 GHz (limite de libbladeRF) |
+| Échantillonnage (Live) | 2 – 20 MHz | 1 – 40 MHz (30 et 40 MHz en plus) |
+| Échantillons | 8 bits, captures `.cs8` | 12 bits, captures `.cs16` (décalés en pleine échelle 16 bits) : environ 24 dB de dynamique en plus, fichiers deux fois plus gros |
+| Gain | LNA, VGA, ampli +11 dB | un seul gain, −15 à 60 dB (réparti par la puce AD9361) |
+| Balayage | `hackrf_sweep` (6 GHz en moins d'une seconde) | balayage logiciel : pas de 20 MHz accordés par le FPGA (≈ 6 ms), environ 2,5 GHz par seconde |
+| Recherche d'antennes relais | `hackrf_transfer` à chaque capture | radio ouverte pendant toute la recherche (captures sans relance d'un programme) |
+| Horloge | ±10 ppm à 25 °C (mesurée : −2,3 ppm) | oscillateur compensé, ±1 ppm (mesuré : +0,15 ppm) |
+
+**Ce qui change avec le bladeRF**
+- **Calibration d'horloge propre à chaque radio** : `captures/calibration.json` (HackRF) et `captures/calibration-bladerf.json` (bladeRF). Chaque capture note la radio qui l'a enregistrée ; l'analyse corrige l'horloge avec la calibration de cette radio.
+- **Bruit du convertisseur** : avec le filtre de réception par défaut de la puce (DEC1), le bruit est le plus bas au centre mais remonte d'environ 12 dB vers les bords (±0,43 × l'échantillonnage). Le Live et les enregistrements gardent ce réglage. Le balayage et la recherche d'antennes relais utilisent le filtre DEC2 : bruit plat sur toute la largeur, 2 à 3 dB plus haut au centre. Sans cela, l'inventaire voyait du « signal » au bord de chaque pas de 20 MHz.
+- **Gain automatique** (Live, recherche d'antennes relais) : il agit sur le gain unique, par pas de 6 dB (saturation) ou jusqu'à viser une crête vers −9 dBFS (signal faible).
+- **Veille LoRa** (ligne de commande) : `--radio bladerf --gain 45`. Sans `--radio`, la radio choisie dans l'interface.
+- Les captures de référence (`reference.py`) restent au HackRF.
+- Essai réel (bandes B20 et B8, même antenne) : mêmes cellules 4G confirmées qu'au HackRF, avec leur SIB1 ; le RSB varie de ±3 dB d'une capture à l'autre (signal reçu), et monter le gain au-delà de 40 dB ne fait que saturer.
+
+**Logiciel** : libbladeRF et `bladeRF-cli` (paquet `bladerf`, ou compilation depuis les sources, avec les règles udev). Testé avec libbladeRF 2.6.1, micrologiciel 2.6.0, FPGA 0.16.0. `bladeRF-cli -p` vérifie que la radio est détectée.
 
 ## Démarrage
 
@@ -343,6 +368,9 @@ hackrf_lab/
   engines.py      réception live (libhackrf) : spectre, démodulation audio, enregistrement, repères, gain auto ;
                   balayage (hackrf_sweep)
   hackrf_dev.py   accès direct à libhackrf (ctypes) : réglages en direct sans redémarrer
+  bladerf_dev.py  accès direct à libbladeRF (ctypes) : flux synchrone, gain, filtre de réception, accord FPGA
+  bladerf_sweep.py balayage logiciel du bladeRF (pas de 20 MHz, lignes au format de hackrf_sweep)
+  radio.py        radio choisie (HackRF ou bladeRF) : profils, choix enregistré, échantillons 8/16 bits, gain auto
   dsp.py          briques de traitement du signal avec état (translation, filtres, décimation, démodulateurs)
   captures.py     stockage des captures (fichier IQ + .json), formats cs8/cu8/cs16/cf32, découpage
   analysis.py     spectrogramme, statistiques, détection d'activité, analyse Auto/OOK/FSK/Zigbee/ADS-B/LoRa, WAV, export
@@ -375,7 +403,7 @@ hackrf_lab/
   nr_tx.py        émetteur synthétique de SSB, SIB1, SI et paging, pour les tests seulement
   reference.py    captures réelles de référence : enregistrement, relecture, comparaison (hors dépôt)
   veille.py       recherches relancées à intervalle régulier, journal et alertes de la vigie
-  calib.py        calibration de l'horloge du HackRF d'après les antennes relais (correction de l'accord)
+  calib.py        calibration de l'horloge de chaque radio d'après les antennes relais (correction de l'accord)
   assistant.py    assistant Claude (outils : activité, analyse, comparaison de paquets)
   static/         interface (HTML, CSS, JS sans dépendance externe) ; js/i18n.js traduit l'affichage d'après
                   le catalogue js/i18n-en.js (clé = texte français) ; guide Apprendre : learn.js, learn-en.js
@@ -389,7 +417,8 @@ captures/         captures (non versionnées sauf les démos) ; captures/invento
 | Méthode | Route | Rôle |
 |---|---|---|
 | GET | `/api/status` | état de la réception, du balayage, de la recherche d'antennes relais et de la veille |
-| GET | `/api/device` | sortie de `hackrf_info` (si le HackRF est libre) |
+| GET | `/api/device` | sortie de `hackrf_info` ou de `bladeRF-cli -e info` (si la radio est libre) |
+| GET, POST | `/api/radio` | radio choisie, radios branchées, profils / changer de radio (`kind` : `hackrf` ou `bladerf`) |
 | POST | `/api/rx/start`, `/api/rx/set`, `/api/rx/stop` | démarrer, régler (fréquence, échantillonnage, gains, démodulation), arrêter la réception |
 | POST | `/api/rx/record`, `/api/rx/record/stop` | enregistrer (nom, durée, antenne, filtre) / arrêter |
 | POST | `/api/rx/marker` | poser un repère dans l'enregistrement en cours |

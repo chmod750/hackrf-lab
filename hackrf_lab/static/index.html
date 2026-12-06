@@ -17,7 +17,7 @@
     <button data-tab="learn">📘 Apprendre</button>
   </nav>
   <select id="radio-sel" title="Radio de réception utilisée par le labo (une seule à la fois)"></select>
-  <div id="antbox" title="Le montage branché sur le HackRF (antenne, avec ou sans le module filtre coupe-bande FM 88–108 MHz) : l'outil te prévient s'il ne convient pas à la fréquence">
+  <div id="antbox" title="Le montage branché sur la radio (antenne, avec ou sans le module filtre coupe-bande FM 88–108 MHz) : l'outil te prévient s'il ne convient pas à la fréquence">
     <label>📡 Montage</label><select id="ant-setup"></select>
   </div>
   <select id="lang-sel" title="Langue de l'interface"><option value="fr">FR</option><option value="en">EN</option></select>
@@ -181,16 +181,23 @@
         <option value="100000">100 kHz</option><option value="250000" selected>250 kHz</option>
         <option value="500000">500 kHz</option><option value="1000000">1 MHz (rapide)</option>
       </select>
-      <label>Gain LNA <b id="sw-lna-v">24 dB</b></label>
-      <input id="sw-lna" type="range" min="0" max="40" step="8" value="24">
-      <label>Gain VGA <b id="sw-vga-v">20 dB</b></label>
-      <input id="sw-vga" type="range" min="0" max="62" step="2" value="20">
-      <label class="check"><input id="sw-amp" type="checkbox"> Ampli RF +11 dB</label>
+      <div class="hackrf-only">
+        <label>Gain LNA <b id="sw-lna-v">24 dB</b></label>
+        <input id="sw-lna" type="range" min="0" max="40" step="8" value="24">
+        <label>Gain VGA <b id="sw-vga-v">20 dB</b></label>
+        <input id="sw-vga" type="range" min="0" max="62" step="2" value="20">
+        <label class="check"><input id="sw-amp" type="checkbox"> Ampli RF +11 dB</label>
+      </div>
+      <div class="bladerf-only">
+        <label>Gain <b id="sw-gain-v">30 dB</b></label>
+        <input id="sw-gain" type="range" min="-15" max="60" step="1" value="30">
+      </div>
       <div class="row" style="margin-top:10px">
         <button id="sw-start" class="primary">▶ Balayer</button>
         <button id="sw-stop" disabled>■ Arrêter</button>
       </div>
-      <div class="hint">Le HackRF saute de 20 MHz en 20 MHz : il peut parcourir 6 GHz en moins d'une seconde. Idéal pour repérer où il y a de l'activité.</div>
+      <div class="hint hackrf-only">Le HackRF saute de 20 MHz en 20 MHz : il peut parcourir 6 GHz en moins d'une seconde. Idéal pour repérer où il y a de l'activité.</div>
+      <div class="hint bladerf-only">Le bladeRF saute de 20 MHz en 20 MHz (balayage logiciel, environ 2,5 GHz par seconde ; rien sous 70 MHz). Idéal pour repérer où il y a de l'activité.</div>
     </fieldset>
     <fieldset>
       <legend>Affichage</legend>
@@ -249,11 +256,17 @@
       <div id="cl-ant-hint" class="hint" style="margin-top:6px"></div>
       <details class="adv">
         <summary>Réglages avancés</summary>
-        <label>Gain LNA <b id="cl-lna-v">24 dB</b></label>
-        <input id="cl-lna" type="range" min="0" max="40" step="8" value="24">
-        <label>Gain VGA de départ <b id="cl-vga-v">20 dB</b></label>
-        <input id="cl-vga" type="range" min="0" max="62" step="2" value="20">
-        <label class="check"><input id="cl-amp" type="checkbox"> Ampli RF +11 dB</label>
+        <div class="hackrf-only">
+          <label>Gain LNA <b id="cl-lna-v">24 dB</b></label>
+          <input id="cl-lna" type="range" min="0" max="40" step="8" value="24">
+          <label>Gain VGA de départ <b id="cl-vga-v">20 dB</b></label>
+          <input id="cl-vga" type="range" min="0" max="62" step="2" value="20">
+          <label class="check"><input id="cl-amp" type="checkbox"> Ampli RF +11 dB</label>
+        </div>
+        <div class="bladerf-only">
+          <label>Gain de départ <b id="cl-gain-v">30 dB</b></label>
+          <input id="cl-gain" type="range" min="-15" max="60" step="1" value="30">
+        </div>
         <label>Durée de chaque capture <b id="cl-sec-v">0,25 s</b></label>
         <input id="cl-sec" type="range" min="0.1" max="1" step="0.05" value="0.25">
         <label class="check"><input id="cl-si" type="checkbox" checked> Lire aussi les autres SIB (SIB2 et suivants : porteuses voisines, 3G/2G, 5G… ; ≈ 5 à 10 s de plus par porteuse)</label>
@@ -281,7 +294,7 @@
       <button id="vl-start" class="primary" style="width:100%;margin-top:6px">▶ Démarrer la veille</button>
       <div class="row" style="margin-top:6px"><button id="vl-stop" disabled>■ Arrêter</button><button id="vl-now" disabled title="Lancer le prochain tour tout de suite">⏩ Tour suivant</button></div>
       <div id="vl-status" class="hint" style="margin-top:6px">arrêtée</div>
-      <div class="hint">Relance la recherche (bandes cochées ci-dessus) et la juge avec la vigie ; alerte dès un signe moyen ou fort. Ne prend jamais le HackRF pendant le Live ou un balayage (le tour est reporté, ou interrompu si tu lances le Live). Chaque tour est enregistré (≈ 0,2 Mo).</div>
+      <div class="hint">Relance la recherche (bandes cochées ci-dessus) et la juge avec la vigie ; alerte dès un signe moyen ou fort. Ne prend jamais la radio pendant le Live ou un balayage (le tour est reporté, ou interrompu si tu lances le Live). Chaque tour est enregistré (≈ 0,2 Mo).</div>
     </fieldset>
   </aside>
   <div class="splitter" title="Glisser pour élargir ou réduire le menu · double-clic : largeur par défaut"><button class="side-toggle" title="Replier / déplier le menu">‹</button></div>
