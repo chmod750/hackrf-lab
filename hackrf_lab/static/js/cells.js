@@ -474,7 +474,8 @@ const Cells = {
     const worst = ["fort", "moyen", "faible"].find((l) => flagged.some((c) => c.verdict === l) || gWorst === l);
     const fmt = (t) => new Date(t * 1000).toLocaleDateString(I18N.locale, { day: "numeric", month: "short" });
     const ref = v.reference || {};
-    const li = (x) => `<li><span class="lv-${x.level}">${x.level}</span> — ${cellsEsc(L(x.text))}</li>`;
+    const rule = (x) => x.rule ? ` title="${cellsEsc(`${L("Règle")} ${x.code} v${x.rule.v} · ${L("d'après")} ${L(x.rule.src)} · ${L("fausses alertes connues")} : ${L(x.rule.fp)}`)}"` : "";
+    const li = (x) => `<li${rule(x)}><span class="lv-${x.level}">${x.level}</span> — ${cellsEsc(L(x.text))}${x.rule ? ' <span class="hint">ⓘ</span>' : ""}</li>`;
     let h = `<div class="cl-vigie lvb-${worst || "ok"}"><h3>🛡️ Vigie <span class="hint">(fausses antennes relais, « IMSI catchers »)</span>
       ${worst ? `<span class="tag lv-${worst}">${lvName[worst]}</span>` : '<span class="tag ok">rien d\'anormal</span>'}</h3>
       <p class="hint">Référence : ${ref.n_searches ? `${ref.n_searches} recherche(s) plus ancienne(s), du ${fmt(ref.first)} au ${fmt(ref.last)}, ${ref.n_cells} cellules` : "aucune recherche plus ancienne : seules les règles sans référence s'appliquent (PLMN de test, 2G annoncée…). Refais des recherches à des jours et heures différents."}
@@ -484,7 +485,7 @@ const Cells = {
     const gl = glob.filter((g) => g.level !== "info"), gi = glob.filter((g) => g.level === "info");
     if (gl.length) h += `<ul>${gl.map(li).join("")}</ul>`;
     if (gi.length || infos.length) {
-      h += `<details><summary class="hint">Informations (${gi.length + infos.length})</summary><ul>${gi.map(li).join("")}${infos.map((c) => c.findings.map((x) => `<li><span class="lv-info">info</span> — ${frNum(c.f_mhz, 1)} MHz ${cellsEsc(L(c.operator))} : ${cellsEsc(L(x.text))}</li>`).join("")).join("")}</ul></details>`;
+      h += `<details><summary class="hint">Informations (${gi.length + infos.length})</summary><ul>${gi.map(li).join("")}${infos.map((c) => c.findings.map((x) => `<li${rule(x)}><span class="lv-info">info</span> — ${frNum(c.f_mhz, 1)} MHz ${cellsEsc(L(c.operator))} : ${cellsEsc(L(x.text))}</li>`).join("")).join("")}</ul></details>`;
     }
     h += `<p class="hint">Réception seule : la vigie juge ce que les antennes diffusent (identité, zone, configuration, balises 2G), pas ce qu'une antenne fait à un téléphone. Aucun signe n'est une preuve (nouvelle antenne, travaux) ; un intercepteur ne tourne souvent que quelques minutes, d'où l'intérêt de recherches régulières. Deux signes moyens comptent comme un fort.</p></div>`;
     return h;

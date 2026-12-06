@@ -571,6 +571,7 @@ def parse_l3(data):
             out["mcc"], out["mnc"], out["lac"] = _lai(data[5:10])
             out["ccch_conf"] = data[10] & 7
             out["bs_ag_blks_res"] = (data[10] >> 3) & 7
+            out["bs_pa_mfrms"] = (data[11] & 7) + 2          # multitrames entre deux appels d'un même groupe
             out["t3212_min"] = 6 * data[12]
             out.update(_cell_sel(data[14:16]))
             out.update(_rach(data[16:19]))
@@ -606,7 +607,8 @@ def summarize(dec):
         cell["sch_ok"] = len(dec["sch"])
     for m in msgs:
         for k in ("cell_id", "mcc", "mnc", "lac", "cell_reselect_offset_db", "temporary_offset_db", "penalty_time_s",
-                  "rxlev_access_min_dbm", "reselect_hysteresis_db", "cell_barred", "t3212_min", "ccch_conf"):
+                  "rxlev_access_min_dbm", "reselect_hysteresis_db", "cell_barred", "t3212_min", "ccch_conf",
+                  "bs_ag_blks_res", "bs_pa_mfrms"):
             if k in m and k not in cell:
                 cell[k] = m[k]
         if m["type"] in ("SI2", "SI2bis", "SI2ter") and m.get("neighbours") is not None:

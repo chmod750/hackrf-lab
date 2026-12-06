@@ -141,8 +141,40 @@ class Reference:
                     o["qrx_min"] = q if o["qrx_min"] is None else min(o["qrx_min"], q)
 
 
+# Fiche des règles (à la manière de Rayhunter) : version (à augmenter quand la règle change de sens),
+# origine, fausses alertes connues. Affichée au survol de chaque signe.
+RULES = {
+    "retrogradation": dict(v=2, src="Rayhunter « LTE SIB6/7 Downgrade » v2 (indice T7 de « Why We Cannot Win »)",
+                           fp="Aucune vue dans les recherches réelles : la 2G et la 3G y sont annoncées en priorité 2 à 3, "
+                              "la 4G en 6."),
+    "sib7": dict(v=2, src="Rayhunter", fp="La v1 signalait toute annonce 2G nouvelle comme forte : fausses alertes tant "
+                                          "que la 2G est en service."),
+    "sib_incomplet": dict(v=1, src="Rayhunter « Incomplete SIB »",
+                          fp="Station mal configurée (rare) ; fort seulement avec d'autres signes."),
+    "sib_minimal": dict(v=1, src="HackRF Lab", fp="Cellule en cours de mise en service."),
+    "gsm_voisine_ignoree": dict(v=1, src="SnoopSnitch R1", fp="Listes de voisines lues partiellement (SI2bis/ter manqués)."),
+    "gsm_cro": dict(v=2, src="SnoopSnitch K2", fp="40 dB est courant sur les vrais réseaux : seuil relevé au-delà de 40 dB "
+                                                  "(v1 : 20 dB)."),
+    "gsm_t3212": dict(v=1, src="SnoopSnitch T1", fp="Aucune connue : les réseaux mesurés par SnoopSnitch ne descendent pas "
+                                                    "sous 1 h."),
+    "gsm_groupes": dict(v=1, src="SnoopSnitch R2 (CatcherCatcher)",
+                        fp="Indice faible selon SnoopSnitch : des opérateurs ont 72 à 80 groupes."),
+    "gsm_clone": dict(v=1, src="SnoopSnitch A4", fp="Changement de fréquence de l'opérateur ; image d'une balise forte "
+                                                    "dans le récepteur (alors notée info)."),
+    "gsm_lac_isole": dict(v=1, src="SnoopSnitch A1/A2", fp="Balise en limite de deux zones."),
+    "gsm_sans_voisines": dict(v=1, src="SnoopSnitch K1", fp="Liste poursuivie dans SI2bis/ter non lus."),
+    "pci_jumeau": dict(v=2, src="HackRF Lab", fp="Vu une seule fois sur plusieurs captures : réflexion ou erreur de "
+                                                 "synchronisation (alors faible)."),
+    "nr_horloge": dict(v=2, src="HackRF Lab", fp="Raies du HackRF dans le bloc SSB, et HackRF qui chauffe : corrigé "
+                                                 "(raies retirées, horloge 4G remesurée après la 5G)."),
+}
+
+
 def _finding(level, code, text):
-    return dict(level=level, code=code, text=text)
+    out = dict(level=level, code=code, text=text)
+    if code in RULES:
+        out["rule"] = RULES[code]
+    return out
 
 
 def nr_findings(ssb):
@@ -290,6 +322,41 @@ def nr_history_findings(result, hist):
     return out
 
 
+def _prio_max(items):
+    p = [x.get("priority") for x in items or [] if x.get("priority") is not None]
+    return max(p) if p else None
+
+
+def downgrade_findings(sc, geran_seen):
+    """2G (SIB7) ou 3G (SIB6) annoncées : priorité de resélection comparée à la meilleure priorité 4G de la
+    cellule (la sienne au SIB3, celles des porteuses du SIB5). geran_seen : la référence annonce déjà la 2G."""
+    legacy = []
+    if "7" in sc:
+        legacy.append(("2G", "SIB7", _prio_max((sc["7"] or {}).get("geran"))))
+    if (sc.get("6") or {}).get("utra_fdd"):
+        legacy.append(("3G", "SIB6", _prio_max(sc["6"]["utra_fdd"])))
+    if not legacy:
+        return []
+    lte = [p for p in [(sc.get("3") or {}).get("priority"), _prio_max((sc.get("5") or {}).get("carriers"))]
+           if p is not None]
+    lte_max = max(lte) if lte else None
+    out = []
+    for rat, sib, p in legacy:
+        if p is not None and lte_max is not None and p > lte_max:
+            out.append(_finding("fort", "retrogradation", f"Voisines {rat} ({sib}) en priorité {p}, au-dessus de la 4G "
+                                f"(priorité {lte_max} au plus) : la cellule pousse les téléphones vers la {rat}, mal "
+                                "protégée ; c'est la méthode classique des intercepteurs."))
+        elif p is not None and lte_max is None:
+            out.append(_finding("moyen", "retrogradation", f"Voisines {rat} ({sib}) en priorité {p}, sans priorité 4G "
+                                "lisible pour comparer (SIB3/SIB5 non lus)."))
+        elif rat == "2G":
+            seen = " (déjà vu dans la référence)" if geran_seen else ""
+            prio = f", en priorité {p} sous la 4G ({lte_max})" if p is not None and lte_max is not None else ""
+            out.append(_finding("info", "sib7", f"Annonce des voisines 2G (SIB7){prio}{seen} : normal tant que la 2G "
+                                "reste en service et passe après la 4G."))
+    return out
+
+
 def check_cell(c, ref: Reference, history: Reference, n_hist_searches: int, ref_paging=None):
     """Signes pour une cellule. ref : référence complète (historique + reste de la recherche, sans
     cette cellule) ; history : recherches plus anciennes seulement (pour « nouvelle cellule »)."""
@@ -324,12 +391,16 @@ def check_cell(c, ref: Reference, history: Reference, n_hist_searches: int, ref_
     if s1.get("barred"):
         out.append(_finding("info", "barred", "Cellule interdite aux abonnés (cellBarred) : un intercepteur ne ferait pas ça."))
 
-    # --- 2G annoncée (rétrogradation)
-    if "7" in sc:
-        lvl = "faible" if history.geran else "fort"
-        out.append(_finding(lvl, "sib7", "Annonce des voisines 2G (SIB7)" + (
-            " alors qu'aucune cellule de la référence n'en annonce : pousser les téléphones vers la 2G (mal chiffrée) "
-            "est la méthode classique des intercepteurs." if lvl == "fort" else " (déjà vu dans la référence).")))
+    # --- 2G/3G annoncées (rétrogradation). Ce qui compte est la priorité (règle « SIB6/7 downgrade » v2 de
+    # Rayhunter, d'après l'indice T7 de « Why We Cannot Win ») : les opérateurs annoncent encore la 2G et la 3G,
+    # mais en dessous de la 4G ; une fausse antenne les met au-dessus pour y envoyer les téléphones.
+    out += downgrade_findings(sc, history.geran)
+    # --- SIB1 sans suite (règle « Incomplete SIB » de Rayhunter) : une vraie cellule programme au moins deux
+    # messages SI (SIB2 seul ne suffit pas à la resélection) ; une station montée à la hâte s'en tient là
+    sched = s1.get("scheduling")
+    if sched is not None and len(sched) < 2:
+        out.append(_finding("faible", "sib_incomplet", f"Le SIB1 ne programme que {len(sched)} message(s) SI : "
+                            "il manque les paramètres de resélection (SIB3, SIB5) que diffuse toute cellule d'opérateur."))
 
     known_ops = [op for op in ops if op in ref.ops]
     for op in known_ops:
@@ -539,6 +610,22 @@ def tac_alone(c, cur):
                      "une fausse antenne annonce une zone à part pour forcer les téléphones à se réenregistrer.")]
 
 
+def _cgi(c):
+    """Identité complète d'une cellule GSM (PLMN, zone, numéro), ou None si incomplète. Jamais affichée."""
+    k = (c.get("mcc"), c.get("mnc"), c.get("lac"), c.get("cell_id"))
+    return k if None not in k else None
+
+
+def paging_groups(c):
+    """Nombre de groupes d'appel d'une balise (SI3) : blocs CCCH d'une multitrame moins ceux réservés à
+    l'attribution (AGCH), fois le nombre de multitrames du cycle (BS_PA_MFRMS). Formule de CatcherCatcher,
+    reprise par SnoopSnitch (R2) ; un seul intervalle CCCH compté, comme eux."""
+    if c.get("ccch_conf") is None or c.get("bs_ag_blks_res") is None or c.get("bs_pa_mfrms") is None:
+        return None
+    blocks = 3 if c["ccch_conf"] == 1 else 9
+    return max(blocks - c["bs_ag_blks_res"], 0) * c["bs_pa_mfrms"]
+
+
 def gsm_cell_findings(carriers):
     """Contenu décodé des balises GSM (gsm_rx.summarize) : mêmes indices que pour la 4G, sans référence."""
     out = []
@@ -570,13 +657,56 @@ def gsm_cell_findings(carriers):
         if c.get("neighbours") == [] and c.get("ba_ext") is False:
             out.append(_finding("moyen", "gsm_sans_voisines", f"{where} ({op}) : liste de voisines vide (et déclarée complète) : "
                                 "une vraie station en annonce toujours ; une fausse veut garder les téléphones."))
+        # voisines réciproques (R1 de SnoopSnitch) : les balises que celle-ci annonce comme voisines, et qu'on a
+        # lues, doivent l'annoncer en retour ; une fausse station se déclare voisine sans que le réseau la connaisse
+        listed = [o for o in others if o["cell"].get("neighbours") and o["arfcn"] in (c.get("neighbours") or [])]
+        if len(listed) >= 2 and not any(g["arfcn"] in o["cell"]["neighbours"] for o in listed):
+            out.append(_finding("moyen" if strong else "faible", "gsm_voisine_ignoree",
+                                f"{where} ({op}) : aucune des {len(listed)} balises qu'elle annonce comme voisines ne "
+                                "l'annonce en retour : le réseau de l'opérateur ne la connaît pas."))
+        # décalage de resélection (K2 de SnoopSnitch) : 40 dB est courant sur les vrais réseaux (plus de 20 % des
+        # mesures de SnoopSnitch), au-delà seulement 2,5 % ; entre 20 et 40 dB, suspect seulement par comparaison
         cro = c.get("cell_reselect_offset_db")
         if cro is not None and cro >= 20:
             low = [o for o in others if (o["cell"].get("cell_reselect_offset_db") or 0) <= 10]
-            out.append(_finding("moyen" if low else "faible", "gsm_cro",
-                                f"{where} ({op}) : décalage de resélection de {cro} dB" + (
-                                    ", alors que les autres balises de l'opérateur restent à 10 dB ou moins" if low else "")
-                                + " : la station se rend artificiellement préférable."))
+            if cro > 40 or low:
+                out.append(_finding("moyen" if cro > 40 or len(low) >= 2 else "faible", "gsm_cro",
+                                    f"{where} ({op}) : décalage de resélection de {cro} dB" + (
+                                        ", alors que les autres balises de l'opérateur restent à 10 dB ou moins" if low else "")
+                                    + " : la station se rend artificiellement préférable."))
+        # mise à jour périodique (T1 de SnoopSnitch) : les réseaux observés ne descendent pas sous 1 h ; une
+        # fausse station l'abrège pour que les téléphones se réenregistrent (et redonnent leur identité) souvent
+        t3212 = c.get("t3212_min")
+        if t3212:
+            if t3212 < 30:
+                out.append(_finding("moyen", "gsm_t3212", f"{where} ({op}) : réenregistrement périodique toutes les "
+                                    f"{t3212} min (T3212) ; les opérateurs règlent 1 h ou plus : la station veut revoir "
+                                    "souvent les téléphones."))
+            elif t3212 < 60:
+                out.append(_finding("faible", "gsm_t3212", f"{where} ({op}) : réenregistrement périodique toutes les "
+                                    f"{t3212} min (T3212), plus court que l'heure habituelle des opérateurs."))
+        # groupes d'appel (R2 de SnoopSnitch, indice faible : des opérateurs en ont jusqu'à 80) : seulement s'il
+        # s'écarte des autres balises de l'opérateur
+        n_pg = paging_groups(c)
+        n_others = [paging_groups(o["cell"]) for o in others]
+        n_others = [n for n in n_others if n is not None]
+        if n_pg is not None and n_pg > 80 and len(n_others) >= 2 and max(n_others) <= 80:
+            out.append(_finding("faible", "gsm_groupes", f"{where} ({op}) : {n_pg} groupes d'appel, contre "
+                                f"{max(n_others)} au plus sur les autres balises de l'opérateur (configuration inhabituelle)."))
+        # même identité de cellule sur deux canaux (A4 de SnoopSnitch) : une cellule n'a qu'une balise
+        cgi = _cgi(c)
+        twins = [o for o in others if cgi and _cgi(o["cell"]) == cgi and o["arfcn"] != g["arfcn"]]
+        rank = lambda x: (x.get("snr_db") or 0, -x["arfcn"])        # la plus forte est l'originale présumée
+        if twins and max(map(rank, twins)) > rank(g):
+            best = max(o.get("snr_db") or 0 for o in twins)
+            gap = best - (g.get("snr_db") or 0)
+            if gap >= 15:
+                out.append(_finding("info", "gsm_clone", f"{where} ({op}) : même identité de cellule (zone et numéro) "
+                                    f"qu'une balise {gap:.0f} dB plus forte sur un autre canal : sans doute une image "
+                                    "du récepteur."))
+            else:
+                out.append(_finding("moyen", "gsm_clone", f"{where} ({op}) : même identité de cellule (zone et numéro) "
+                                    "qu'une balise plus forte sur un autre canal : identité copiée ?"))
         cc = c.get("ccch") or {}
         if cc.get("imsi"):
             out.append(_finding("moyen" if cc["imsi"] >= 3 else "faible", "gsm_paging_imsi",
@@ -674,6 +804,19 @@ def analyse(result, history_results):
                                  f"cellules 4G{chk} (une station GSM tient ±0,05 ppm ; une station logicielle 2G sur SDR, "
                                  "type OpenBTS/Osmocom, dérive bien plus)."))
         glob += gsm_cell_findings(gsm.get("carriers", []))
+        # identité déjà vue sur un autre canal dans les recherches précédentes (A4 de SnoopSnitch, dans le temps)
+        seen = {}
+        for r in checked:
+            for h in r["gsm"].get("carriers", []):
+                k = _cgi(h.get("cell") or {})
+                if k:
+                    seen.setdefault(k, set()).add(h["arfcn"])
+        for g in gsm.get("carriers", []):
+            k = _cgi(g.get("cell") or {})
+            if k and k in seen and g["arfcn"] not in seen[k]:
+                glob.append(_finding("moyen", "gsm_clone", f"Balise GSM {_mhz(g['f_mhz'])} MHz : identité de cellule (zone "
+                                     f"et numéro) vue jusqu'ici sur un autre canal : "
+                                     "changement de fréquence de l'opérateur, ou identité copiée."))
         if not gsm.get("carriers"):
             glob.append(_finding("info", "gsm_aucune", "Aucune balise GSM dans les bandes vérifiées ("
                                  + ", ".join(gsm.get("bands", [])) + ")."))

@@ -103,6 +103,52 @@ def test_vigie_gsm_rules():
     assert vigie.gsm_cell_findings([_gsm(927.6, neighbours=[], ba_ext=True)]) == []
 
 
+def test_vigie_gsm_rules_from_snoopsnitch():
+    """Règles reprises de SnoopSnitch : T3212 court (T1), voisines non réciproques (R1), groupes d'appel (R2),
+    même identité sur deux canaux (A4, dans une recherche et d'une recherche à l'autre), seuil du CRO (K2)."""
+    m = R.parse_l3(si3())
+    assert m["bs_pa_mfrms"] == 7 and m["t3212_min"] == 180 and m["ccch_conf"] == 0 and m["bs_ag_blks_res"] == 0
+    assert vigie.paging_groups(m) == 63
+
+    def codes(cs):
+        return {(f["code"], f["level"]) for f in vigie.gsm_cell_findings(cs)}
+
+    # trois balises qui s'annoncent les unes les autres, réglages d'opérateur
+    fs = (927.6, 932.4, 933.4)
+    arf = [int(round((f - 935) / 0.2)) % 1024 for f in fs]
+    pg = dict(ccch_conf=0, bs_ag_blks_res=1, bs_pa_mfrms=4, t3212_min=240, lac=4321)
+    normal = [_gsm(f, neighbours=[a for a in arf if a != arf[i]], cell_id=i + 1, **pg) for i, f in enumerate(fs)]
+    assert vigie.gsm_cell_findings(normal) == []
+
+    intruder = _gsm(930.0, neighbours=arf, cell_id=50, t3212_min=12, ccch_conf=0, bs_ag_blks_res=0, bs_pa_mfrms=9)
+    c = codes(normal + [intruder])
+    assert {("gsm_voisine_ignoree", "moyen"), ("gsm_t3212", "moyen"), ("gsm_groupes", "faible")} <= c
+    weak = _gsm(930.0, snr=10.0, neighbours=arf, cell_id=50, t3212_min=42)
+    assert {("gsm_voisine_ignoree", "faible"), ("gsm_t3212", "faible")} <= codes(normal + [weak])
+
+    # copie d'identité : la plus faible est signalée ; 15 dB plus bas, c'est une image du récepteur
+    copy = _gsm(930.0, snr=20.0, neighbours=arf, cell_id=1, **pg)
+    found = [f for f in vigie.gsm_cell_findings(normal + [copy]) if f["code"] == "gsm_clone"]
+    assert [f["level"] for f in found] == ["moyen"] and "930,0" in found[0]["text"]
+    image = _gsm(930.0, snr=8.0, neighbours=arf, cell_id=1, **pg)
+    assert ("gsm_clone", "info") in codes(normal + [image])
+
+    # CRO : 40 dB seul n'est plus suspect (courant sur les vrais réseaux) ; au-delà, oui
+    assert not any(k == "gsm_cro" for k, _ in codes([_gsm(927.6, cell_reselect_offset_db=40, neighbours=[1])]))
+    assert ("gsm_cro", "moyen") in codes([_gsm(927.6, cell_reselect_offset_db=50, neighbours=[1])])
+
+    # d'une recherche à l'autre : même identité, autre canal
+    def search(i, carriers):
+        return {"id": f"2026010{i}-120000", "created": 1000.0 + i, "params": {"bands": ["B8"]}, "cells": [],
+                "gsm": {"bands": ["B8"], "carriers": carriers}}
+    hist = [search(i, normal) for i in range(2)]
+    moved = [normal[0], normal[1], _gsm(931.0, neighbours=arf[:2], cell_id=3, **pg)]
+    a = vigie.analyse(search(5, moved), hist)
+    assert [(g["code"], g["level"]) for g in a["global_findings"] if g["code"] == "gsm_clone"] == [("gsm_clone", "moyen")]
+    assert "rule" in next(g for g in a["global_findings"] if g["code"] == "gsm_clone")
+    assert "4321" not in json.dumps([g["text"] for g in a["global_findings"]])   # zone jamais dans les textes
+
+
 def test_survey_decodes_gsm_beacon(tmp_path, monkeypatch):
     f_gsm = 943.0e6
     monkeypatch.setattr(cells, "GSM_SECONDS", 0.3)

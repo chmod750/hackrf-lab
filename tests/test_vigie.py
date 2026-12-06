@@ -54,7 +54,7 @@ def _cell(f, pci, mnc="15", tac=100, eci=None, ports=2, bw=10, snr=8.0, prio=5, 
     content = {"2": {"nr_nsa": nsa, "volte_skip": True}, "3": {"priority": prio},
                "5": {"carriers": [{"f_mhz": a, "priority": p} for a, p in sib5]}}
     if sib7:
-        content["7"] = {"geran": [{"f_mhz": 935.2, "arfcn": 1}]}
+        content["7"] = {"geran": [{"f_mhz": 935.2, "arfcn": 1, "priority": None if sib7 is True else sib7}]}
     return {"f_dl_hz": f * 1e6, "pci": pci, "confirmed": True, "snr_db": snr, "band_tag": band,
             "mib": {"ports": ports, "bw_mhz": bw},
             "sib1": {"plmn": [{"mcc": "208", "mnc": mnc}], "tac": tac, "cell_identity": eci if eci is not None else pci * 7,
@@ -105,13 +105,13 @@ def test_vigie_nsa_compared_within_band():
 
 def test_vigie_flags_fake_cell():
     hist = [_search(i, _normal(), gsm_carriers=[40]) for i in range(3)]
-    fake = _cell(1875.0, 99, tac=4242, ports=1, bw=5, snr=25.0, prio=7, sib7=True, nsa=False, sched=(3,))
+    fake = _cell(1875.0, 99, tac=4242, ports=1, bw=5, snr=25.0, prio=5, sib7=7, nsa=False, sched=(3,))
     cur = _search(5, _normal() + [fake], gsm_carriers=[40, 60])
     a = vigie.analyse(cur, hist + [cur])
     assert a["verdict"] == "fort"
     (fc,) = [c for c in a["cells"] if c["pci"] == 99]
     codes = {x["code"] for x in fc["findings"]}
-    assert {"sib7", "tac", "ports", "freq_inconnue", "bw", "sib_minimal", "signature_nsa", "fort_signal",
+    assert {"retrogradation", "tac", "ports", "freq_inconnue", "bw", "sib_minimal", "signature_nsa", "fort_signal",
             "nouvelle"} <= codes
     assert fc["verdict"] == "fort"
     assert {g["code"] for g in a["global_findings"]} == {"gsm_connue", "gsm_nouvelle"}
@@ -130,6 +130,28 @@ def test_vigie_priority_and_other_operator_frequency():
     by = {c["pci"]: {x["code"] for x in c["findings"]} for c in a["cells"]}
     assert "priorite" in by[11]
     assert "freq_autre" in by[77]
+
+
+def test_vigie_downgrade_by_priority_and_incomplete_sib1():
+    """2G/3G annoncées sous la 4G : information ; au-dessus : signe fort (Rayhunter v2). SIB1 qui ne programme
+    qu'un message SI : signe faible (Rayhunter « Incomplete SIB »)."""
+    low = vigie.downgrade_findings({"3": {"priority": 6}, "7": {"geran": [{"priority": 2}]},
+                                    "6": {"utra_fdd": [{"priority": 3}]}}, geran_seen=False)
+    assert [(f["code"], f["level"]) for f in low] == [("sib7", "info")]
+    high = vigie.downgrade_findings({"3": {"priority": 4}, "5": {"carriers": [{"priority": 5}]},
+                                     "6": {"utra_fdd": [{"priority": 6}]}}, geran_seen=True)
+    assert [(f["code"], f["level"]) for f in high] == [("retrogradation", "fort")]
+    assert "3G" in high[0]["text"] and high[0]["rule"]["v"] == 2
+    blind = vigie.downgrade_findings({"7": {"geran": [{"priority": 7}]}}, geran_seen=False)
+    assert [(f["code"], f["level"]) for f in blind] == [("retrogradation", "moyen")]
+    assert vigie.downgrade_findings({"3": {"priority": 6}}, geran_seen=False) == []
+
+    lone = _cell(1830.0, 5)
+    lone["sib1"]["scheduling"] = [{"sibs": [2]}]
+    a = vigie.analyse(_search(1, [lone]), [])
+    assert ("sib_incomplet", "faible") in {(x["code"], x["level"]) for x in a["cells"][0]["findings"]}
+    a = vigie.analyse(_search(1, [_cell(1830.0, 5)]), [])
+    assert not any(x["code"] == "sib_incomplet" for c in a["cells"] for x in c["findings"])
 
 
 def test_vigie_test_plmn_without_reference():
@@ -409,7 +431,7 @@ def test_veille_round_journal_alert_and_postpone(tmp_path):
         state = None
 
         def start(self, bands, **kw):
-            fake = _cell(1875.0, 99, tac=4242, ports=1, snr=25.0, prio=7, sib7=True)
+            fake = _cell(1875.0, 99, tac=4242, ports=1, snr=25.0, prio=5, sib7=7)
             r = _search(len(results), _normal() + [fake])
             r["created"] = time.time()
             results.append(r)
