@@ -526,3 +526,46 @@ def test_sites_group_cells_by_enb():
     assert big["best_snr_db"] == 15.0 and [c["load_pct"] for c in big["cells"]] == [30.0, 30.0]
     assert (big["seen"], big["of"]) == (1, 2)       # la recherche B1 seule n'a exploré aucune de ses bandes
     assert sorted(op for op, enb in by if enb == 500) == ["Free", "SFR"]
+
+
+def _enb_cell(f, pci, enb, sector=1, mnc="15", band="B3", snr=8.0, **kw):
+    c = _cell(f, pci, mnc=mnc, band=band, snr=snr, **kw)
+    c["sib1"].update(enb_id=enb, local_cell_id=sector)
+    return c
+
+
+def test_veille_digest_stations_new_and_gone():
+    """« Ce qui a changé » par station : nouvelle = régulière sur la période, jamais vue avant alors que ses bandes
+    étaient explorées ; disparue = régulière avant, plus vue ; une station dont les bandes n'étaient pas explorées
+    avant ne compte pas comme nouvelle. Identités inventées."""
+    from hackrf_lab import veille as V
+    H = 3600.0
+    base = [_enb_cell(1810.0, 1, 500), _enb_cell(1830.0, 2, 500, 2), _enb_cell(1850.0, 3, 501)]
+    old = _enb_cell(1870.0, 70, 502)
+    new = _enb_cell(1875.0, 90, 503, snr=20.0)
+    b8 = _enb_cell(945.0, 54, 504, band="B8")
+    ref = [dict(_search(i, base + [old], bands=("B3",)), created=10 * H + i * H, id=f"r{i}") for i in range(3)]
+    win = [dict(_search(5 + i, base + [new, b8], bands=("B3", "B8")), created=40 * H + i * H, id=f"w{i}")
+           for i in range(3)]
+    st = V.digest(ref + win, hours=24, now=43 * H)["stations"]
+    assert [(x["enb_id"], x["seen"], x["covered"], x["before"], x["bands"]) for x in st["new"]] == [(503, 3, 3, "0/3", ["B3"])]
+    assert [(x["enb_id"], x["now"]) for x in st["gone"]] == [(502, "0/3")]
+    assert st["n_steady"] == 3                     # 500 (2 cellules), 501, et 504 (B8 jamais explorée avant)
+
+
+def test_vigie_unknown_station():
+    """Cellule nouvelle sur une station jamais vue, quand l'opérateur a au moins 3 stations connues : moyen si
+    reçue fort, faible sinon ; une nouvelle bande sur une station connue n'est pas signalée."""
+    known = [_enb_cell(1810.0, 1, 500), _enb_cell(1830.0, 2, 501), _enb_cell(1850.0, 3, 502)]
+    hist = [_search(i, known) for i in range(3)]
+
+    def codes(extra):
+        cur = _search(5, known + [extra])
+        a = vigie.analyse(cur, hist + [cur])
+        return {(x["code"], x["level"]) for c in a["cells"] if c["pci"] == extra["pci"] for x in c["findings"]}
+    assert ("station_inconnue", "moyen") in codes(_enb_cell(1875.0, 90, 777, snr=20.0))
+    assert ("station_inconnue", "faible") in codes(_enb_cell(1875.0, 91, 777, snr=3.0))
+    assert not any(k == "station_inconnue" for k, _ in codes(_enb_cell(1875.0, 92, 501, sector=11, snr=20.0)))
+    few = [_search(i, known[:2]) for i in range(3)]          # 2 stations connues seulement : pas de jugement
+    cur = _search(5, known[:2] + [_enb_cell(1875.0, 93, 777, snr=20.0)])
+    assert not any(x["code"] == "station_inconnue" for c in vigie.analyse(cur, few + [cur])["cells"] for x in c["findings"])

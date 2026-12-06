@@ -1080,7 +1080,7 @@ window.I18N_EN = {
   "commandes MAC (non reconnues)": "MAC commands (not recognised)",
   "commandes MAC chiffrées (FPort 0)": "encrypted MAC commands (FPort 0)",
   "commandes MAC chiffrées (clé réseau)": "encrypted MAC commands (network key)",
-  "comparé à {} ({} recherche{})": "compared with {} ({} search{})",
+  "comparé à {} ({} recherche{})": "compared with {0} ({1} search(es))",
   "compteur de trames (16 bits de poids faible), un par sens ; il ne recule jamais : sert contre le rejeu": "frame counter (16 least significant bits), one per direction; it never goes back: used against replay",
   "confirmé par une 2e capture décalée": "confirmed by a 2nd shifted capture",
   "confirmée": "confirmed",
@@ -1722,7 +1722,15 @@ window.I18N_EN = {
   "🗼 Stations de base 4G": "🗼 4G base stations",
   "🗼 Stations indisponibles : {}": "🗼 Stations unavailable: {}",
   "secteur": "sector",
-  "charge": "load"
+  "charge": "load",
+  "Régulières avant, plus vues du tout : arrêt, travaux, ou station qui n'était que de passage.": "Regular before, not seen at all now: shutdown, maintenance work, or a station that was only passing through.",
+  "Stations de base 4G vues dans au moins la moitié des recherches de la période, jamais avant alors que leurs bandes étaient explorées. Une vraie nouvelle station est rare : à regarder, surtout si elle est reçue fort.": "4G base stations seen in at least half of the period's searches, never before although their bands were explored. A genuinely new station is rare: worth a look, especially if received strongly.",
+  "{} station(s) de base 4G régulières, aucune nouvelle ni disparue.": "{} regular 4G base station(s), none new or gone.",
+  "🗼 Stations disparues": "🗼 Stations gone",
+  "🗼 Stations nouvelles": "🗼 New stations",
+  "HackRF Lab (stations de base, idée NetMonster)": "HackRF Lab (base stations, NetMonster idea)",
+  "Nouvelle station de l'opérateur ; station connue dont le SIB1 n'avait jamais été lu (écartée : la cellule doit aussi être nouvelle).": "New station of the operator; known station whose SIB1 had never been read (excluded: the cell must also be new).",
+  "Station de base jamais vue pour {}, dont {} stations sont connues ici : nouvelle station, ou identité inventée par une fausse antenne.": "Base station never seen for {}, which has {} stations known here: a new station, or an identity invented by a fake tower."
  },
  "same": [
   "(GNSS)",

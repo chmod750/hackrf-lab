@@ -149,7 +149,7 @@ If the SIB1 remains unreadable, the operator is inferred from the frequency bloc
 
 ![Watch log: cells and watch verdicts at each round, 4G load per operator (anonymised data)](docs/img/veille-journal.webp)
 
-**What changed.** The 📋 **What changed** card summarises a period (1 h, 6 h, 24 h or 7 days) against the previous one, from all saved searches: new and regular, disappeared, or intermittent 2G, 4G and 5G cells (for each, in how many of the searches that explored its band it was seen: a distant cell seen once in three is not "new"), watch signs (persistent or isolated) and each operator's average 4G load.
+**What changed.** The 📋 **What changed** card summarises a period (1 h, 6 h, 24 h or 7 days) against the previous one, from all saved searches: new and regular, disappeared, or intermittent 2G, 4G and 5G cells (for each, in how many of the searches that explored its band it was seen: a distant cell seen once in three is not "new"), watch signs (persistent or isolated), new or gone **4G base stations** (same rule: regular over the period and never seen before, although their bands were explored) and each operator's average 4G load.
 
 ![What changed: intermittent cells, watch signs and load (anonymised data)](docs/img/veille.webp)
 
@@ -237,6 +237,7 @@ Several checks are taken from phone-side tools, restricted to what towers broadc
 | Fake tower **giving itself priority** | reselection priority different from what the other cells announce for this carrier; much lower access threshold; minimal configuration (few SIB types); SIB2 signature unlike the operator's | medium; weak; weak; weak | at least 3 cells of the operator |
 | Transmitting on **another operator's frequency** or an unknown carrier | operator on a carrier so far used by another; carrier never seen nor announced (SIB5) | strong; medium if strong, otherwise weak | reference (band searched at least twice) |
 | **New, strong** cell | never seen in previous searches; signal much stronger than the operator's best cell in the band | weak | reference (at least 2 searches) |
+| **Invented base station** | new cell whose station (eNB) was never seen for the operator (a new band on a known station is not flagged) | medium if received strongly, otherwise weak | reference; at least 3 stations of the operator already known |
 | **Announced downgrade** to 2G or 3G | 2G (SIB7) or 3G (SIB6) neighbours at a higher reselection priority than the cell's best 4G priority (SIB3, SIB5); 4G priority unreadable; announced below 4G | strong; medium; info | no reference; SIB3 or SIB5 read to compare |
 | Station set up **in a hurry** | SIB1 scheduling only one SI message (no reselection SIB3/SIB5) | weak | no reference; SIB1 read |
 | **Unknown** or **foreign** PLMN | unknown French network; foreign country (normal only near a border) | medium | no reference; SIB1 read |
@@ -316,7 +317,7 @@ The key stays on the local machine: it is neither sent to the Claude assistant n
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once
-.venv/bin/python -m pytest                      # 214 tests, about 3 min, no HackRF needed
+.venv/bin/python -m pytest                      # 216 tests, about 3 min, no HackRF needed
 .venv/bin/python -m hackrf_lab.reference enregistrer   # optional: real reference captures (HackRF required)
 ```
 

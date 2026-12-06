@@ -149,7 +149,7 @@ Si le SIB1 reste illisible, l'opérateur est déduit du bloc de fréquences que 
 
 ![Journal de la veille : cellules et verdicts de la vigie à chaque tour, charge 4G par opérateur (données anonymisées)](docs/img/veille-journal.webp)
 
-**Ce qui a changé.** La carte 📋 **Ce qui a changé** résume une période (1 h, 6 h, 24 h ou 7 jours) par rapport à la précédente, à partir de toutes les recherches enregistrées : cellules 2G, 4G et 5G nouvelles et régulières, disparues, ou intermittentes (pour chacune, le nombre de recherches où elle a été vue sur celles qui exploraient sa bande : une cellule lointaine vue une fois sur trois n'est pas « nouvelle »), signes de la vigie (persistants ou isolés) et charge 4G moyenne par opérateur.
+**Ce qui a changé.** La carte 📋 **Ce qui a changé** résume une période (1 h, 6 h, 24 h ou 7 jours) par rapport à la précédente, à partir de toutes les recherches enregistrées : cellules 2G, 4G et 5G nouvelles et régulières, disparues, ou intermittentes (pour chacune, le nombre de recherches où elle a été vue sur celles qui exploraient sa bande : une cellule lointaine vue une fois sur trois n'est pas « nouvelle »), signes de la vigie (persistants ou isolés), **stations de base 4G** nouvelles ou disparues (même règle : régulières sur la période et jamais vues avant, alors que leurs bandes étaient explorées) et charge 4G moyenne par opérateur.
 
 ![Ce qui a changé : cellules intermittentes, signes de la vigie et charge (données anonymisées)](docs/img/veille.webp)
 
@@ -237,6 +237,7 @@ Plusieurs contrôles reprennent ceux d'outils côté téléphone, limités à ce
 | Fausse antenne qui **s'impose en priorité** | priorité de resélection différente de celle que les autres cellules annoncent pour cette porteuse ; seuil d'accès bien plus bas ; configuration minimale (peu de types de SIB) ; signature SIB2 différente de l'opérateur | moyen ; faible ; faible ; faible | au moins 3 cellules de l'opérateur |
 | Émission sur la **fréquence d'un autre opérateur** ou sur une porteuse inconnue | opérateur sur une porteuse jusqu'ici à un autre ; porteuse jamais vue ni annoncée (SIB5) | fort ; moyen si reçue fort, sinon faible | référence (bande explorée au moins 2 fois) |
 | Cellule **nouvelle et forte** | jamais vue dans les recherches précédentes ; signal bien plus fort que la meilleure cellule de l'opérateur dans la bande | faible | référence (au moins 2 recherches) |
+| **Station de base inventée** | cellule nouvelle dont la station (eNB) n'a jamais été vue pour l'opérateur (une nouvelle bande sur une station connue n'est pas signalée) | moyen si reçue fort, sinon faible | référence ; au moins 3 stations de l'opérateur déjà connues |
 | **Rétrogradation annoncée** vers la 2G ou la 3G | voisines 2G (SIB7) ou 3G (SIB6) en priorité de resélection plus haute que la meilleure priorité 4G de la cellule (SIB3, SIB5) ; priorité 4G illisible ; annoncées en dessous de la 4G | fort ; moyen ; info | sans référence ; SIB3 ou SIB5 lus pour comparer |
 | Station montée **à la hâte** | SIB1 qui ne programme qu'un message SI (pas de SIB3/SIB5 de resélection) | faible | sans référence ; SIB1 lu |
 | PLMN **inconnu** ou **étranger** | réseau français inconnu ; pays étranger (normal seulement près d'une frontière) | moyen | sans référence ; SIB1 lu |
@@ -316,7 +317,7 @@ La clé reste sur la machine locale : elle n'est ni transmise à l'assistant Cla
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # une seule fois
-.venv/bin/python -m pytest                      # 214 tests, environ 3 min, sans HackRF
+.venv/bin/python -m pytest                      # 216 tests, environ 3 min, sans HackRF
 .venv/bin/python -m hackrf_lab.reference enregistrer   # facultatif : captures réelles de référence (HackRF requis)
 ```
 

@@ -31,7 +31,10 @@ const I18N = (() => {
     const lits = fr.split("{}");
     if (!/[A-Za-zÀ-ÿ]{2}/.test(lits.join(""))) continue;   // gabarit sans mot : trop vague
     const tpl = { re: new RegExp("^" + lits.map(esc).join("([\\s\\S]*?)") + "$"), en, size: lits.join("").length, dot: fr.includes(" · ") };
-    const w = words(lits.join(" ")).sort((a, b) => b.length - a.length)[0];
+    // mot d'index : jamais un mot collé à une partie variable (« recherche{} » s'affiche « recherches »)
+    const L_ = /[A-Za-zÀ-ÿœ]+/.source;
+    const whole = lits.map((seg, i) => seg.replace(i > 0 ? new RegExp("^" + L_) : /$^/, "").replace(i < lits.length - 1 ? new RegExp(L_ + "$") : /$^/, ""));
+    const w = words(whole.join(" ")).sort((a, b) => b.length - a.length)[0];
     if (w) (index.get(w) || index.set(w, []).get(w)).push(tpl); else loose.push(tpl);
     }
   }

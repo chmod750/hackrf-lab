@@ -151,6 +151,9 @@ RULES = {
                                           "que la 2G est en service."),
     "sib_incomplet": dict(v=1, src="Rayhunter « Incomplete SIB »",
                           fp="Station mal configurée (rare) ; fort seulement avec d'autres signes."),
+    "station_inconnue": dict(v=1, src="HackRF Lab (stations de base, idée NetMonster)",
+                             fp="Nouvelle station de l'opérateur ; station connue dont le SIB1 n'avait jamais été lu "
+                                "(écartée : la cellule doit aussi être nouvelle)."),
     "sib_minimal": dict(v=1, src="HackRF Lab", fp="Cellule en cours de mise en service."),
     "gsm_voisine_ignoree": dict(v=1, src="SnoopSnitch R1", fp="Listes de voisines lues partiellement (SI2bis/ter manqués)."),
     "gsm_cro": dict(v=2, src="SnoopSnitch K2", fp="40 dB est courant sur les vrais réseaux : seuil relevé au-delà de 40 dB "
@@ -471,6 +474,17 @@ def check_cell(c, ref: Reference, history: Reference, n_hist_searches: int, ref_
         out.append(_finding("faible" if strong else "info", "nouvelle",
                             f"Cellule jamais vue dans les {n_hist_searches} recherches précédentes"
                             + (" et reçue fort." if strong else " (faible : sans doute lointaine).")))
+        # station de base inconnue : une nouvelle bande sur une station connue est banale (l'opérateur l'équipe) ;
+        # une cellule nouvelle sur une station jamais vue, reçue fort, l'est beaucoup moins (une fausse antenne
+        # s'invente une identité). Seulement si l'opérateur a déjà plusieurs stations connues ici.
+        enb = s1.get("enb_id")
+        for op in ops:
+            known = {(h.get("sib1") or {}).get("enb_id") for _, _, h in history.entries if op in _ops(h)} - {None}
+            if enb is not None and len(known) >= 3 and enb not in known:
+                out.append(_finding("moyen" if strong else "faible", "station_inconnue",
+                                    f"Station de base jamais vue pour {op}, dont {len(known)} stations sont connues ici : "
+                                    "nouvelle station, ou identité inventée par une fausse antenne."))
+                break
     return out
 
 

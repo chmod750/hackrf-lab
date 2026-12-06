@@ -196,7 +196,70 @@ def digest(results, hours=24.0, now=None, analyses=None):
         x.pop("_band", None)
     return dict(hours=hours, start=t0, end=now, n_searches=len(win), n_ref=len(ref), ref_kind=ref_kind,
                 new=sorted(new, key=order), gone=sorted(gone, key=order), intermittent=sorted(intermittent, key=order),
-                n_steady=len(steady), signs=sign_list, loads=_load_change(win, ref))
+                n_steady=len(steady), signs=sign_list, loads=_load_change(win, ref), stations=station_changes(win, ref))
+
+
+def _stations(r):
+    """Stations 4G d'une recherche : (opérateur, eNB) → (description, bandes de ses cellules)."""
+    out = {}
+    for c in r.get("cells", []):
+        s1 = c.get("sib1") or {}
+        if not c.get("confirmed") or c.get("ghost") or s1.get("enb_id") is None:
+            continue
+        op = C.operator_of(c)
+        d, bands = out.setdefault((op, s1["enb_id"]), (dict(operator=op, enb_id=s1["enb_id"], n_cells=0, snr_db=None), set()))
+        d["n_cells"] += 1
+        if c.get("snr_db") is not None:
+            d["snr_db"] = c["snr_db"] if d["snr_db"] is None else max(d["snr_db"], c["snr_db"])
+        bands.add((C.lte_rrc.range_of(c["f_dl_hz"]) or ("", "", ""))[2])
+    return out
+
+
+def _station_tally(results):
+    """(opérateur, eNB) → vue dans combien des recherches qui exploraient au moins une de ses bandes."""
+    obs = [(set(r.get("params", {}).get("bands", [])), _stations(r)) for r in results]
+    bands_of = {}
+    for _, o in obs:
+        for k, (_, b) in o.items():
+            bands_of.setdefault(k, set()).update(b)
+    out = {}
+    for k, bands in bands_of.items():
+        cov = [o for b, o in obs if b & bands]
+        seen = [o[k][0] for o in cov if k in o]
+        snrs = [d["snr_db"] for d in seen if d["snr_db"] is not None]
+        out[k] = dict(seen[-1] if seen else next(o[k][0] for _, o in obs if k in o), seen=len(seen), covered=len(cov),
+                      snr_db=max(snrs) if snrs else None, bands=sorted(b for b in bands if b),
+                      n_cells=max((d["n_cells"] for d in seen), default=0), _bands=bands)
+    return out
+
+
+def station_changes(win, ref):
+    """Stations 4G nouvelles (régulières sur la période, jamais vues avant alors que leurs bandes étaient
+    explorées) et disparues (régulières avant, plus vues du tout). Comme pour les cellules, une station
+    lointaine vue une fois sur deux n'est ni l'une ni l'autre."""
+    a, b = _station_tally(win), _station_tally(ref)
+    regular = lambda x: x["covered"] and x["seen"] / x["covered"] >= REGULAR_FRACTION  # noqa: E731
+    new, gone, steady = [], [], 0
+    for k, x in a.items():
+        if not regular(x):
+            continue
+        if k in b and b[k]["seen"]:
+            steady += 1
+            continue
+        cov = sum(1 for r in ref if set(r.get("params", {}).get("bands", [])) & x["_bands"])
+        if cov:
+            new.append(dict(x, before=f"0/{cov}"))
+        else:
+            steady += 1          # bandes jamais explorées avant : rien à comparer
+    for k, y in b.items():
+        x = a.get(k)
+        cov = sum(1 for r in win if set(r.get("params", {}).get("bands", [])) & y["_bands"])
+        if regular(y) and (x is None or not x["seen"]) and cov:
+            gone.append(dict(y, now=f"0/{cov}"))
+    for x in new + gone:
+        x.pop("_bands", None)
+    order = lambda x: (x["operator"], x["enb_id"])  # noqa: E731
+    return dict(new=sorted(new, key=order), gone=sorted(gone, key=order), n_steady=steady)
 
 
 def _load_change(win, ref):

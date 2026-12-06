@@ -650,6 +650,15 @@ const Veille = {
     h += table("👋 Disparues", d.gone, "Maintenant", (x) => x.now, "Régulières avant, plus vues du tout : arrêt (maintenance, veille nocturne) ou émetteur qui n'était que de passage.");
     h += table("〰️ Intermittentes", d.intermittent, "Avant", (x) => x.before || "—", "Vues moins d'une fois sur deux : en général des cellules lointaines, à la limite de la réception. Ce sont elles qui « apparaissent » et « disparaissent » dans le journal.");
     if (!d.new.length && !d.gone.length) h += `<p class="ok">Aucune cellule nouvelle ni disparue parmi les cellules régulières.</p>`;
+    const st = d.stations;
+    if (st) {
+      const srow = (x, extra) => `<tr><td>${cellsEsc(x.operator)}</td><td>${x.enb_id}</td><td>${x.bands.map((b) => `<span class="tag">${cellsEsc(b)}</span>`).join(" ")}</td>
+        <td class="num">${x.n_cells}</td><td class="num">${x.seen}/${x.covered}</td><td class="num">${extra}</td><td class="num">${x.snr_db != null ? fr(x.snr_db) + " dB" : "—"}</td></tr>`;
+      const stable = (title, xs, col, val, hint) => !xs.length ? "" : `<h4>${title} (${xs.length})</h4><p class="hint">${hint}</p><table><thead><tr><th>Opérateur</th><th>Station (eNB)</th><th>Bandes</th><th>Cellules</th><th>Vue</th><th>${col}</th><th>RSB max</th></tr></thead><tbody>${xs.map((x) => srow(x, val(x))).join("")}</tbody></table>`;
+      h += stable("🗼 Stations nouvelles", st.new, "Avant", (x) => x.before, "Stations de base 4G vues dans au moins la moitié des recherches de la période, jamais avant alors que leurs bandes étaient explorées. Une vraie nouvelle station est rare : à regarder, surtout si elle est reçue fort.");
+      h += stable("🗼 Stations disparues", st.gone, "Maintenant", (x) => x.now, "Régulières avant, plus vues du tout : arrêt, travaux, ou station qui n'était que de passage.");
+      if (!st.new.length && !st.gone.length && st.n_steady) h += `<p class="ok">${st.n_steady} station(s) de base 4G régulières, aucune nouvelle ni disparue.</p>`;
+    }
     if (d.signs.length) {
       h += `<h4>🛡️ Signes de la vigie (${d.signs.length})</h4><table><thead><tr><th>Niveau</th><th>Signe</th><th>Recherches</th><th>Détail</th></tr></thead><tbody>`;
       for (const s of d.signs) h += `<tr><td><span class="tag lv-${s.level}">${s.level}</span></td><td>${cellsEsc(s.code)}${s.where ? `<br><span class="hint">${cellsEsc(s.where)}</span>` : ""}</td>
