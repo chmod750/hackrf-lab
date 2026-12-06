@@ -43,6 +43,14 @@ def test_choix_de_radio_enregistre(tmp_path):
         s.set("rtlsdr")
 
 
+def test_radio_par_defaut_hackrf_d_abord(tmp_path, monkeypatch):
+    """Sans choix enregistré : HackRF s'il est branché (même avec un bladeRF), sinon bladeRF, sinon HackRF."""
+    for hk, bl, attendu in (([1], [1], "hackrf"), ([], [1], "bladerf"), ([], [], "hackrf"), ([1], [], "hackrf")):
+        monkeypatch.setattr(radio.hackrf_dev, "devices", lambda hk=hk: hk)
+        monkeypatch.setattr(radio.bladerf_dev, "devices", lambda bl=bl: bl)
+        assert radio.Selector(tmp_path / "absent.json").get() == attendu
+
+
 def test_calibration_propre_a_chaque_radio(tmp_path):
     sel = radio.Selector(tmp_path / "radio.json")
     sel.set("hackrf")

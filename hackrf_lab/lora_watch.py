@@ -296,7 +296,7 @@ def main():
     ap.add_argument("--vga", type=int, default=16)
     ap.add_argument("--amp", type=int, default=1)
     ap.add_argument("--radio", choices=radio_mod.KINDS, default=None,
-                    help="radio (par défaut : celle choisie dans l'interface, sinon le bladeRF s'il est branché)")
+                    help="radio (par défaut : celle choisie dans l'interface, sinon le HackRF s'il est branché, sinon le bladeRF)")
     ap.add_argument("--gain", type=int, default=45, help="gain du bladeRF (dB)")
     ap.add_argument("--minutes", type=float, default=120)
     ap.add_argument("--max-gb", type=float, default=3.0)

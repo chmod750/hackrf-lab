@@ -48,7 +48,7 @@ HackRF Lab is a local web laboratory for learning and radio analysis, built firs
 
 ## Supported radios: HackRF One or bladeRF 2.0 micro
 
-The lab was designed for the **HackRF One**: it is the reference radio, on which every feature was developed. The **bladeRF 2.0 micro** (xA4 or xA9) is supported for everything except reference captures. Support for a standard **RTL-SDR** (about 24 MHz – 1.7 GHz) is planned. One radio is used at a time. Choose the radio in the header (📻); the choice is saved in `captures/radio.json`. Without a saved choice, the bladeRF is used if it is plugged in, otherwise the HackRF. The radio cannot be switched during Live, a sweep, a search or the watch.
+The lab was designed for the **HackRF One**: it is the reference radio, on which every feature was developed. The **bladeRF 2.0 micro** (xA4 or xA9) is supported for everything except reference captures. Support for a standard **RTL-SDR** (about 24 MHz – 1.7 GHz) is planned. One radio is used at a time. Choose the radio in the header (📻); the choice is saved in `captures/radio.json`. Without a saved choice, the HackRF is used if it is plugged in, otherwise the bladeRF. The radio cannot be switched during Live, a sweep, a search or the watch.
 
 | | HackRF One | bladeRF 2.0 micro |
 |---|---|---|
@@ -357,7 +357,7 @@ The key stays on the local machine: it is neither sent to the Claude assistant n
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once
-.venv/bin/python -m pytest                      # 232 tests, about 3 min, no radio needed
+.venv/bin/python -m pytest                      # 233 tests, about 3 min, no radio needed
 .venv/bin/python -m hackrf_lab.reference enregistrer   # optional: real reference captures (HackRF required)
 ```
 

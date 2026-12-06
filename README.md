@@ -48,7 +48,7 @@ HackRF Lab est un laboratoire web local destiné à l'apprentissage et à l'anal
 
 ## Radios prises en charge : HackRF One ou bladeRF 2.0 micro
 
-Le laboratoire a été conçu pour le **HackRF One** : c'est la radio de référence, avec laquelle toutes les fonctions ont été mises au point. Le **bladeRF 2.0 micro** (xA4 ou xA9) est pris en charge pour tout, sauf les captures de référence. La prise en charge d'un **RTL-SDR** classique (environ 24 MHz – 1,7 GHz) est prévue. Une seule radio sert à la fois. La radio se choisit dans l'en-tête (📻) ; le choix est enregistré dans `captures/radio.json`. Sans choix enregistré, le bladeRF est pris s'il est branché, sinon le HackRF. On ne peut pas changer de radio pendant le Live, un balayage, une recherche ou la veille.
+Le laboratoire a été conçu pour le **HackRF One** : c'est la radio de référence, avec laquelle toutes les fonctions ont été mises au point. Le **bladeRF 2.0 micro** (xA4 ou xA9) est pris en charge pour tout, sauf les captures de référence. La prise en charge d'un **RTL-SDR** classique (environ 24 MHz – 1,7 GHz) est prévue. Une seule radio sert à la fois. La radio se choisit dans l'en-tête (📻) ; le choix est enregistré dans `captures/radio.json`. Sans choix enregistré, le HackRF est pris s'il est branché, sinon le bladeRF. On ne peut pas changer de radio pendant le Live, un balayage, une recherche ou la veille.
 
 | | HackRF One | bladeRF 2.0 micro |
 |---|---|---|
@@ -357,7 +357,7 @@ La clé reste sur la machine locale : elle n'est ni transmise à l'assistant Cla
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # une seule fois
-.venv/bin/python -m pytest                      # 232 tests, environ 3 min, sans radio
+.venv/bin/python -m pytest                      # 233 tests, environ 3 min, sans radio
 .venv/bin/python -m hackrf_lab.reference enregistrer   # facultatif : captures réelles de référence (HackRF requis)
 ```
 

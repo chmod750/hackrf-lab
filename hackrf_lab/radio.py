@@ -121,7 +121,8 @@ def gain_text(kind, p):
 # ------------------------------------------------------------------ radio choisie
 class Selector:
     """Radio utilisée par le labo. Choix enregistré dans captures/radio.json (local, hors dépôt).
-    Sans choix enregistré : le bladeRF s'il est branché, sinon le HackRF."""
+    Sans choix enregistré : le HackRF (radio principale du labo) s'il est branché, sinon le bladeRF s'il l'est,
+    sinon le HackRF."""
 
     def __init__(self, path: Path | None = None):
         self.path = Path(path) if path else None
@@ -143,7 +144,7 @@ class Selector:
             t, k = self._auto
             if k and time.time() - t < 5:
                 return k
-        k = "bladerf" if bladerf_dev.devices() else "hackrf"
+        k = "bladerf" if not hackrf_dev.devices() and bladerf_dev.devices() else "hackrf"
         with self._lock:
             self._auto = (time.time(), k)
         return k
