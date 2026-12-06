@@ -617,7 +617,7 @@ class CellSurvey:
         return self.thread is not None and self.thread.is_alive()
 
     def start(self, bands, lna=24, vga=20, amp=False, seconds=0.25, nr=True, store=None, keep=False, note="",
-              antenna="", rf_filter="", si=True, targeted=True, gsm_decode=True, gain=30):
+              antenna="", rf_filter="", si=True, targeted=True, gsm_decode=True, gain=40):
         if self.running:
             raise RuntimeError("une recherche est déjà en cours")
         self.stop_flag.clear()
@@ -646,7 +646,7 @@ class CellSurvey:
                       n_cells=len(self.state["cells"]))
 
     def _run(self, bands, lna, vga, amp, seconds, nr, store, keep, note, antenna="", rf_filter="", si=True,
-             targeted=True, gsm_decode=True, kind="hackrf", gain_db=30):
+             targeted=True, gsm_decode=True, kind="hackrf", gain_db=40):
         t0 = self._t0 = time.time()
         sel = [b for b in lte_rrc.DL_RANGES if b[2] in bands]
         lte_bands = [b for b in sel if b[2] != "n78"]

@@ -1772,7 +1772,10 @@ window.I18N_EN = {
   "UHF (TETRA, 433 MHz, PMR446, bipeurs, TNT) : plage de l'ANT500 et du dipôle (brins rentrés à 16,5 cm : accordé vers 430–450 MHz) ; sur les émetteurs ambiants, les trois antennes à ±2 dB (06/12).": "UHF (TETRA, 433 MHz, PMR446, pagers, DTT): range of the ANT500 and the dipole (elements retracted to 16.5 cm: tuned around 430–450 MHz); on ambient transmitters, all three antennas within ±2 dB (06/12).",
   "VHF (aviation 118–137 MHz, satellites 137 MHz, 2 m, DAB+) : l'ANT500 dépliée gagne 2 à 10 dB sur le dipôle et l'antenne 2,4 GHz (06/12 ; 11 à 17 dB face à la 2,4 GHz le 21/11). Avec elle, le filtre FM ajoute 3 à 4 dB en aviation et en DAB+ : moins de FM pour saturer le HackRF.": "VHF (aviation 118–137 MHz, satellites 137 MHz, 2 m, DAB+): the extended ANT500 gains 2 to 10 dB over the dipole and the 2.4 GHz antenna (06/12; 11 to 17 dB over the 2.4 GHz on 21/11). With it, the FM filter adds 3 to 4 dB in aviation and DAB+: less FM to saturate the HackRF.",
   "a coûté des cellules ici, avec chaque antenne (mesuré le 06/12) : retire-le.": "cost cells here, with every antenna (measured on 06/12): remove it.",
-  "dipôle": "dipole"
+  "dipôle": "dipole",
+  "(plus aucune donnée)": "(no more data)",
+  "bladeRF débranché ou bloqué{}": "bladeRF unplugged or stuck{}",
+  "⚠️ Réception arrêtée :": "⚠️ Reception stopped:"
  },
  "same": [
   "(GNSS)",

@@ -8,6 +8,7 @@ le fichier .cs16 écrit tel quel se relit comme n'importe quel cs16.
 import ctypes
 import ctypes.util
 import threading
+import time
 
 import numpy as np
 
@@ -26,7 +27,7 @@ GAIN_MGC = 1             # BLADERF_GAIN_MGC (gain manuel)
 # 12 dB vers ±0,43 × l'échantillonnage (mise en forme du bruit du convertisseur) ; DEC2 : bruit plat jusqu'aux
 # bords, 2 à 3 dB plus haut au centre. Le Live et les captures gardent DEC1, le balayage prend DEC2.
 RXFIR_DEC1, RXFIR_DEC2 = 2, 3
-ERR_TIMEOUT = -6
+ERR_IO, ERR_TIMEOUT, ERR_NODEV = -5, -6, -7
 
 FREQ_MIN, FREQ_MAX = 70e6, 6e9      # plage acceptée par libbladeRF pour le bladeRF 2.0 (accord refusé sous 70 MHz)
 SR_MIN, SR_MAX = 520834, 61.44e6    # au-delà de 40 Méch/s en 16 bits, l'USB 3 sature : on s'en tient à 40
@@ -135,6 +136,9 @@ class BladeRF:
     def __init__(self):
         self.dev = ctypes.c_void_p()
         self.on_data = None  # fonction(bytes) : int16 I,Q entrelacés, pleine échelle ±32768
+        self.on_error = None  # fonction(message) : radio perdue pendant la réception (le flux s'est arrêté)
+        self.on_lost = None   # fonction(nombre de blocs) : échantillons jetés par libbladeRF, faute d'être lus à temps
+        self.lost = 0
         self.streaming = False
         self.sr = 2e6
         self.gain = None
@@ -236,23 +240,63 @@ class BladeRF:
         with self._cfg_lock:
             r = lib().bladerf_sync_rx(self.dev, buf.ctypes.data, n, None, 3500)
         if r != 0:
-            raise BladeRFError(f"Lecture : {lib().bladerf_strerror(r).decode(errors='replace')} ({r})")
+            e = BladeRFError(f"Lecture : {lib().bladerf_strerror(r).decode(errors='replace')} ({r})")
+            e.code = r
+            raise e
         np.left_shift(buf, 4, out=buf)  # 12 bits → pleine échelle 16 bits
+
+    # Pertes : libbladeRF jette sans rien dire les tampons que l'application n'a pas lus à temps, et l'horodatage
+    # matériel (format SC16_Q11_META) reste à 0 avec ce FPGA. On compare donc les échantillons reçus au temps
+    # écoulé : la radio en produit exactement sr par seconde ; un retard qui dépasse ce que les tampons USB peuvent
+    # contenir (plus une marge pour la gigue de l'ordinateur) est une perte.
+    LOSS_MARGIN_S = 0.05
+    FATAL_TIMEOUTS = 2          # délais d'attente de suite (3,5 s chacun) avant de déclarer la radio perdue
 
     def start_rx(self):
         self._sync_start(self.BLOCK)
         self._stop.clear()
         self.streaming = True
+        self.lost = 0           # échantillons perdus (estimation)
 
         def loop():
             buf = np.empty(2 * self.BLOCK, np.int16)
+            t0, got, timeouts = None, 0, 0
+            slack = 16 * self.BLOCK            # tampons de _sync_start
             while not self._stop.is_set():
                 try:
                     self._read(buf, self.BLOCK)
-                except BladeRFError:
+                    timeouts = 0
+                except BladeRFError as e:
                     if self._stop.is_set():
                         break
+                    if e.code == ERR_TIMEOUT:
+                        timeouts += 1
+                    if e.code != ERR_TIMEOUT or timeouts >= self.FATAL_TIMEOUTS:
+                        self.streaming = False
+                        msg = "bladeRF débranché ou bloqué" + (f" ({e})" if e.code != ERR_TIMEOUT else
+                                                               " (plus aucune donnée)")
+                        if self.on_error:
+                            try:
+                                self.on_error(msg)
+                            except Exception:
+                                pass
+                        break
                     continue
+                now = time.monotonic()
+                if t0 is None:          # référence après le premier bloc (démarrage du flux)
+                    t0, got = now, 0
+                else:
+                    got += self.BLOCK
+                    late = self.sr * (now - t0) - got - slack - self.sr * self.LOSS_MARGIN_S
+                    if late > self.BLOCK:       # perte : on recale la référence pour ne la compter qu'une fois
+                        n = int(late // self.BLOCK) * self.BLOCK
+                        self.lost += n
+                        got += n
+                        if self.on_lost:
+                            try:
+                                self.on_lost(n // self.BLOCK)
+                            except Exception:
+                                pass
                 if self.on_data:
                     try:
                         self.on_data(buf.tobytes())

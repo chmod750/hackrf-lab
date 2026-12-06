@@ -149,3 +149,69 @@ def test_recherche_bladerf_ajuste_le_gain_et_garde_du_cs16(tmp_path):
     s._keep(store, raw, 800e6, dict(gain=12), False, ("", "", "B20", "B20"))
     m = store.list()[0]
     assert (m["format"], m["radio"], m["gain"], m["samples"]) == ("cs16", "bladerf", 12, len(raw) // 2)
+
+
+class _LibFlux:
+    """libbladeRF simulée pour la boucle de réception : `script` donne le code de retour de chaque lecture."""
+
+    def __init__(self, script):
+        self.script = list(script)
+
+    def bladerf_sync_rx(self, dev, buf, n, meta, timeout):
+        return self.script.pop(0) if self.script else 0
+
+    def bladerf_strerror(self, r):
+        return b"erreur simulee"
+
+    def __getattr__(self, name):
+        return lambda *a: 0
+
+
+def _flux(monkeypatch, script, sr=1e6):
+    from hackrf_lab import bladerf_dev as bd
+    fake = _LibFlux(script)
+    monkeypatch.setattr(bd, "lib", lambda: fake)
+    d = bd.BladeRF()
+    d.BLOCK = 1024
+    d.sr = sr
+    return d
+
+
+def test_flux_bladerf_debranche_signale_et_arrete(monkeypatch):
+    import threading
+    from hackrf_lab import bladerf_dev as bd
+    d = _flux(monkeypatch, [0, 0, bd.ERR_NODEV])
+    done, msgs = threading.Event(), []
+    d.on_error = lambda m: (msgs.append(m), done.set())
+    d.start_rx()
+    assert done.wait(2) and "débranché" in msgs[0]
+    d._thread.join(2)
+    assert not d.streaming and not d._thread.is_alive()
+    # un seul délai d'attente : on continue ; deux de suite : radio perdue
+    d = _flux(monkeypatch, [bd.ERR_TIMEOUT, 0, bd.ERR_TIMEOUT, bd.ERR_TIMEOUT])
+    done, msgs = threading.Event(), []
+    d.on_error = lambda m: (msgs.append(m), done.set())
+    d.start_rx()
+    assert done.wait(2) and "plus aucune donnée" in msgs[0]
+
+
+def test_flux_bladerf_pertes_comptees(monkeypatch):
+    import threading, time
+    d = _flux(monkeypatch, [], sr=1e6)       # 1024 échantillons ≈ 1 ms : la lecture simulée va bien plus vite
+    lost, blocks = threading.Event(), []
+    calls = [0]
+
+    def on_data(b):
+        calls[0] += 1
+        if calls[0] == 50:
+            time.sleep(0.2)             # ≈ 200 blocs pendant ce temps, dont 16 + 49 couverts par la marge
+        if calls[0] > 60:
+            d._stop.set()
+
+    d.on_data = on_data
+    d.on_lost = lambda n: (blocks.append(n), lost.set())
+    d._read = lambda buf, n: time.sleep(0.0005)  # plus vite que la radio : aucune perte hors du blocage
+    d.start_rx()
+    d._thread.join(3)
+    # lecture simulée trop rapide pour la radio : le retard n'apparaît qu'avec le blocage
+    assert blocks and sum(blocks) == d.lost // d.BLOCK and 50 < sum(blocks) < 200

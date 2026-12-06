@@ -110,6 +110,9 @@ class RxEngine:
             try:
                 self._configure_all()
                 self.dev.on_data = self._on_data
+                self.dev.on_error = self._on_device_error
+                self.dev.on_lost = self._on_device_lost
+                self.error = None
                 self.running = True
                 self.drops = 0
                 self.worker = threading.Thread(target=self._work, daemon=True)
@@ -254,6 +257,25 @@ class RxEngine:
         return meta
 
     # ------------------------------------------------------------ flux de données
+    def _on_device_error(self, msg):
+        """La radio s'est arrêtée d'elle-même (débranchée, bloquée) : on arrête la réception et on prévient."""
+        self.error = msg
+        self.hub.json(type="rx_error", error=msg)
+
+        def stop():
+            self.stop_record(reason=msg)
+            self.stop()
+            self.error = msg
+            self.hub.json(type="status", **self.status())
+        threading.Thread(target=stop, daemon=True).start()
+
+    def _on_device_lost(self, blocks):
+        """Échantillons jetés par le pilote de la radio (l'ordinateur n'a pas suivi) : comptés comme blocs perdus."""
+        self.drops += blocks
+        rec = self.rec
+        if rec is not None:
+            rec["drops"] += blocks
+
     def _on_data(self, data):
         # thread libusb : on écrit le fichier ici pour ne rien perdre
         if self.settle_until and time.time() < self.settle_until:

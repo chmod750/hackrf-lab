@@ -92,6 +92,7 @@ const Live = {
     $("#mk-btn").onclick = () => this.addMarker();
     $("#mk-label").addEventListener("keydown", (e) => { if (e.key === "Enter") this.addMarker(); });
     WS.on("marker", (m) => toast(`📍 ${m.marker.label} à ${m.marker.t.toFixed(2)} s`));
+    WS.on("rx_error", (m) => toast("⚠️ Réception arrêtée : " + m.error, true));
 
     // clic : choisir le signal à écouter ; double-clic : recentrer
     this.spec.cv.addEventListener("click", (e) => this.clickTune(this.spec, e));

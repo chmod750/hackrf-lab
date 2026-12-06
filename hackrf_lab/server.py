@@ -437,7 +437,7 @@ class CellsParams(BaseModel):
     lna: int = 24
     vga: int = 20
     amp: bool = False
-    gain: int = 30
+    gain: int = 40
     seconds: float = 0.25
     keep: bool = False
     note: str = ""
