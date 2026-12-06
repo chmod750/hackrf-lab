@@ -124,6 +124,14 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 - **Sweep**: choose a range (up to 1–6000 MHz) and a resolution, then **▶ Sweep**. The swept spectrum keeps the maximum in yellow (max-hold); the waterfall and the peak list fill up. Clicking a frequency sends it to the Live tab.
 - **Survey**: choose a range, a number of passes and a note ("night", "ANT500"), then **📋 Run survey**. The result is a per-band table showing the **peak** (dBFS), the **margin** above noise, the **occupied** share of the band and its **activity** (share of passes in which it transmits). Surveys are saved; the **Compare with** list compares two of them (day / night, antenna A / B), and **🗑 Delete this survey** removes the one shown (after confirmation). Sweep artifacts (a peak at the edge of a 20 MHz step, at a recurring position) are discarded.
 
+- **Exploring a band**: in the survey table, clicking a band (or **🔍 Explore**) sweeps it alone, finely (2.5 to 100 kHz bins) and for longer (15 s to 2 min), to narrow things down to one transmitter:
+  1. a **band waterfall** (time flows downwards) shows who transmits when;
+  2. the **transmitter** table gives, for each one, the frequency, the width, the margin above noise, an **activity over time** strip, the **pattern** (permanent, regular bursts every N s, irregular bursts, a single emission) and a **likely type** inferred from frequency and width (PMR446 channel, FM station, aviation channel, 868 MHz sensor, LoRa, X3D, Wi-Fi…). The two frequencies of an FSK signal, which transmit at the same moments, count as one transmitter;
+  3. **🎧 Listen** opens Live tuned to the transmitter (suitable width, WFM, NFM or AM demodulation depending on the type, radio's centre spike kept away);
+  4. **⏺ Capture and analyse** records the transmitter (2 s if permanent, otherwise long enough to see at least two bursts, 20 s at most), locates its bursts in the capture and opens it in the Captures tab with the strongest one selected and the automatic analysis running. For a known profile (X3D), **frame comparison** separates devices sharing the frequency: that is the single-device level.
+
+  Pattern and activity come from the sweep, in 0.1 s slots: a shorter emission counts as one slot. A weak transmitter (less than 14 dB above noise) has an uncertain pattern, flagged as such. Several devices on the same frequency show only once in the table: they are separated at analysis time, by their frames.
+
 ![Survey from 1 to 6000 MHz compared with another (difference column)](docs/img/inventaire.webp)
 
 ### Cell towers: identifying nearby 2G, 4G and 5G towers
@@ -392,6 +400,7 @@ hackrf_lab/
   lora_watch.py   long-running LoRa watcher (command line): saves only the LoRa bursts
   zigbee_sec.py   Zigbee network-layer decryption (AES-128-CCM*), APS / ZDO / ZCL decoding
   inventory.py    survey (multi-pass sweep, bands, transmitters, artifacts, comparison)
+  explore.py      band exploration (fine, long sweep, separate transmitters, pattern, likely type, bursts)
   lte.py          LTE receiver: cell search (PSS/SSS), MIB (PBCH), PCFICH, PDCCH (DCI 1A/1C), PDSCH,
                   convolutional code + Viterbi, turbo code (max-log-MAP), rate matching, SFBC diversity, load (occupied RBs)
   lte_rrc.py      bands, operators, MIB and SIB1 message parsing (ASN.1 UPER), other SIB content (pycrate)
@@ -432,6 +441,7 @@ captures/         captures (not versioned except the demos); captures/inventorie
 | POST | `/api/rx/autogain` | start automatic gain (3 to 30 s) |
 | POST | `/api/sweep/start`, `/api/sweep/stop` | continuous hackrf_sweep |
 | POST / GET / DELETE | `/api/inventory`, `/api/inventory/{id}` | run, list, read (`?compare_to=`), delete a survey |
+| POST | `/api/explore`, `/api/explore/stop`, `/api/explore/capture` | explore a band (transmitters, pattern, type), stop it, capture a transmitter (bursts located) |
 | POST | `/api/cells/start`, `/api/cells/stop` | start (`bands`, gains, duration, `keep`, `note`) / stop a cell-tower search (progress over WebSocket) |
 | GET / DELETE | `/api/cells`, `/api/cells/{id}` | list, read (with per-operator summary, `?compare_to=` to compare two searches), delete a search |
 | GET / POST | `/api/calibration` | HackRF clock error measured on cell towers; enable / disable the correction (`apply`) |

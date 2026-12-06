@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import analysis, calib, cells, inventory, packets, radio as radio_mod, veille as veille_mod, vigie
+from . import analysis, calib, cells, explore, inventory, packets, radio as radio_mod, veille as veille_mod, vigie
 from .captures import EXT_FORMAT, FORMATS, CaptureStore, parse_mayhem_txt
 from .assistant import Assistant
 from .engines import Hub, RxEngine, SweepEngine
@@ -77,7 +77,7 @@ def _err(e):
 
 # ------------------------------------------------------------------ matériel
 def _radio_busy():
-    return rx.running or sweep.running or cellsurvey.running
+    return rx.running or sweep.running or cellsurvey.running or EXPLORE["running"]
 
 
 @app.get("/api/radio")
@@ -429,6 +429,109 @@ async def inventory_delete(iid: str):
     _inv(iid)
     (INV_DIR / f"{iid}.json").unlink()
     return {}
+
+
+# ------------------------------------------------------------------ exploration d'une bande
+EXPLORE = dict(running=False, stop=threading.Event())
+
+
+class ExploreParams(BaseModel):
+    f0: float
+    f1: float
+    seconds: float = 30
+    lna: int = 24
+    vga: int = 20
+    amp: bool = False
+    gain: int = 30
+    name: str = ""
+
+
+@app.post("/api/explore")
+async def explore_run(p: ExploreParams):
+    prof = RADIO.profile()
+    lo = max(p.f0, prof["freq_min"] / 1e6)
+    if not (lo < p.f1 <= prof["freq_max"] / 1e6) or not (5 <= p.seconds <= 120):
+        _err(f"Bande hors de portée du {prof['label']}" if p.f1 <= prof["freq_min"] / 1e6 else "Paramètres invalides")
+    if EXPLORE["running"]:
+        _err("Exploration déjà en cours")
+    _free_for_rx()
+    await run_in_threadpool(rx.stop)
+    await run_in_threadpool(sweep.stop)
+    await asyncio.sleep(0.3)
+    EXPLORE.update(running=True, stop=threading.Event())
+    try:
+        return await run_in_threadpool(explore.run, lo, p.f1, p.seconds, RADIO.get(), p.lna, p.vga, p.amp, p.gain,
+                                       EXPLORE["stop"], p.name)
+    except Exception as e:
+        _err(e)
+    finally:
+        EXPLORE["running"] = False
+
+
+@app.post("/api/explore/stop")
+async def explore_stop():
+    EXPLORE["stop"].set()
+    return {}
+
+
+class ExploreCaptureParams(BaseModel):
+    f_hz: float
+    width_hz: float
+    behaviour: dict = {}
+    lna: int = 24
+    vga: int = 20
+    amp: bool = False
+    gain: int = 30
+    name: str = ""
+    notes: str = ""
+    antenna: str = ""
+    rf_filter: str = ""
+
+
+def _explore_capture(p: ExploreCaptureParams):
+    import time as _t
+    cs = explore.capture_setup(p.f_hz, p.width_hz, p.behaviour)
+    rx.stop()
+    sweep.stop()
+    rx.start(freq=p.f_hz - cs["offset"], sr=cs["sr"], lna=p.lna, vga=p.vga, amp=p.amp, gain=p.gain,
+             demod=None, demod_offset=0.0, squelch=None, bias=False)
+    try:
+        _t.sleep(0.3)
+        meta = rx.start_record(name=p.name or f"Émetteur {p.f_hz / 1e6:.4f} MHz", seconds=cs["seconds"],
+                               antenna=p.antenna, rf_filter=p.rf_filter)
+        t_end = _t.time() + cs["seconds"] + 10
+        while _t.time() < t_end:
+            try:
+                m = STORE.get(meta["id"])
+            except KeyError:          # enregistrement vide, supprimé
+                raise RuntimeError("aucune donnée reçue")
+            if m.get("complete"):
+                break
+            _t.sleep(0.1)
+        else:
+            raise RuntimeError("enregistrement non terminé")
+    finally:
+        rx.stop()
+        hub.json(type="status", **rx.status())     # l'interface voit la réception arrêtée
+    if p.notes:
+        m["notes"] = p.notes[:2000]
+        STORE.save(m)
+    bursts = explore.find_bursts(STORE, m, cs["offset"], p.width_hz)
+    return dict(meta=m, setup=cs, bursts=[dict(t0=a, t1=b, level_db=l) for a, b, l in bursts])
+
+
+@app.post("/api/explore/capture")
+async def explore_capture(p: ExploreCaptureParams):
+    prof = RADIO.profile()
+    if not (prof["freq_min"] <= p.f_hz <= prof["freq_max"]) or not (0 < p.width_hz < 60e6):
+        _err("Paramètres invalides")
+    if EXPLORE["running"]:
+        _err("Exploration en cours : attends la fin ou arrête-la.")
+    _free_for_rx()
+    try:
+        return await run_in_threadpool(_explore_capture, p)
+    except Exception as e:
+        _err(e)
 
 
 # ------------------------------------------------------------------ antennes relais (4G)

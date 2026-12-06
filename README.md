@@ -124,6 +124,14 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 - **Balayage** : choisir une plage (jusqu'à 1–6000 MHz) et une résolution, puis **▶ Balayer**. Le spectre balayé conserve le maximum en jaune (max-hold) ; la cascade et la liste des pics se remplissent. Un clic sur une fréquence la transmet à l'onglet Live.
 - **Inventaire** : choisir une plage, un nombre de passes et une note (« nuit », « ANT500 »), puis **📋 Lancer l'inventaire**. Le résultat est un tableau par bande indiquant la **crête** (dBFS), la **marge** au-dessus du bruit, la part **occupée** de la bande et son **activité** (part des passes où elle émet). Les inventaires sont conservés ; la liste **Comparer avec** permet d'en comparer deux (jour / nuit, antenne A / B), et **🗑 Supprimer cet inventaire** efface celui qui est affiché (après confirmation). Les artefacts du balayage (pic au bord d'un pas de 20 MHz, à une position récurrente) sont écartés.
 
+- **Exploration d'une bande** : dans le tableau de l'inventaire, un clic sur une bande (ou **🔍 Explorer**) la balaie seule, finement (points de 2,5 à 100 kHz) et longtemps (15 s à 2 min), pour descendre jusqu'à un émetteur :
+  1. une **cascade de la bande** (le temps s'écoule vers le bas) montre qui émet quand ;
+  2. le tableau des **émetteurs** donne pour chacun la fréquence, la largeur, la marge au-dessus du bruit, une bande d'**activité dans le temps**, le **rythme** (permanent, salves régulières toutes les N s, salves irrégulières, une seule émission) et un **type probable** déduit de la fréquence et de la largeur (canal PMR446, station FM, voie aviation, capteur 868 MHz, LoRa, X3D, Wi-Fi…). Les deux fréquences d'une FSK, qui émettent aux mêmes instants, ne comptent que pour un émetteur ;
+  3. **🎧 Écouter** ouvre le Live réglé sur l'émetteur (largeur adaptée, démodulation WFM, NFM ou AM selon le type, pic central de la radio écarté) ;
+  4. **⏺ Capturer et analyser** enregistre l'émetteur (2 s s'il est permanent, sinon le temps de voir au moins deux salves, 20 s au plus), repère ses salves dans la capture et l'ouvre dans l'onglet Captures, la plus forte sélectionnée, avec l'analyse automatique. Pour un profil connu (X3D), la **comparaison des trames** sépare les appareils qui partagent la fréquence : c'est le niveau d'un seul appareil.
+
+  Rythme et activité viennent du balayage, par tranches de 0,1 s : une émission plus courte compte pour une tranche. Un émetteur faible (moins de 14 dB au-dessus du bruit) a un rythme incertain, signalé comme tel. Plusieurs appareils sur la même fréquence n'apparaissent qu'une fois dans le tableau : ils se séparent à l'analyse, par leurs trames.
+
 ![Inventaire de 1 à 6000 MHz comparé à un autre (colonne Écart)](docs/img/inventaire.webp)
 
 ### Antennes relais : identification des antennes 2G, 4G et 5G environnantes
@@ -392,6 +400,7 @@ hackrf_lab/
   lora_watch.py   veilleur LoRa de longue durée (ligne de commande) : n'enregistre que les salves LoRa
   zigbee_sec.py   déchiffrement de la couche réseau Zigbee (AES-128-CCM*), décodage APS / ZDO / ZCL
   inventory.py    inventaire (balayage multi-passes, bandes, émetteurs, artefacts, comparaison)
+  explore.py      exploration d'une bande (balayage fin et long, émetteurs séparés, rythme, type probable, salves)
   lte.py          LTE en réception : recherche de cellules (PSS/SSS), MIB (PBCH), PCFICH, PDCCH (DCI 1A/1C), PDSCH,
                   code convolutif + Viterbi, turbo-code (max-log-MAP), adaptation de débit, diversité SFBC, charge (RB occupés)
   lte_rrc.py      bandes, opérateurs, lecture des messages MIB et SIB1 (ASN.1 UPER), contenu des autres SIB (pycrate)
@@ -432,6 +441,7 @@ captures/         captures (non versionnées sauf les démos) ; captures/invento
 | POST | `/api/rx/autogain` | lancer le gain automatique (3 à 30 s) |
 | POST | `/api/sweep/start`, `/api/sweep/stop` | balayage hackrf_sweep en continu |
 | POST / GET / DELETE | `/api/inventory`, `/api/inventory/{id}` | lancer, lister, lire (`?compare_to=`), supprimer un inventaire |
+| POST | `/api/explore`, `/api/explore/stop`, `/api/explore/capture` | explorer une bande (émetteurs, rythme, type), l'arrêter, capturer un émetteur (salves repérées) |
 | POST | `/api/cells/start`, `/api/cells/stop` | lancer (`bands`, gains, durée, `si`, `targeted`, `antenna`, `keep`, `note`) / arrêter une recherche d'antennes relais (progression par WebSocket) |
 | GET / DELETE | `/api/cells`, `/api/cells/{id}` | lister, lire (avec résumé par opérateur, porteuses annoncées, analyse de la vigie, `?compare_to=` pour comparer deux recherches), supprimer une recherche |
 | POST / GET | `/api/veille/start`, `/api/veille/stop`, `/api/veille/now`, `/api/veille` | veille : démarrer (`interval_min`, `bands`, `targeted`), arrêter, lancer un tour tout de suite, état et journal |

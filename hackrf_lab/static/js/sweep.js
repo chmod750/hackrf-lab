@@ -154,20 +154,23 @@ const Sweep = {
       <span class="pill">${d.params.f0}–${d.params.f1} MHz</span><span class="pill">${d.params.sweeps} passes en ${d.duration_s} s</span>
       <span class="pill">${d.params.radio === "bladerf" ? `bladeRF · gain ${d.params.gain} dB` : `LNA ${d.params.lna} / VGA ${d.params.vga}${d.params.amp ? " / ampli" : ""}`}</span><span class="pill">bruit ${d.noise_floor_db} dB</span>
       <span class="pill"><b>${d.active_bands}</b> bande(s) avec un signal à plus de 10 dB du bruit</span>`;
-    h += `<table style="margin-top:8px"><thead><tr><th>Bande</th><th>MHz</th><th>Crête</th><th>Marge</th><th>Occupée</th><th>Activité</th>${cmp ? "<th>Écart (marge / occupée)</th>" : ""}</tr></thead><tbody>`;
+    h += `<table style="margin-top:8px"><thead><tr><th>Bande</th><th>MHz</th><th>Crête</th><th>Marge</th><th>Occupée</th><th>Activité</th>${cmp ? "<th>Écart (marge / occupée)</th>" : ""}<th></th></tr></thead><tbody>`;
     for (const b of d.bands) {
       if (b.margin_db < 10 && !cmp) continue;
       const x = delta[b.f0 + ":" + b.f1];
-      h += `<tr><td>${esc(b.name)}</td><td class="num">${b.f0}–${b.f1}</td><td class="num">${b.peak_db}</td><td class="num">+${b.margin_db}</td>
-        <td class="num">${b.occupied_pct} %</td><td class="num">${b.activity_pct} %</td>${cmp ? `<td class="num">${x ? sgn(x.d_margin_db, " dB") + " / " + sgn(x.d_occupied_pct, " %") : ""}</td>` : ""}</tr>`;
+      h += `<tr class="inv-band" data-f0="${b.f0}" data-f1="${b.f1}" data-name="${esc(b.name)}" title="Explorer cette bande : qui émet, où et quand"><td>${esc(b.name)}</td><td class="num">${b.f0}–${b.f1}</td><td class="num">${b.peak_db}</td><td class="num">+${b.margin_db}</td>
+        <td class="num">${b.occupied_pct} %</td><td class="num">${b.activity_pct} %</td>${cmp ? `<td class="num">${x ? sgn(x.d_margin_db, " dB") + " / " + sgn(x.d_occupied_pct, " %") : ""}</td>` : ""}<td><button class="inv-exp">🔍 Explorer</button></td></tr>`;
     }
     h += "</tbody></table>";
     const real = d.carriers.filter((c) => !c.artefact), fake = d.carriers.filter((c) => c.artefact);
     h += `<p style="margin:10px 0 4px"><b>Émetteurs permanents</b> (médiane à plus de 15 dB du bruit) : ` +
       (real.map((c) => `<span class="tag" style="cursor:pointer" data-f="${c.f_mhz}">${c.f_mhz} MHz +${c.above_floor_db} dB</span>`).join(" ") || "aucun") + "</p>";
     if (fake.length) h += `<div class="hint">Écartés comme artefacts probables : ${fake.map((c) => `${c.f_mhz} MHz (${esc(c.artefact)})`).join(", ")}</div>`;
-    h += `<div class="hint">Clique sur un émetteur pour l'ouvrir dans l'onglet Live.</div>`;
+    h += `<div class="hint">Clique sur une bande pour l'explorer (émetteurs séparés, rythme, type probable, puis écoute ou capture), ou sur un émetteur permanent pour l'ouvrir dans l'onglet Live.</div>`;
     box.innerHTML = h; box.hidden = false;
+    const gains = d.params.radio === "bladerf" ? { gain: d.params.gain } : { lna: d.params.lna, vga: d.params.vga, amp: !!d.params.amp };
+    $$("tr.inv-band", box).forEach((tr) => (tr.onclick = () =>
+      Explore.start({ f0: +tr.dataset.f0, f1: +tr.dataset.f1, name: tr.dataset.name }, gains)));
     $$(".tag[data-f]", box).forEach((t) => (t.onclick = () => this.toLive(+t.dataset.f * 1e6)));
   },
   async toLive(f) {

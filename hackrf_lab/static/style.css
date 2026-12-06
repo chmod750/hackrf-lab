@@ -274,3 +274,13 @@ body:not(.radio-bladerf) .bladerf-only, body.radio-bladerf .hackrf-only { displa
 #lang-sel { width: auto; margin-left: 8px; padding: 2px 4px; font-size: 12px; }
 #lang-sel + #devpill { margin-left: 8px; }
 button.inline { width: auto; padding: 1px 6px; margin: 0; }
+
+/* Inventaire → exploration d'une bande */
+tr.inv-band { cursor: pointer; }
+tr.inv-band:hover td { background: rgba(255, 255, 255, 0.05); }
+.inv-exp { padding: 1px 8px; font-size: 12px; }
+.exp-table td { vertical-align: top; }
+.exp-table tr:hover td { background: rgba(255, 255, 255, 0.05); }
+.exp-table button { padding: 2px 8px; font-size: 12px; }
+.exp-strip { display: inline-flex; width: 180px; height: 12px; background: #111; border-radius: 2px; overflow: hidden; }
+.exp-strip i { flex: 1; background: #f5b942; }
