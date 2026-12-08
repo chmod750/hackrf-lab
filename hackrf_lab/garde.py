@@ -68,14 +68,17 @@ def passage(track, spread_db=3.0):
     swing = max(PASSAGE_SWING_DB, 2 * spread_db)
     where = f"Balise GSM {vigie._mhz(track['f_mhz'])} MHz (canal {track['arfcn']})"
     mins = f"{dur / 60:.0f}" if dur >= 60 else "moins d'une"
+    lo, hi = round(min(snr)), round(max(snr))
     if rise >= swing and fall >= swing:
         return vigie._finding("moyen", "gsm_passage",
                               f"{where} : apparue puis disparue en {mins} min, niveau monté de {rise:.0f} dB puis "
                               f"redescendu de {fall:.0f} dB (les balises connues varient de ±{spread_db:.0f} dB) : "
                               "émetteur qui s'est approché puis éloigné, comme une fausse station dans un véhicule.")
-    return vigie._finding("faible", "gsm_passage",
-                          f"{where} : apparue puis disparue en {mins} min (niveau de {min(snr):.0f} à "
-                          f"{max(snr):.0f} dB au-dessus du bruit) : balise de passage.")
+    if lo == hi:
+        return vigie._finding("faible", "gsm_passage", f"{where} : apparue puis disparue en {mins} min "
+                              f"(niveau de {lo} dB au-dessus du bruit) : balise de passage.")
+    return vigie._finding("faible", "gsm_passage", f"{where} : apparue puis disparue en {mins} min "
+                          f"(niveau de {lo} à {hi} dB au-dessus du bruit) : balise de passage.")
 
 
 def _iq(raw):

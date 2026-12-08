@@ -159,6 +159,7 @@ const Cells = {
       h += this.help() + "</details>";
     }
     $("#cl-out").innerHTML = h;
+    if (typeof Garde !== "undefined") Garde.flag();
     this.bind($("#cl-out"));
     const lte = $(".cl-lte", $("#cl-out"));
     if (lte) lte.ontoggle = () => (this.lteOpen = lte.open);
@@ -505,6 +506,7 @@ const Cells = {
       ${worst ? `<span class="tag lv-${worst}">${lvName[worst]}</span>` : '<span class="tag ok">rien d\'anormal</span>'}</h3>
       <p class="hint">Référence : ${ref.n_searches ? `${ref.n_searches} recherche(s) plus ancienne(s), du ${fmt(ref.first)} au ${fmt(ref.last)}, ${ref.n_cells} cellules` : "aucune recherche plus ancienne : seules les règles sans référence s'appliquent (PLMN de test, 2G annoncée…). Refais des recherches à des jours et heures différents."}
       · ${v.n_cells} cellule(s) confirmée(s) examinée(s).</p>`;
+    h += '<p id="cl-gd-flag"></p>';     // rempli par Garde.flag() : alerte récente de la garde 2G
     const pf = v.profile;
     if (pf) {
       const why = (pf.why || []).filter((w) => w.kind === pf.kind || pf.kind === "les_deux");
@@ -839,6 +841,17 @@ const Garde = {
     this.rows = d.journal;
     this.show(d.status);
     this.journal(d.journal);
+    this.flag();
+  },
+  // ligne de la carte Vigie : dernière alerte de la garde (moyen ou fort) des dernières 24 h
+  flag() {
+    const el = $("#cl-gd-flag");
+    if (!el) return;
+    const e = this.rows.find((r) => (r.verdict === "moyen" || r.verdict === "fort") && r.t > Date.now() / 1000 - 86400);
+    if (!e) { el.innerHTML = ""; return; }
+    const tm = new Date(e.t * 1000).toLocaleTimeString(I18N.locale, { hour: "2-digit", minute: "2-digit" });
+    el.innerHTML = `<a href="#" class="lv-${e.verdict}">${L(`📡 Garde 2G : alerte à ${tm}, balise ${frNum(e.f_mhz, 1)} MHz`)}</a> <span class="tag lv-${e.verdict}">${e.verdict}</span>${e.profile ? ` <span class="tag lv-${e.verdict}">${L(Cells.PROFILE[e.profile])}</span>` : ""} <span class="hint">${L("voir les événements")}</span>`;
+    el.querySelector("a").onclick = (ev) => { ev.preventDefault(); const s = $("#gd-sec"); s.hidden = false; s.open = true; s.scrollIntoView({ behavior: "smooth" }); };
   },
   show(st) {
     this.st = st;
@@ -849,11 +862,16 @@ const Garde = {
       ? `<b>en marche</b> · ${st.cycles} passage(s) · ${n} balise(s)${nw ? ` · <span class="lv-moyen">${nw} nouvelle(s)</span>` : ""} · ${cellsEsc(L(st.message || ""))}`
       : "arrêtée";
     $("#gd-sec").hidden = !st.running && !this.rows.length;
+    if (!Radio.mode) setPill(null);    // en-tête : « Garde 2G en cours » ou radio inactive
     $("#gd-sum").innerHTML = st.running ? ` : ${n} balise(s) vue(s), ${st.n_known} connue(s)` : (this.rows.length ? ` : ${this.rows.length} événement(s)` : "");
     this.beacons(st.beacons || []);
   },
   beacons(bs) {
-    if (!bs.length) { $("#gd-beacons").innerHTML = ""; return; }
+    if (!this.st || !this.st.running) {
+      $("#gd-beacons").innerHTML = '<p class="hint">Garde arrêtée : la démarrer depuis la carte 📡 Garde 2G du panneau de gauche. Les événements passés restent ci-dessous.</p>';
+      return;
+    }
+    if (!bs.length) { $("#gd-beacons").innerHTML = '<p class="hint">Aucune balise vue au dernier passage.</p>'; return; }
     const st = (b) => b.verdict && b.verdict !== "info" ? `<span class="tag lv-${b.verdict}">${b.verdict}</span>${b.profile ? ` <span class="hint">${L(Cells.PROFILE[b.profile])}</span>` : ""}`
       : b.new ? (b.read ? '<span class="hint">nouvelle, lue : rien d\'anormal</span>' : '<span class="lv-moyen">nouvelle</span>') : '<span class="hint">connue</span>';
     $("#gd-beacons").innerHTML = `<table><thead><tr><th>Fréquence</th><th>Canal</th><th title="Ton FCCH au-dessus du bruit">RSB</th><th>Opérateur</th><th>État</th></tr></thead><tbody>`
@@ -867,13 +885,17 @@ const Garde = {
     const li = (x) => `<li${rule(x)}><span class="lv-${x.level}">${x.level}</span> — ${cellsEsc(L(x.text))}${x.rule ? ' <span class="hint">ⓘ</span>' : ""}</li>`;
     const kind = { lecture: "🔎 Lecture détaillée", passage: "🚗 Passage terminé", erreur: "⚠️ Erreur" };
     const ul = (u, r) => u ? `<br><span class="hint">Voie montante : ${frNum(u.access_per_s, 1)} salve(s) d'accès/s${r ? `, contre ${frNum(r.access_per_s, 1)} sur la balise ${frNum(r.f_mhz, 1)} MHz` : ""}.</span>` : "";
+    // passage : seul son propre signe ; les autres sont ceux de la lecture détaillée, déjà affichés plus bas
+    const own = (e) => e.kind === "passage" ? (e.findings || []).filter((x) => x.code === "gsm_passage") : (e.findings || []);
     $("#gd-journal").innerHTML = rows.slice(0, 100).map((e) => {
       if (e.kind === "erreur") return `<div class="cl-vg-cell"><b>${tm(e.t)}</b> ${L(kind.erreur)} <span class="hint">${cellsEsc(L(e.reason || ""))}</span></div>`;
       const v = e.verdict && e.verdict !== "info" ? `<span class="tag lv-${e.verdict}">${e.verdict}</span>` : '<span class="tag ok">rien d\'anormal</span>';
       const pf = e.profile ? ` <span class="tag lv-${e.verdict}">${L(Cells.PROFILE[e.profile])}</span>` : "";
       const dur = e.kind === "passage" ? ` <span class="hint">(${L(`vue ${Math.max(1, Math.round((e.last - e.first) / 60))} min`)})</span>` : "";
+      const fs = own(e), more = (e.findings || []).length - fs.length;
+      const note = more ? `<br><span class="hint">${L(`Verdict d'ensemble, avec les ${more} signe(s) de la lecture détaillée.`)}</span>` : "";
       return `<div class="cl-vg-cell"><b>${tm(e.t)}</b> ${L(kind[e.kind] || e.kind)} · <b>${frNum(e.f_mhz, 1)} MHz</b> (canal ${e.arfcn})${e.operator ? " · " + cellsEsc(e.operator) : ""}${dur} ${v}${pf}
-        ${ul(e.ul, e.ul_ref)}${(e.findings || []).length ? `<ul>${e.findings.map(li).join("")}</ul>` : ""}</div>`;
+        ${ul(e.ul, e.ul_ref)}${note}${fs.length ? `<ul>${fs.map(li).join("")}</ul>` : ""}</div>`;
     }).join("");
   },
   alert(m) {

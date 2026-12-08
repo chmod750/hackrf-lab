@@ -337,7 +337,10 @@ function setPill(mode) {
   const p = $("#devpill");
   p.classList.toggle("on", !!mode);
   p.textContent = mode === "rx" ? "● Réception en cours" : mode === "sweep" ? "● Balayage en cours"
-    : mode === "cells" ? "● Recherche d'antennes relais" : `${Radio.label} inactif`;
+    : mode === "cells" ? "● Recherche d'antennes relais"
+    : typeof Garde !== "undefined" && Garde.st && Garde.st.running && !Garde.st.paused ? "● Garde 2G en cours"
+    : `${Radio.label} inactif`;
+  if (!mode && p.textContent.startsWith("●")) p.classList.add("on");
 }
 
 // ------------------------------------------------------------------ colonne de gauche redimensionnable

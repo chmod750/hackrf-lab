@@ -288,7 +288,7 @@
       <button id="cl-del" style="width:100%;margin-top:6px">🗑 Supprimer cette recherche</button>
     </fieldset>
     <fieldset>
-      <legend>🛡️ Veille</legend>
+      <legend>🛡️ Veille : recherche complète régulière</legend>
       <label>Une recherche toutes les</label>
       <select id="vl-int"><option value="5">5 min</option><option value="10" selected>10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 h</option></select>
       <label class="check"><input id="vl-tgt" type="checkbox"> Recherche ciblée à chaque tour (plus long)</label>
@@ -298,7 +298,7 @@
       <div class="hint">Relance la recherche (bandes cochées ci-dessus) et la juge avec la vigie ; alerte dès un signe moyen ou fort. Ne prend jamais la radio pendant le Live ou un balayage (le tour est reporté, ou interrompu si tu lances le Live). Chaque tour est enregistré (≈ 0,2 Mo).</div>
     </fieldset>
     <fieldset>
-      <legend>📡 Garde 2G</legend>
+      <legend>📡 Garde 2G : balises GSM en continu</legend>
       <label>Un passage toutes les</label>
       <select id="gd-int"><option value="10">10 s</option><option value="20" selected>20 s</option><option value="30">30 s</option><option value="60">1 min</option></select>
       <div class="row"><label class="check"><input id="gd-900" type="checkbox" checked> GSM 900</label><label class="check"><input id="gd-1800" type="checkbox" checked> GSM 1800</label></div>
@@ -306,7 +306,7 @@
       <button id="gd-start" class="primary" style="width:100%;margin-top:6px">▶ Démarrer la garde</button>
       <button id="gd-stop" style="width:100%;margin-top:6px" disabled>■ Arrêter</button>
       <div id="gd-status" class="hint" style="margin-top:6px">arrêtée</div>
-      <div class="hint">Surveille en continu les balises GSM (0,25 s par tranche de 20 MHz) pour repérer une fausse station de passage, comme un SMS blaster en voiture. Une balise nouvelle et forte est lue en détail puis jugée par la vigie. Cède la radio dès que tu lances autre chose, et pendant les tours de veille.</div>
+      <div class="hint">Repère en quelques dizaines de secondes une balise 2G qui apparaît, comme un SMS blaster en voiture que la veille manquerait entre deux tours. Une balise nouvelle et forte est lue en détail puis jugée par la vigie. Fais une recherche avant de la lancer : ses balises servent de référence. Cède la radio dès que tu lances autre chose, et pendant les tours de veille.</div>
     </fieldset>
   </aside>
   <div class="splitter" title="Glisser pour élargir ou réduire le menu · double-clic : largeur par défaut"><button class="side-toggle" title="Replier / déplier le menu">‹</button></div>

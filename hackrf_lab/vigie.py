@@ -208,6 +208,11 @@ RULES = {
 }
 
 
+def _sec(s):
+    """Durée en secondes, à la française (« 2,0 »)."""
+    return "?" if s is None else f"{s:.1f}".replace(".", ",")
+
+
 def _finding(level, code, text):
     out = dict(level=level, code=code, text=text)
     if code in RULES:
@@ -767,7 +772,7 @@ def gsm_cell_findings(carriers, only=None):
                  for o in cells_ if o is not g and (o["cell"].get("ccch") or {}).get("decoded", 0) >= 20]
         if cc.get("decoded", 0) >= 20 and cc.get("paging_ids", 0) == 0 and rates and max(rates) >= 1:
             out.append(_finding("moyen", "gsm_paging_absent",
-                                f"{where} ({op}) : aucun appel de recherche en {cc.get('seconds')} s, alors qu'une autre balise "
+                                f"{where} ({op}) : aucun appel de recherche en {_sec(cc.get('seconds'))} s, alors qu'une autre balise "
                                 f"en diffuse {max(rates):.0f} par seconde : pas de réseau derrière la station ?"))
         out += assignment_findings(g, cells_, where, op)
         out += gprs_findings(g, others, where, op)
