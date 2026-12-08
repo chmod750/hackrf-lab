@@ -182,15 +182,9 @@ def plan(lo_mhz, hi_mhz):
 
 def capture(path, fc, seconds, lna, vga, amp, timeout=30):
     n = int(FS * seconds)
-    cmd = ["hackrf_transfer", "-r", str(path), "-f", str(int(fc)), "-s", str(int(FS)), "-b", "20000000",
-           "-l", str(int(lna) // 8 * 8), "-g", str(int(vga) // 2 * 2), "-a", "1" if amp else "0",
-           "-n", str(n)]
+    cmd = radio_mod.hackrf_cmd(fc, FS, lna, vga, amp, out=path, n=n, bw=20e6)
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    raw = np.fromfile(path, np.int8) if Path(path).exists() else np.zeros(0, np.int8)
-    if len(raw) < 2 * n * 0.9:
-        err = (r.stderr or "").strip().splitlines()
-        raise RuntimeError("hackrf_transfer : " + (err[-1] if err else f"code {r.returncode}"))
-    return raw
+    return radio_mod.hackrf_read(path, n, r.stderr, r.returncode)
 
 
 # bladeRF : capture par lecture directe (appareil ouvert pour toute la recherche). Filtre de réception DEC2 :

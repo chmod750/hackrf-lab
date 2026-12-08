@@ -274,6 +274,14 @@ def _free_for_rx():
         _err("Recherche d'antennes relais en cours : attends la fin ou arrête-la.")
 
 
+async def _take_radio(free=True):
+    """Avant tout usage de la radio demandé par l'utilisateur : (free) interrompt le tour de veille et refuse
+    pendant une recherche, puis fait céder la garde 2G (capture en cours arrêtée, pause de quelques secondes)."""
+    if free:
+        _free_for_rx()
+    await run_in_threadpool(garde.yield_radio)
+
+
 class RxParams(BaseModel):
     freq: Optional[float] = None
     sr: Optional[float] = None
@@ -310,8 +318,7 @@ def _rxp(p: RxParams):
 @app.post("/api/rx/start")
 async def rx_start(p: RxParams):
     d = _rxp(p)
-    _free_for_rx()
-    await run_in_threadpool(garde.yield_radio)
+    await _take_radio()
     sweep.stop()
     try:
         await run_in_threadpool(rx.start, **d)
@@ -397,8 +404,7 @@ async def sweep_start(p: SweepParams):
         _err("Plage invalide")
     if not (2445 <= p.bin <= 5_000_000):
         _err("Résolution invalide (2445 Hz – 5 MHz)")
-    _free_for_rx()
-    await run_in_threadpool(garde.yield_radio)
+    await _take_radio()
     await run_in_threadpool(rx.stop)
     await asyncio.sleep(0.3)
     try:
@@ -434,8 +440,7 @@ class InventoryParams(BaseModel):
 async def inventory_run(p: InventoryParams):
     if not (0 <= p.f0 < p.f1 <= 7250) or not (1 <= p.sweeps <= 200):
         _err("Paramètres invalides")
-    _free_for_rx()
-    await run_in_threadpool(garde.yield_radio)
+    await _take_radio()
     await run_in_threadpool(rx.stop)
     await run_in_threadpool(sweep.stop)
     await asyncio.sleep(0.3)
@@ -503,8 +508,7 @@ async def explore_run(p: ExploreParams):
         _err(f"Bande hors de portée du {prof['label']}" if p.f1 <= prof["freq_min"] / 1e6 else "Paramètres invalides")
     if EXPLORE["running"]:
         _err("Exploration déjà en cours")
-    _free_for_rx()
-    await run_in_threadpool(garde.yield_radio)
+    await _take_radio()
     await run_in_threadpool(rx.stop)
     await run_in_threadpool(sweep.stop)
     await asyncio.sleep(0.3)
@@ -577,8 +581,7 @@ async def explore_capture(p: ExploreCaptureParams):
         _err("Paramètres invalides")
     if EXPLORE["running"]:
         _err("Exploration en cours : attends la fin ou arrête-la.")
-    _free_for_rx()
-    await run_in_threadpool(garde.yield_radio)
+    await _take_radio()
     try:
         return await run_in_threadpool(_explore_capture, p)
     except Exception as e:
@@ -611,7 +614,7 @@ async def cells_start(p: CellsParams):
         _err("Durée par capture : 0,1 à 1 s")
     await run_in_threadpool(rx.stop)
     await run_in_threadpool(sweep.stop)
-    await run_in_threadpool(garde.yield_radio)
+    await _take_radio(free=False)
     await asyncio.sleep(0.3)
     try:
         cellsurvey.start(p.bands, p.lna, p.vga, p.amp, p.seconds, store=STORE, keep=p.keep, note=p.note,

@@ -72,6 +72,28 @@ def levels(raw):
     return float(np.mean(a >= c) * 100), rms
 
 
+def hackrf_cmd(fc, sr, lna, vga, amp=False, out="-", n=None, bw=None):
+    """Commande hackrf_transfer de réception : fc et sr en Hz, gains arrondis aux pas du HackRF (LNA 8 dB,
+    VGA 2 dB) ; out : fichier, ou « - » pour un flux ; n : nombre d'échantillons (sans : sans fin) ;
+    bw : filtre de bande de base en Hz (sans : choix de hackrf_transfer)."""
+    cmd = ["hackrf_transfer", "-r", str(out), "-f", str(int(fc)), "-s", str(int(sr))]
+    if bw:
+        cmd += ["-b", str(int(bw))]
+    cmd += ["-l", str(int(lna) // 8 * 8), "-g", str(int(vga) // 2 * 2), "-a", "1" if amp else "0"]
+    if n:
+        cmd += ["-n", str(int(n))]
+    return cmd
+
+
+def hackrf_read(path, n, stderr, returncode):
+    """Échantillons 8 bits d'une capture hackrf_transfer, ou erreur claire si elle est incomplète."""
+    raw = np.fromfile(path, np.int8) if Path(path).exists() else np.zeros(0, np.int8)
+    if len(raw) < 2 * n * 0.9:
+        lines = (stderr or "").strip().splitlines()
+        raise RuntimeError("hackrf_transfer : " + (lines[-1] if lines else f"code {returncode}"))
+    return raw
+
+
 def devices():
     """Radios branchées : {kind: [numéros de série]} (sans les ouvrir)."""
     return {"hackrf": hackrf_dev.devices(), "bladerf": bladerf_dev.devices()}

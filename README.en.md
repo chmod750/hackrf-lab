@@ -422,7 +422,8 @@ hackrf_lab/
   hackrf_dev.py   direct access to libhackrf (ctypes): live settings changes without restarting
   bladerf_dev.py  direct access to libbladeRF (ctypes): synchronous stream, gain, receive filter, FPGA tuning
   bladerf_sweep.py bladeRF software sweep (20 MHz steps, rows in hackrf_sweep format)
-  radio.py        selected radio (HackRF or bladeRF): profiles, saved choice, 8/16-bit samples, auto gain
+  radio.py        selected radio (HackRF or bladeRF): profiles, saved choice, 8/16-bit samples, auto gain,
+                  shared hackrf_transfer command (search, 2G guard, LoRa watch)
   dsp.py          stateful signal-processing blocks (frequency shift, filters, decimation, demodulators)
   captures.py     capture storage (IQ file + .json), cs8/cu8/cs16/cf32 formats, cropping
   analysis.py     spectrogram, statistics, activity detection, Auto/OOK/FSK/Zigbee/ADS-B/LoRa analysis, WAV, export
@@ -444,7 +445,9 @@ hackrf_lab/
   lte_tx.py       synthetic LTE transmitter, for tests only (nothing is transmitted)
   cells.py        cell-tower search: 4G band by band (captures, gain, SIB1 and other SIBs, announced carriers and targeted search, aliases),
                   2G beacons, 5G pass (SSB, SIB1 to 5); cell clocks
-  vigie.py        indicators of a fake cell tower (reference = older searches), IMSI catcher / SMS blaster profile
+  vigie/          indicators of a fake cell tower (reference = older searches): commun.py (levels, rules,
+                  reference), lte.py, nr.py, gsm.py (signs per generation), profil.py (IMSI catcher / SMS blaster),
+                  analyse.py (a whole search)
   gsm.py          GSM (2G) beacons: FCCH detection
   gsm_rx.py       GSM beacons: GMSK, SCH (BSIC, frame), system information SI1–4, paging, frequency lists; uplink bursts
   gsm_tx.py       synthetic GSM transmitter, for tests only

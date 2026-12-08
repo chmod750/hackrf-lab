@@ -422,7 +422,8 @@ hackrf_lab/
   hackrf_dev.py   accès direct à libhackrf (ctypes) : réglages en direct sans redémarrer
   bladerf_dev.py  accès direct à libbladeRF (ctypes) : flux synchrone, gain, filtre de réception, accord FPGA
   bladerf_sweep.py balayage logiciel du bladeRF (pas de 20 MHz, lignes au format de hackrf_sweep)
-  radio.py        radio choisie (HackRF ou bladeRF) : profils, choix enregistré, échantillons 8/16 bits, gain auto
+  radio.py        radio choisie (HackRF ou bladeRF) : profils, choix enregistré, échantillons 8/16 bits, gain auto,
+                  commande hackrf_transfer commune (recherche, garde 2G, veille LoRa)
   dsp.py          briques de traitement du signal avec état (translation, filtres, décimation, démodulateurs)
   captures.py     stockage des captures (fichier IQ + .json), formats cs8/cu8/cs16/cf32, découpage
   analysis.py     spectrogramme, statistiques, détection d'activité, analyse Auto/OOK/FSK/Zigbee/ADS-B/LoRa, WAV, export
@@ -444,7 +445,9 @@ hackrf_lab/
   lte_tx.py       émetteur LTE synthétique, pour les tests seulement (rien n'est émis)
   cells.py        recherche des antennes relais : 4G par bande (captures, gain, SIB1 et autres SIB, porteuses annoncées et recherche ciblée, repliements),
                   balises 2G, passe 5G (SSB, SIB1 à 5) ; horloge des cellules
-  vigie.py        indices de fausse antenne relais (référence = recherches plus anciennes), profil IMSI catcher / SMS blaster
+  vigie/          indices de fausse antenne relais (référence = recherches plus anciennes) : commun.py (niveaux, règles,
+                  référence), lte.py, nr.py, gsm.py (signes par génération), profil.py (IMSI catcher / SMS blaster),
+                  analyse.py (une recherche entière)
   gsm.py          balises GSM (2G) : détection du FCCH
   gsm_rx.py       balises GSM : GMSK, SCH (BSIC, trame), messages système SI1–4, paging, listes de fréquences ; salves de la voie montante
   gsm_tx.py       émetteur GSM synthétique, pour les tests seulement

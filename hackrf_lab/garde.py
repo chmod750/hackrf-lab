@@ -29,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import cells as C, gsm, gsm_rx, vigie
+from . import cells as C, gsm, gsm_rx, radio as radio_mod, vigie
 
 SCAN_S = 0.25                 # par tranche de 20 MHz
 DEEP_SR = 2e6                 # lecture détaillée : 2 Méch/s, balise décalée de 400 kHz (loin de la raie centrale)
@@ -238,9 +238,7 @@ class Garde:
             dev.set_bb_filter(sr)
             return C.capture_bladerf(dev, fc, seconds, gain["gain"])
         n = int(sr * seconds)
-        cmd = ["hackrf_transfer", "-r", str(path), "-f", str(int(fc)), "-s", str(int(sr)),
-               "-b", str(int(min(sr * 0.875, 20e6))), "-l", str(gain["lna"] // 8 * 8),
-               "-g", str(gain["vga"] // 2 * 2), "-a", "0", "-n", str(n)]
+        cmd = radio_mod.hackrf_cmd(fc, sr, gain["lna"], gain["vga"], out=path, n=n, bw=min(sr * 0.875, 20e6))
         self._proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         try:
             _, err = self._proc.communicate(timeout=seconds + 15)
@@ -251,11 +249,7 @@ class Garde:
             rc, self._proc = self._proc.returncode, None
         if self.stop_flag.is_set() or time.time() < self._hold_until:
             raise InterruptedError
-        raw = np.fromfile(path, np.int8) if Path(path).exists() else np.zeros(0, np.int8)
-        if len(raw) < 2 * n * 0.9:
-            lines = (err or "").strip().splitlines()
-            raise RuntimeError("hackrf_transfer : " + (lines[-1] if lines else f"code {rc}"))
-        return raw
+        return radio_mod.hackrf_read(path, n, err, rc)
 
     def _narrow_gain(self, dev, path, fc):
         """Gain de la lecture détaillée (filtre étroit : les porteuses 4G fortes sont écartées, le gain peut

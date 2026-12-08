@@ -500,8 +500,7 @@ const Cells = {
     const worst = ["fort", "moyen", "faible"].find((l) => flagged.some((c) => c.verdict === l) || gWorst === l);
     const fmt = (t) => new Date(t * 1000).toLocaleDateString(I18N.locale, { day: "numeric", month: "short" });
     const ref = v.reference || {};
-    const rule = (x) => x.rule ? ` title="${cellsEsc(`${L("Règle")} ${x.code} v${x.rule.v} · ${L("d'après")} ${L(x.rule.src)} · ${L("fausses alertes connues")} : ${L(x.rule.fp)}`)}"` : "";
-    const li = (x) => `<li${rule(x)}><span class="lv-${x.level}">${x.level}</span> — ${cellsEsc(L(x.text))}${x.rule ? ' <span class="hint">ⓘ</span>' : ""}</li>`;
+    const rule = vigieRule, li = vigieLi;
     let h = `<div class="cl-vigie lvb-${worst || "ok"}"><h3>🛡️ Vigie <span class="hint">(fausses antennes relais : IMSI catcher, SMS blaster)</span>
       ${worst ? `<span class="tag lv-${worst}">${lvName[worst]}</span>` : '<span class="tag ok">rien d\'anormal</span>'}</h3>
       <p class="hint">Référence : ${ref.n_searches ? `${ref.n_searches} recherche(s) plus ancienne(s), du ${fmt(ref.first)} au ${fmt(ref.last)}, ${ref.n_cells} cellules` : "aucune recherche plus ancienne : seules les règles sans référence s'appliquent (PLMN de test, 2G annoncée…). Refais des recherches à des jours et heures différents."}
@@ -813,6 +812,14 @@ const LOAD_WEAK_DB = 6;   // sous ce RSB, la charge est un majorant (voisines su
 function cellsEsc(v) { return String(v ?? "").replace(/[<>&"]/g, ""); }
 
 // ------------------------------------------------------------------ garde 2G (balises GSM en continu)
+// un signe de la vigie : niveau coloré, texte, et règle au survol (ⓘ) — carte Vigie et journal de la garde
+function vigieRule(x) {
+  return x.rule ? ` title="${cellsEsc(`${L("Règle")} ${x.code} v${x.rule.v} · ${L("d'après")} ${L(x.rule.src)} · ${L("fausses alertes connues")} : ${L(x.rule.fp)}`)}"` : "";
+}
+function vigieLi(x) {
+  return `<li${vigieRule(x)}><span class="lv-${x.level}">${x.level}</span> — ${cellsEsc(L(x.text))}${x.rule ? ' <span class="hint">ⓘ</span>' : ""}</li>`;
+}
+
 const Garde = {
   st: null, rows: [],
   init() {
@@ -881,8 +888,7 @@ const Garde = {
   journal(rows) {
     if (!rows.length) { $("#gd-journal").innerHTML = '<p class="hint">Aucun événement : la garde note les balises nouvelles lues en détail, leur passage et les erreurs.</p>'; return; }
     const tm = (t) => new Date(t * 1000).toLocaleString(I18N.locale, { dateStyle: "short", timeStyle: "medium" });
-    const rule = (x) => x.rule ? ` title="${cellsEsc(`${L("Règle")} ${x.code} v${x.rule.v} · ${L("d'après")} ${L(x.rule.src)} · ${L("fausses alertes connues")} : ${L(x.rule.fp)}`)}"` : "";
-    const li = (x) => `<li${rule(x)}><span class="lv-${x.level}">${x.level}</span> — ${cellsEsc(L(x.text))}${x.rule ? ' <span class="hint">ⓘ</span>' : ""}</li>`;
+    const rule = vigieRule, li = vigieLi;
     const kind = { lecture: "🔎 Lecture détaillée", passage: "🚗 Passage terminé", erreur: "⚠️ Erreur" };
     const ul = (u, r) => u ? `<br><span class="hint">Voie montante : ${frNum(u.access_per_s, 1)} salve(s) d'accès/s${r ? `, contre ${frNum(r.access_per_s, 1)} sur la balise ${frNum(r.f_mhz, 1)} MHz` : ""}.</span>` : "";
     // passage : seul son propre signe ; les autres sont ceux de la lecture détaillée, déjà affichés plus bas

@@ -53,8 +53,7 @@ class Watch:
 
     # ---- acquisition ---------------------------------------------------------
     def _hackrf_chunks(self, nbytes):
-        cmd = ["hackrf_transfer", "-r", "-", "-f", str(int(self.fc)), "-s", str(int(self.sr)),
-               "-l", str(self.lna), "-g", str(self.vga), "-a", "1" if self.amp else "0"]
+        cmd = radio_mod.hackrf_cmd(self.fc, self.sr, self.lna, self.vga, self.amp)
         log("lancement :", " ".join(cmd))
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
         buf = b""
