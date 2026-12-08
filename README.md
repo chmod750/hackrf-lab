@@ -17,7 +17,7 @@ HackRF Lab est un laboratoire web local destiné à l'apprentissage et à l'anal
   - [Antennes relais : identification des antennes 2G, 4G et 5G environnantes](#antennes-relais--identification-des-antennes-2g-4g-et-5g-environnantes)
   - [Captures et analyse : étude d'un enregistrement](#captures-et-analyse--étude-dun-enregistrement)
   - [Apprendre](#apprendre)
-- [IMSI catchers : ce qui est détecté, ce qui ne l'est pas](#imsi-catchers--ce-qui-est-détecté-ce-qui-ne-lest-pas)
+- [Fausses antennes (IMSI catcher, SMS blaster) : ce qui est détecté, ce qui ne l'est pas](#fausses-antennes-imsi-catcher-sms-blaster--ce-qui-est-détecté-ce-qui-ne-lest-pas)
   - [Scénarios détectés](#scénarios-détectés)
   - [Scénarios non détectés ou mal détectés](#scénarios-non-détectés-ou-mal-détectés)
   - [Méthodes de mesure](#méthodes-de-mesure)
@@ -182,7 +182,7 @@ Si le SIB1 reste illisible, l'opérateur est déduit du bloc de fréquences que 
 
 ![Comparaison de deux recherches, bande par bande](docs/img/cells-compare.webp)
 
-**Vigie.** La **vigie** (🛡️, en tête des résultats) examine chaque recherche afin de relever les indices de fausse antenne relais (« IMSI catcher ») ; chaque indice est expliqué et classé fort, moyen, faible ou informatif (deux indices moyens équivalent à un indice fort). Dans le tableau, 🛡️ signale les cellules concernées, 👯 un PCI en double et 👻 un fantôme du récepteur (artefact de la radio, écarté). Certains contrôles s'appuient sur les recherches précédentes, d'autres non ; le détail figure dans la section [IMSI catchers : ce qui est détecté, ce qui ne l'est pas](#imsi-catchers--ce-qui-est-détecté-ce-qui-ne-lest-pas).
+**Vigie.** La **vigie** (🛡️, en tête des résultats) examine chaque recherche afin de relever les indices de fausse antenne relais ; chaque indice est expliqué et classé fort, moyen, faible ou informatif (deux indices moyens équivalent à un indice fort). Quand les indices sont moyens ou forts, elle indique un **profil probable** : **IMSI catcher** (relève l'identité des téléphones), **SMS blaster** (envoie un SMS à tous les téléphones proches), les deux, ou type indéterminé. Dans le tableau, 🛡️ signale les cellules concernées, 👯 un PCI en double et 👻 un fantôme du récepteur (artefact de la radio, écarté). Certains contrôles s'appuient sur les recherches précédentes, d'autres non ; le détail figure dans la section [Fausses antennes (IMSI catcher, SMS blaster) : ce qui est détecté, ce qui ne l'est pas](#fausses-antennes-imsi-catcher-sms-blaster--ce-qui-est-détecté-ce-qui-ne-lest-pas).
 
 **Veille.** La **veille** (carte 🛡️ Veille du panneau de gauche) relance la recherche toutes les 5 minutes à 1 heure. Elle n'utilise jamais la radio pendant une session Live ou un balayage : le tour est reporté, ou interrompu si une session Live démarre. Chaque tour est enregistré dans `captures/cells/` (environ 0,2 Mo) ; la veille fonctionne tant que le serveur est actif. Le journal et la carte 📋 **Ce qui a changé** sont regroupés sous les résultats de la recherche, dans une section repliée dont le titre résume la veille (nombre de tours, alertes).
 
@@ -254,13 +254,31 @@ Choisir un **protocole** (profil **Delta Dore X3D** prédéfini, ou **Personnali
 
 Guide pédagogique en français ou en anglais selon la langue de l'interface, en 13 sections : échantillons I/Q, gains, lecture d'un spectre et d'une cascade, modulations, travaux pratiques (télécommande 433 MHz, protocole Delta Dore X3D, avions ADS-B, antennes relais 2G, 4G et 5G), utilisation du PortaPack sur le terrain, pièges de mesure, inventaire, cadre légal.
 
-## IMSI catchers : ce qui est détecté, ce qui ne l'est pas
+## Fausses antennes (IMSI catcher, SMS blaster) : ce qui est détecté, ce qui ne l'est pas
 
-Un « IMSI catcher » (fausse antenne relais) se présente comme une antenne d'opérateur, plus puissante que les antennes réelles, afin que les téléphones s'y connectent et révèlent leur identité permanente (IMSI), voire basculent en 2G, faiblement chiffrée. La vigie de l'onglet Antennes relais fonctionne uniquement en **réception** : elle analyse ce que les antennes diffusent à tous. Les tableaux ci-dessous indiquent, pour chaque scénario, le contrôle qui le révèle, le niveau de l'indice et les conditions requises. Deux indices moyens équivalent à un indice fort. **Aucun indice ne constitue une preuve** : une nouvelle antenne légitime, des travaux ou une cellule éloignée peuvent en produire.
+Une fausse antenne relais se présente comme une antenne d'opérateur, plus puissante que les antennes réelles, afin que les téléphones s'y connectent. Deux usages sont connus :
+
+- **IMSI catcher** : relever l'identité permanente des téléphones proches (IMSI), les suivre, parfois les faire basculer en 2G, faiblement chiffrée, pour les écouter. En 4G, 5G ou 2G ; il peut rester longtemps au même endroit et cherche à passer inaperçu.
+- **SMS blaster** : station 2G (en 2G, le téléphone ne vérifie pas le réseau) qui attire tous les téléphones d'un quartier, leur envoie un SMS, souvent d'hameçonnage, puis les relâche. Souvent dans un véhicule, donc quelques minutes au même endroit ; il brouille souvent la 4G pour pousser les téléphones vers la 2G.
+
+ La vigie de l'onglet Antennes relais fonctionne uniquement en **réception** : elle analyse ce que les antennes diffusent à tous. La plupart des indices valent pour les deux. Les tableaux ci-dessous indiquent, pour chaque scénario, le contrôle qui le révèle, le niveau de l'indice et les conditions requises. Deux indices moyens équivalent à un indice fort. **Aucun indice ne constitue une preuve** : une nouvelle antenne légitime, des travaux ou une cellule éloignée peuvent en produire.
 
 « Référence » : les recherches antérieures (60 au maximum) ; « même recherche » : les autres cellules reçues simultanément. Les contrôles sans référence sont actifs dès la première recherche.
 
 Plusieurs contrôles reprennent ceux d'outils côté téléphone, limités à ce que les antennes diffusent : [Rayhunter](https://github.com/EFForg/rayhunter) (EFF) pour la rétrogradation par priorité et le SIB1 incomplet, [SnoopSnitch](https://github.com/srlabs/snoopsnitch) (SRLabs) pour les balises GSM (codes A1, A2, A4, K1, K2, T1, R1, R2 de son score). Au survol d'un indice marqué ⓘ : la règle, sa version, son origine et ses fausses alertes connues.
+
+### Profil probable : IMSI catcher ou SMS blaster
+
+Dès que la vigie relève des indices moyens ou forts, elle donne un profil probable, d'après les seuls indices qui distinguent les deux usages :
+
+| Profil | Indices qui y conduisent |
+|---|---|
+| **SMS blaster** | balise 2G dont les blocs de contrôle attribuent un canal à un téléphone à la chaîne (inscriptions, puis SMS), surtout sans appel de recherche ; brouillage de la 4G, s'il s'accompagne d'une balise 2G suspecte |
+| **IMSI catcher** | indice moyen ou fort sur une cellule 4G ou 5G (les SMS blasters connus n'émettent qu'en 2G) ; appels de recherche par IMSI ; réenregistrement périodique très fréquent (T3212), pour revoir souvent les téléphones |
+| Les deux | indices des deux colonnes |
+| Type indéterminé | seulement des indices communs (balise 2G nouvelle, zone isolée, horloge, PLMN…) |
+
+Le profil est une piste, pas un verdict : seuls quelques indices distinguent les deux usages, et les seuils des inscriptions à la chaîne n'ont pas pu être calibrés sur un vrai SMS blaster. Il apparaît aussi dans le journal de la veille et dans ses alertes. La vigie ne lit que le **type** des messages de contrôle : ni identité, ni contenu des SMS (envoyés sur un canal dédié, jamais décodé).
 
 ### Scénarios détectés
 
@@ -288,23 +306,27 @@ Plusieurs contrôles reprennent ceux d'outils côté téléphone, limités à ce
 | **Fausse station 2G** (contenu des balises GSM) | PLMN de test (MCC 001 ou 999, réglages par défaut d'OpenBTS / Osmocom) ; PLMN inconnu ou étranger ; zone LAC qu'aucune autre balise de l'opérateur ne partage ; liste de voisines vide et déclarée complète ; décalage de resélection au-delà de 40 dB, ou de 20 à 40 dB quand les autres balises restent à 10 dB ou moins (40 dB est courant sur les vrais réseaux) ; appels par IMSI ; aucun appel de recherche alors qu'une autre balise en diffuse | fort ; moyen ; moyen (forte) ou faible ; moyen ; moyen (faible avec une seule balise de comparaison) ; faible (moyen à partir de 3) ; moyen | sans référence ; messages système lus ; LAC : au moins 2 autres balises de l'opérateur |
 | **Fausse station 2G** (réglages et voisinage) | réenregistrement périodique (T3212) sous 30 min, ou sous 1 h ; aucune des balises qu'elle annonce comme voisines ne l'annonce en retour ; plus de 80 groupes d'appel quand les autres balises de l'opérateur en ont 80 au plus ; même identité de cellule (zone et numéro) qu'une balise plus forte sur un autre canal (info si 15 dB plus bas : image du récepteur), ou que celle vue sur un autre canal dans les recherches précédentes | moyen, faible ; moyen (forte) ou faible ; faible ; moyen ; moyen | sans référence (SI3 lu) ; voisines : au moins 2 balises annoncées et lues ; groupes : 2 autres balises de l'opérateur ; identité : même recherche, ou référence avec les bandes 900/1800 |
 | **Fausse station 5G** (SIB1 et fréquence) | PLMN de test (MCC 001 ou 999, réglages par défaut de srsRAN / OpenAirInterface) ; opérateur annoncé différent du titulaire du bloc de fréquences ; PLMN inconnu ou étranger ; porteuse qui déborde du bloc de l'opérateur ; SSB hors des blocs attribués | fort ; fort ; moyen ; moyen ; moyen (MIB lu) ou faible | sans référence ; SIB1 lu, sauf pour « SSB hors des blocs » ; les contrôles de fréquence s'appuient sur le plan de l'Arcep et ne s'appliquent qu'en France (PLMN 208, ou PLMN non lu) |
-| Intercepteur **de passage** (quelques minutes) | cellules apparues puis disparues d'un tour à l'autre dans le journal de la 🛡️ veille (et tous les contrôles ci-dessus à chaque tour) | — (journal) | veille active pendant son émission |
+| **SMS blaster** : inscriptions à la chaîne | part des blocs de contrôle (CCCH) qui attribuent un canal à un téléphone (Immediate Assignment) au-delà de 25 % : sans appel de recherche et au moins 3 fois plus que sur les autres balises ; plus que les autres balises seulement ; sans appel de recherche seulement | fort (moyen sans autre balise lue) ; moyen ; faible | sans référence ; au moins 20 blocs de contrôle lus |
+| **Brouillage de la 4G** (pousser les téléphones vers la 2G) | dans une bande déjà explorée au moins 2 fois avec la même radio et la même antenne : la moitié au moins des cellules habituelles absentes, ou niveau reçu monté de 10 dB ou plus | fort si les deux avec une balise 2G suspecte ; moyen si les deux, ou cellules absentes avec une balise 2G suspecte ; faible sinon | référence ; cellule « habituelle » : vue dans les deux tiers des recherches précédentes, à 6 dB au moins |
+| Fausse antenne **de passage** (quelques minutes ; un SMS blaster en voiture) | cellules apparues puis disparues d'un tour à l'autre dans le journal de la 🛡️ veille (et tous les contrôles ci-dessus à chaque tour) | — (journal) | veille active pendant son émission |
 
 ### Scénarios non détectés ou mal détectés
 
 | Scénario | Raison |
 |---|---|
 | Ce que la fausse antenne fait **à un seul téléphone** : demande d'IMSI, refus « 4G non autorisée », renvoi vers la 2G ou la 3G, absence de chiffrement | messages adressés à ce téléphone seulement, invisibles depuis l'écoute radio ; seul un outil côté téléphone les voit (Rayhunter de l'EFF, SnoopSnitch sur Android rooté) |
-| Intercepteur **passif** (il écoute sans émettre) | aucune émission à recevoir |
-| Intercepteur **haut de gamme** : matériel de vraie station (2 ou 4 antennes, pas de raie), horloge GPS, réglages et voisines recopiés d'une vraie cellule, même zone (TAC) que les cellules voisines | tous les contrôles physiques et de configuration passent ; restent l'absence de paging et, s'il copie une cellule audible, le PCI en double |
-| Intercepteur qui **fabrique des appels de recherche** factices | il peut diffuser n'importe quel paging ; le contrôle « aucun paging » ne voit que l'absence |
+| IMSI catcher **passif** (il écoute sans émettre) | aucune émission à recevoir |
+| Fausse antenne **haut de gamme** : matériel de vraie station (2 ou 4 antennes, pas de raie), horloge GPS, réglages et voisines recopiés d'une vraie cellule, même zone (TAC) que les cellules voisines | tous les contrôles physiques et de configuration passent ; restent l'absence de paging et, s'il copie une cellule audible, le PCI en double |
+| Fausse antenne qui **fabrique des appels de recherche** factices | il peut diffuser n'importe quel paging ; le contrôle « aucun paging » ne voit que l'absence |
 | **Copie** d'une cellule **inaudible ici**, ou reçue à plus de 20 dB sous la copie | le second émetteur de même PCI n'est pas visible |
 | Copie **synchronisée** à moins de 62 µs de la vraie cellule | confondue avec les échos et lobes de corrélation |
-| Intercepteur **5G autonome** (NR SA) bien réglé, ou **3G** (UMTS) | en 5G : une station avec horloge GPS, placée dans le bloc de l'opérateur imité, avec son PLMN, sa zone et ses SIB recopiés, n'est pas distinguée ; un écart d'horloge sous 0,2 ppm n'est pas signalé ; le paging 5G n'est pas lu ; la 3G n'est pas examinée |
+| Fausse antenne **5G autonome** (NR SA) bien réglé, ou **3G** (UMTS) | en 5G : une station avec horloge GPS, placée dans le bloc de l'opérateur imité, avec son PLMN, sa zone et ses SIB recopiés, n'est pas distinguée ; un écart d'horloge sous 0,2 ppm n'est pas signalé ; le paging 5G n'est pas lu ; la 3G n'est pas examinée |
 | Bandes **non explorées** : 1500 MHz (B32), 2600 MHz TDD (B38), 2G 850/1900, 5G hors de la bande 3,5 GHz (700 MHz n28, 2100 MHz n1 partagée avec la 4G, 26 GHz hors de portée des radios), ou bandes décochées | pas de capture |
 | Fausse station 2G sur le **canal d'une balise déjà connue**, avec horloge GPS et réglages recopiés (même LAC, voisines, resélection) | la balise n'est pas « nouvelle », l'horloge est juste et son contenu ressemble à celui des vraies balises (une identité recopiée sur un **autre** canal, elle, est signalée) |
-| **Brouillage** de la 4G pour forcer les téléphones en 2G | pas de contrôle de brouillage (seulement, indirectement, des cellules qui disparaissent) |
-| Intercepteur actif **entre deux tours** de veille, ou quand la veille et le serveur sont arrêtés | pas de recherche pendant qu'il émet |
+| **Brouillage** de la 4G sans référence, ou brouillage faible | il faut 2 recherches précédentes de la bande avec la même radio et la même antenne ; un brouillage qui laisse passer la plupart des cellules et monte le niveau de moins de 10 dB n'est pas vu ; les bandes 5G ne sont pas examinées |
+| **SMS blaster** qui n'attire que **peu de téléphones** pendant la capture, ou balise faible | la capture GSM ne dure que 2 s et ne lit que 40 blocs de contrôle ; restent les indices communs d'une fausse station 2G |
+| **Contenu** des SMS envoyés | jamais lu, par principe (canal dédié adressé à un téléphone) : la vigie ne voit que le nombre d'attributions de canal |
+| Fausse antenne active **entre deux tours** de veille, ou quand la veille et le serveur sont arrêtés | pas de recherche pendant qu'il émet |
 | Premières recherches (pas encore de **référence**) | les contrôles « zone jamais vue », « porteuse inconnue », « cellule nouvelle », « balise GSM nouvelle » attendent 2 recherches au moins ; restent les contrôles sans référence |
 | Fausse antenne **faible** ou **lointaine** (RSB sous 5 dB) | paging et zone pondérés à la baisse ; le MIB doit être lisible pour tout contrôle |
 | Antenne de réception inadaptée à la bande | la cellule n'est pas reçue |
@@ -358,7 +380,7 @@ La clé reste sur la machine locale : elle n'est ni transmise à l'assistant Cla
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # une seule fois
-.venv/bin/python -m pytest                      # 233 tests, environ 3 min, sans radio
+.venv/bin/python -m pytest                      # 237 tests, environ 3 min, sans radio
 .venv/bin/python -m hackrf_lab.reference enregistrer   # facultatif : captures réelles de référence (HackRF requis)
 ```
 
@@ -368,7 +390,7 @@ Les tests (dossier `tests/`) utilisent des signaux synthétiques et une clé Zig
 - balayage : inventaire (format hackrf_sweep, artefacts, balayage logiciel du bladeRF), exploration d'une bande (émetteurs, FSK regroupée, rythme, type probable, salves) ;
 - décodeurs : OOK/FSK, comparaison de paquets et vote entre répétitions (trames X3D synthétiques), Zigbee (canaux, écart de fréquence, spectre inversé, Thread) et son déchiffrement, ADS-B, LoRa (identification, décodage complet, salves faibles) ;
 - LTE : codes convolutif et turbo, adaptation de débit, recherche de cellules, MIB et SIB1 avec 1, 2 ou 4 antennes, DCI 1A et 1C, porteuses de 1,4 à 20 MHz, repliements, contenu des SIB, recherche ciblée, charge (RB occupés, cellule synthétique à charge connue) ;
-- vigie et veille : fausse cellule synthétique, horloge décalée, fantômes, raie centrale, signature srsRAN, paging, copie de cellule (confirmée sur deux captures), zone isolée, balises GSM (détection, horloge, décodage complet d'une balise synthétique, règles, dont celles reprises de SnoopSnitch), rétrogradation par priorité et SIB1 incomplet (Rayhunter), journal de la veille (y compris un tour dont la recherche a été supprimée), résumé d'une période (cellules nouvelles, disparues, intermittentes ; signes persistants), horloge GSM confirmée par la 2e capture, indicateur 5G NSA comparé par bande, charge des cellules gardée à chaque tour ;
+- vigie et veille : fausse cellule synthétique, horloge décalée, fantômes, raie centrale, signature srsRAN, paging, copie de cellule (confirmée sur deux captures), zone isolée, balises GSM (détection, horloge, décodage complet d'une balise synthétique, règles, dont celles reprises de SnoopSnitch), rétrogradation par priorité et SIB1 incomplet (Rayhunter), journal de la veille (y compris un tour dont la recherche a été supprimée), résumé d'une période (cellules nouvelles, disparues, intermittentes ; signes persistants), horloge GSM confirmée par la 2e capture, indicateur 5G NSA comparé par bande, charge des cellules gardée à chaque tour, inscriptions à la chaîne sur une balise 2G, brouillage de la 4G (cellules absentes, niveau en hausse, autre antenne écartée), profil IMSI catcher ou SMS blaster ;
 - 5G : codes polaire (PBCH, DCI) et LDPC, lecture des SSB synthétiques (PCI, faisceaux, MIB, rotation de phase entre symboles, bruit à −3 dB), SIB1 synthétique (CORESET#0 de 24 ou 48 RB, 1 ou 2 symboles, répétitions combinées), SIB2 et SIB5 synthétiques lus dans leur fenêtre, LDPC en plusieurs blocs de code, passe 5G de la recherche jusqu'à l'opérateur lu, horloge 5G (dérive 4G, médiane des cellules 5G, contre-vérification, mesure sur un seul SSB ignorée), retrait d'une raie du récepteur sans toucher au SSB, règles de vigie 5G (contenu, horloge, référence), paging 5G (P-RNTI, message PCCH, messages courts) et charge 5G synthétiques, trame TDD (motifs 1 et 2, période de 20 ms, espacement de référence 15 kHz), SIB2 et SIB5 dans un CORESET propre (entrelacé, DMRS repérés depuis le point A, grille élargie) ;
 - traduction anglaise : chaque texte français de l'interface et du serveur a sa traduction (`python tests/i18n_extract.py` liste les manquants), parties variables conservées, guide anglais de même structure que le français ;
 - API web et WebSocket.
@@ -409,7 +431,7 @@ hackrf_lab/
   lte_tx.py       émetteur LTE synthétique, pour les tests seulement (rien n'est émis)
   cells.py        recherche des antennes relais : 4G par bande (captures, gain, SIB1 et autres SIB, porteuses annoncées et recherche ciblée, repliements),
                   balises 2G, passe 5G (SSB, SIB1 à 5) ; horloge des cellules
-  vigie.py        indices de fausse antenne relais (référence = recherches plus anciennes)
+  vigie.py        indices de fausse antenne relais (référence = recherches plus anciennes), profil IMSI catcher / SMS blaster
   gsm.py          balises GSM (2G) : détection du FCCH
   gsm_rx.py       balises GSM : GMSK, SCH (BSIC, trame), messages système SI1–4, paging, listes de fréquences
   gsm_tx.py       émetteur GSM synthétique, pour les tests seulement

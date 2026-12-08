@@ -1,9 +1,9 @@
 """Veille : recherche d'antennes relais relancée à intervalle régulier, jugée par la vigie, avec un journal.
 
-Un intercepteur ne tourne souvent que quelques minutes : seules des recherches régulières le voient
-apparaître puis disparaître. La veille ne prend jamais le HackRF à l'utilisateur : si le Live, un balayage ou
+Une fausse antenne ne tourne souvent que quelques minutes (un SMS blaster dans un véhicule passe en
+moins que ça) : seules des recherches régulières la voient apparaître puis disparaître. La veille ne prend jamais le HackRF à l'utilisateur : si le Live, un balayage ou
 une recherche lancée à la main tourne, le tour est reporté (et noté). Le journal (veille.jsonl, à côté des
-recherches) garde pour chaque tour : verdict de la vigie, signes, cellules apparues et disparues depuis le tour
+recherches) garde pour chaque tour : verdict de la vigie, profil probable, signes, cellules apparues et disparues depuis le tour
 précédent. Une alerte part sur le hub (type « veille_alert ») dès un signe moyen ou fort.
 """
 from __future__ import annotations
@@ -55,7 +55,8 @@ def summarize(result, analysis, prev=None):
             if g["level"] != "info"]
     appeared, gone = diff(prev, result)
     return dict(t=time.time(), id=result["id"], status="fait", duration_s=result.get("duration_s"),
-                n_cells=analysis.get("n_cells"), verdict=analysis.get("verdict"), flagged=flagged, global_findings=glob,
+                n_cells=analysis.get("n_cells"), verdict=analysis.get("verdict"),
+                profile=(analysis.get("profile") or {}).get("kind"), flagged=flagged, global_findings=glob,
                 appeared=appeared, gone=gone, stopped=bool(result.get("stopped")), loads=loads(result))
 
 

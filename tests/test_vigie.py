@@ -569,3 +569,85 @@ def test_vigie_unknown_station():
     few = [_search(i, known[:2]) for i in range(3)]          # 2 stations connues seulement : pas de jugement
     cur = _search(5, known[:2] + [_enb_cell(1875.0, 93, 777, snr=20.0)])
     assert not any(x["code"] == "station_inconnue" for c in vigie.analyse(cur, few + [cur])["cells"] for x in c["findings"])
+
+
+# ------------------------------------------------------------------ profil : IMSI catcher ou SMS blaster
+
+def _gsm_cell(mnc="01", lac=500, decoded=40, assignments=2, paging_ids=30):
+    return {"mcc": "208", "mnc": mnc, "operator": "Orange", "lac": lac, "cell_id": lac * 3,
+            "ccch": {"decoded": decoded, "assignments": assignments, "paging_ids": paging_ids, "imsi": 0, "seconds": 2.0}}
+
+
+def test_fake_4g_cell_profiled_as_imsi_catcher():
+    hist = [_search(i, _normal(), gsm_carriers=[40]) for i in range(3)]
+    fake = _cell(1875.0, 99, tac=4242, ports=1, bw=5, snr=25.0, sib7=7, nsa=False, sched=(3,))
+    cur = _search(5, _normal() + [fake], gsm_carriers=[40])
+    p = vigie.analyse(cur, hist + [cur])["profile"]
+    assert p["kind"] == "imsi_catcher" and p["sms"] == 0
+    # rien de suspect : pas de profil
+    quiet = _search(6, _normal(), gsm_carriers=[40])
+    assert vigie.analyse(quiet, hist + [quiet])["profile"] is None
+
+
+def test_back_to_back_assignments_profiled_as_sms_blaster():
+    """Balise 2G nouvelle et forte dont le CCCH n'attribue que des canaux, sans appel de recherche : déroulé d'un
+    SMS blaster. Les autres balises de l'opérateur, ordinaires, restent calmes."""
+    hist = [_search(i, _normal(), gsm_carriers=[40, 50]) for i in range(3)]
+    for r in hist:
+        for g in r["gsm"]["carriers"]:
+            g["cell"] = _gsm_cell(lac=500)
+    cur = _search(5, _normal(), gsm_carriers=[40, 50, 60])
+    cur["gsm"]["carriers"][0]["cell"] = _gsm_cell(lac=500)
+    cur["gsm"]["carriers"][1]["cell"] = _gsm_cell(lac=500, assignments=3)
+    cur["gsm"]["carriers"][2]["cell"] = _gsm_cell(lac=777, assignments=24, paging_ids=0)
+    a = vigie.analyse(cur, hist + [cur])
+    (f,) = [g for g in a["global_findings"] if g["code"] == "gsm_assignations"]
+    assert f["level"] == "fort" and "947" in f["text"] and "60 %" in f["text"]
+    assert f["rule"]["v"] == 1
+    assert a["profile"]["kind"] == "sms_blaster"
+    assert "777" not in json.dumps(a)                       # zone jamais recopiée dans les textes
+    # balise occupée mais avec des appels de recherche, au milieu de balises tout aussi occupées : rien
+    assert vigie.assignment_findings({"cell": _gsm_cell(assignments=12)}, [{"cell": _gsm_cell(assignments=10)}],
+                                     "Balise", "Orange") == []
+    # trop peu de blocs lus : pas de jugement
+    assert vigie.assignment_findings({"cell": _gsm_cell(decoded=10, assignments=8, paging_ids=0)}, [], "B", "O") == []
+
+
+def _caps(band, rms, n=2):
+    return [{"fc": 1.84e9, "band": band, "lna": 24, "vga": 20, "rms": rms, "clip_pct": 0.0} for _ in range(n)]
+
+
+def test_4g_jamming_missing_cells_and_level_rise():
+    hist = []
+    for i in range(3):
+        r = _search(i, _normal(), gsm_carriers=[40], bands=("B3",))
+        r["captures"] = _caps("B3", 8.0)
+        hist.append(r)
+    # cellules habituelles disparues et niveau reçu monté de 20 dB, sans balise 2G suspecte : moyen
+    cur = _search(5, [_cell(1860.0, 40, mnc="10", tac=900)], gsm_carriers=[40], bands=("B3",))
+    cur["captures"] = _caps("B3", 80.0)
+    a = vigie.analyse(cur, hist + [cur])
+    (j,) = [g for g in a["global_findings"] if g["code"] == "brouillage_4g"]
+    assert j["level"] == "moyen" and "3 des 4" in j["text"] and "20 dB" in j["text"]
+    assert a["profile"]["kind"] == "indetermine"           # brouillage seul : ni l'un ni l'autre
+    # avec une nouvelle balise 2G forte : fort, et profil SMS blaster
+    cur2 = _search(6, [_cell(1860.0, 40, mnc="10", tac=900)], gsm_carriers=[40, 60], bands=("B3",))
+    cur2["captures"] = _caps("B3", 80.0)
+    a = vigie.analyse(cur2, hist + [cur2])
+    (j,) = [g for g in a["global_findings"] if g["code"] == "brouillage_4g"]
+    assert j["level"] == "fort" and a["profile"]["kind"] == "sms_blaster"
+    # autre antenne que la référence : pas de comparaison
+    cur3 = _search(7, [_cell(1860.0, 40, mnc="10", tac=900)], gsm_carriers=[40], bands=("B3",))
+    cur3["params"]["antenna"] = "dipole"
+    for r in hist:
+        r["params"]["antenna"] = "ant500"
+    assert not any(g["code"] == "brouillage_4g" for g in vigie.analyse(cur3, hist + [cur3])["global_findings"])
+
+
+def test_veille_journal_keeps_profile():
+    from hackrf_lab import veille
+    hist = [_search(i, _normal(), gsm_carriers=[40]) for i in range(3)]
+    fake = _cell(1875.0, 99, tac=4242, ports=1, bw=5, snr=25.0, sib7=7, nsa=False, sched=(3,))
+    cur = _search(5, _normal() + [fake], gsm_carriers=[40])
+    e = veille.summarize(cur, vigie.analyse(cur, hist + [cur]), hist[-1])
+    assert e["profile"] == "imsi_catcher"

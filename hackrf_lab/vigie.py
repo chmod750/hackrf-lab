@@ -1,4 +1,12 @@
-"""Vigie : signes d'une fausse antenne relais (« IMSI catcher ») dans une recherche de cellules 4G.
+"""Vigie : signes d'une fausse antenne relais dans une recherche de cellules, et son profil probable.
+
+Deux usages connus d'une fausse antenne :
+  - **IMSI catcher** : relever l'identité des téléphones proches (IMSI), les suivre, parfois écouter. En 4G,
+    5G ou 2G ; peut rester longtemps au même endroit ; préfère ne pas se faire remarquer.
+  - **SMS blaster** : station 2G (sans authentification du réseau) qui attire tous les téléphones d'un
+    quartier, leur envoie un SMS (hameçonnage) puis les relâche. Souvent dans un véhicule (quelques minutes
+    au même endroit), et brouille souvent la 4G pour pousser les téléphones vers la 2G.
+La plupart des signes valent pour les deux ; quelques-uns orientent vers l'un (`profile`).
 
 Réception seule : on ne voit que ce que les antennes diffusent à tous (MIB, SIB, porteuses GSM). Ce qu'une
 fausse antenne fait à un téléphone (demande d'identité, renvoi vers la 2G) passe par des messages adressés
@@ -168,6 +176,12 @@ RULES = {
     "gsm_sans_voisines": dict(v=1, src="SnoopSnitch K1", fp="Liste poursuivie dans SI2bis/ter non lus."),
     "pci_jumeau": dict(v=2, src="HackRF Lab", fp="Vu une seule fois sur plusieurs captures : réflexion ou erreur de "
                                                  "synchronisation (alors faible)."),
+    "gsm_assignations": dict(v=1, src="HackRF Lab (déroulé publié des SMS blasters : inscription puis SMS)",
+                             fp="Seuils non calibrés sur un vrai SMS blaster ; balise très chargée (heure de pointe) ; "
+                                "peu de blocs lus sur une balise faible."),
+    "brouillage_4g": dict(v=1, src="HackRF Lab (méthode publiée des SMS blasters : brouiller la 4G pour pousser vers la 2G)",
+                          fp="Antenne déplacée ou changée, panne ou maintenance d'une station, réception différente "
+                             "(météo, porte ouverte) ; seule, jamais plus que moyen."),
     "nr_horloge": dict(v=2, src="HackRF Lab", fp="Raies du HackRF dans le bloc SSB, et HackRF qui chauffe : corrigé "
                                                  "(raies retirées, horloge 4G remesurée après la 5G)."),
 }
@@ -348,7 +362,7 @@ def downgrade_findings(sc, geran_seen):
         if p is not None and lte_max is not None and p > lte_max:
             out.append(_finding("fort", "retrogradation", f"Voisines {rat} ({sib}) en priorité {p}, au-dessus de la 4G "
                                 f"(priorité {lte_max} au plus) : la cellule pousse les téléphones vers la {rat}, mal "
-                                "protégée ; c'est la méthode classique des intercepteurs."))
+                                "protégée ; c'est la méthode classique des fausses antennes."))
         elif p is not None and lte_max is None:
             out.append(_finding("moyen", "retrogradation", f"Voisines {rat} ({sib}) en priorité {p}, sans priorité 4G "
                                 "lisible pour comparer (SIB3/SIB5 non lus)."))
@@ -392,7 +406,7 @@ def check_cell(c, ref: Reference, history: Reference, n_hist_searches: int, ref_
             out.append(_finding("moyen", "plmn_etranger", f"PLMN {mcc}-{mnc} : réseau étranger "
                                 f"({C.lte_rrc.MCC_COUNTRY.get(mcc, 'pays inconnu')}) ; normal seulement près d'une frontière."))
     if s1.get("barred"):
-        out.append(_finding("info", "barred", "Cellule interdite aux abonnés (cellBarred) : un intercepteur ne ferait pas ça."))
+        out.append(_finding("info", "barred", "Cellule interdite aux abonnés (cellBarred) : une fausse antenne ne ferait pas ça."))
 
     # --- 2G/3G annoncées (rétrogradation). Ce qui compte est la priorité (règle « SIB6/7 downgrade » v2 de
     # Rayhunter, d'après l'indice T7 de « Why We Cannot Win ») : les opérateurs annoncent encore la 2G et la 3G,
@@ -731,7 +745,159 @@ def gsm_cell_findings(carriers):
             out.append(_finding("moyen", "gsm_paging_absent",
                                 f"{where} ({op}) : aucun appel de recherche en {cc.get('seconds')} s, alors qu'une autre balise "
                                 f"en diffuse {max(rates):.0f} par seconde : pas de réseau derrière la station ?"))
+        out += assignment_findings(g, cells_, where, op)
     return out
+
+
+ASSIGN_MIN_BLOCKS = 20     # blocs CCCH lus au moins pour juger la part des attributions
+ASSIGN_SHARE = 0.25        # part des blocs CCCH portant une attribution de canal, au-delà : balise très occupée
+
+
+def _assign_share(c):
+    cc = c.get("ccch") or {}
+    if cc.get("decoded", 0) < ASSIGN_MIN_BLOCKS or cc.get("assignments") is None:
+        return None
+    return cc["assignments"] / cc["decoded"]
+
+
+def assignment_findings(g, cells_, where, op):
+    """Attributions de canal (Immediate Assignment, en clair sur le CCCH) : chaque téléphone qui s'inscrit,
+    envoie ou reçoit un SMS en reçoit une. Un SMS blaster inscrit à la chaîne tous les téléphones qui passent
+    pour leur envoyer son SMS : beaucoup d'attributions, et aucun appel de recherche (pas de réseau derrière).
+    On ne lit que le type des messages : ni identités, ni contenu des SMS (canal dédié, jamais décodé)."""
+    share = _assign_share(g.get("cell") or {})
+    if share is None or share < ASSIGN_SHARE:
+        return []
+    cc = g["cell"]["ccch"]
+    others = [x for x in (_assign_share(o["cell"]) for o in cells_ if o is not g) if x is not None]
+    busier = not others or share >= 3 * max(max(others), 0.05)
+    no_paging = cc.get("paging_ids", 0) == 0
+    if not busier and not no_paging:
+        return []
+    pct = f"{100 * share:.0f} %"
+    cmp_ = f"autres balises : {100 * max(others):.0f} % au plus" if others else "seule balise lue en détail"
+    head = f"{where} ({op}) : {pct} des blocs de contrôle attribuent un canal à un téléphone ({cmp_})"
+    if busier and no_paging:
+        return [_finding("fort" if others else "moyen", "gsm_assignations",
+                         f"{head}, et aucun appel de recherche : des téléphones s'y inscrivent à la chaîne alors "
+                         "qu'aucun réseau ne les appelle, le déroulé d'un SMS blaster (inscription, SMS, renvoi).")]
+    if busier:
+        return [_finding("moyen", "gsm_assignations", f"{head} : balise inhabituellement occupée.")]
+    return [_finding("faible", "gsm_assignations",
+                     f"{head}, et aucun appel de recherche : pas de réseau derrière la station ?")]
+
+
+def _gain_db(cap, amp):
+    if "gain" in cap:
+        return cap["gain"]
+    return (cap.get("lna") or 0) + (cap.get("vga") or 0) + (14 if amp else 0)
+
+
+def _band_level(r, band):
+    """Niveau reçu dans une bande (dB, échelle relative) : médiane des captures de la 1re passe, gain retiré."""
+    import math
+    amp = (r.get("params") or {}).get("amp")
+    v = sorted(20 * math.log10(c["rms"]) - _gain_db(c, amp) for c in r.get("captures") or []
+               if c.get("band") == band and c.get("rms"))
+    return v[len(v) // 2] if v else None
+
+
+JAM_LOST = 0.5         # part des cellules habituelles de la bande absentes
+JAM_RISE_DB = 10       # hausse du niveau reçu dans la bande
+
+
+def jamming_findings(result, hist, gsm_suspect=False):
+    """Brouillage de la 4G : dans une bande déjà explorée au moins 2 fois avant (même radio, même antenne),
+    la plupart des cellules habituelles manquent, ou le niveau reçu monte nettement. Un SMS blaster brouille
+    souvent la 4G pour que les téléphones se rabattent sur sa station 2G. gsm_suspect : une balise 2G de la
+    même recherche porte déjà un signe."""
+    import math
+    p = result.get("params") or {}
+    if result.get("stopped"):
+        return []
+    same = lambda r: all((r.get("params") or {}).get(k, p.get(k)) == p.get(k) for k in ("radio", "antenna"))
+    cur = {}
+    for c in result.get("cells", []):
+        if c.get("confirmed") and not c.get("ghost"):
+            cur.setdefault(_band(c), set()).add(_key(c))
+    out = []
+    for band in p.get("bands") or []:
+        if not band.startswith("B"):
+            continue
+        prev = [r for r in hist if band in ((r.get("params") or {}).get("bands") or []) and same(r)]
+        if len(prev) < 2:
+            continue
+        seen = {}
+        for r in prev:
+            C.enrich(r)
+            for k in {_key(c) for c in r.get("cells", []) if c.get("confirmed") and not c.get("ghost")
+                      and _band(c) == band and (c.get("snr_db") if c.get("snr_db") is not None else -99) >= 6}:
+                seen[k] = seen.get(k, 0) + 1
+        regular = {k for k, n in seen.items() if n >= max(2, math.ceil(2 * len(prev) / 3))}
+        lost = len(regular - cur.get(band, set())) / len(regular) if len(regular) >= 2 else 0
+        levels = [x for x in (_band_level(r, band) for r in prev) if x is not None]
+        now = _band_level(result, band)
+        rise = now - sorted(levels)[len(levels) // 2] if levels and now is not None else 0
+        if lost < JAM_LOST and rise < JAM_RISE_DB:
+            continue
+        n_lost = len(regular - cur.get(band, set()))
+        both = lost >= JAM_LOST and rise >= JAM_RISE_DB
+        if both:
+            what = f"{n_lost} des {len(regular)} cellules habituelles absentes, niveau reçu {rise:.0f} dB plus haut"
+        elif lost >= JAM_LOST:
+            what = f"{n_lost} des {len(regular)} cellules habituelles absentes"
+        else:
+            what = f"niveau reçu {rise:.0f} dB plus haut"
+        lvl = "fort" if both and gsm_suspect else "moyen" if both or (lost >= JAM_LOST and gsm_suspect) else "faible"
+        head = f"Bande {band}, comparée aux {len(prev)} recherches précédentes (même radio, même antenne) : {what}"
+        if gsm_suspect:
+            out.append(_finding(lvl, "brouillage_4g", f"{head}. Brouillage de la 4G ? Un SMS blaster brouille la 4G pour "
+                                "pousser les téléphones vers sa station 2G, et une balise 2G de cette recherche porte un signe."))
+        else:
+            out.append(_finding(lvl, "brouillage_4g", f"{head}. Brouillage de la 4G, panne, travaux ou antenne déplacée ?"))
+    return out
+
+
+# Profil probable de la fausse antenne. Signes propres à un usage ; les autres valent pour les deux.
+SMS_SIGNS = {"gsm_assignations", "brouillage_4g"}
+IMSI_SIGNS = {"gsm_paging_imsi", "gsm_t3212", "paging_imsi"}
+WEIGHT = {"fort": 3, "moyen": 2, "faible": 1}
+PROFILE_TEXT = {
+    "imsi_catcher": "IMSI catcher probable : fausse antenne qui relève l'identité des téléphones proches (et peut les suivre).",
+    "sms_blaster": "SMS blaster probable : fausse station 2G qui envoie un SMS (souvent d'hameçonnage) à tous les "
+                   "téléphones proches.",
+    "les_deux": "Fausse antenne avec des signes des deux usages (IMSI catcher et SMS blaster).",
+    "indetermine": "Fausse antenne possible ; aucun signe ne dit si elle relève des identités (IMSI catcher) ou envoie "
+                   "des SMS (SMS blaster).",
+}
+
+
+def profile(cells_out, glob, overall):
+    """Profil probable d'après les signes d'une recherche → dict(kind, text, imsi, sms, why) ou None (rien de
+    suspect). IMSI catcher : signes d'une fausse cellule 4G/5G (les SMS blasters connus n'émettent qu'en 2G),
+    appels par IMSI, réenregistrement très fréquent (suivre les téléphones). SMS blaster : inscriptions à la
+    chaîne sur une balise 2G, brouillage de la 4G avec une balise 2G suspecte."""
+    if overall not in ("moyen", "fort"):
+        return None
+    lte = [f for c in cells_out for f in c["findings"]]
+    gsm_suspect = any(f["code"].startswith("gsm_") and f["level"] != "info" for f in glob)
+    imsi = sms = 0
+    why = []
+    for f in lte + glob:
+        w = WEIGHT.get(f["level"], 0)
+        if not w:
+            continue
+        if f["code"] in SMS_SIGNS:
+            if f["code"] == "brouillage_4g" and not gsm_suspect:
+                continue
+            sms += w
+            why.append(dict(code=f["code"], level=f["level"], kind="sms_blaster"))
+        elif f["code"] in IMSI_SIGNS or (f in lte or f["code"].startswith("nr_")) and f["level"] != "faible":
+            imsi += w
+            why.append(dict(code=f["code"], level=f["level"], kind="imsi_catcher"))
+    kind = ("les_deux" if sms >= 2 and imsi >= 2 else "sms_blaster" if sms >= 2 else "imsi_catcher" if imsi >= 2
+            else "indetermine")
+    return dict(kind=kind, text=PROFILE_TEXT[kind], imsi=imsi, sms=sms, why=why)
 
 
 def verdict(findings):
@@ -837,10 +1003,11 @@ def analyse(result, history_results):
     glob += nr_findings(result.get("nr_ssb") or [])
     glob += nr_clock_findings(result.get("nr_ssb") or [])
     glob += nr_history_findings(result, hist)
+    glob += jamming_findings(result, hist, any(g["code"].startswith("gsm_") and g["level"] != "info" for g in glob))
     n_flag = {lv: sum(1 for x in cells_out if x["verdict"] == lv) for lv in LEVELS}
     worst = verdict([dict(level=x["verdict"]) for x in cells_out] + glob)
     span = [r.get("created", 0) for r in hist]
     return dict(verdict=worst, cells=sorted(cells_out, key=lambda x: (-LEVELS.index(x["verdict"]), x["f_mhz"])),
-                global_findings=glob, counts=n_flag, n_cells=len(cur),
+                global_findings=glob, counts=n_flag, n_cells=len(cur), profile=profile(cells_out, glob, worst),
                 reference=dict(n_searches=len(hist), n_cells=len(h_entries),
                                first=min(span) if span else None, last=max(span) if span else None))

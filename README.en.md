@@ -17,7 +17,7 @@ HackRF Lab is a local web laboratory for learning and radio analysis, built firs
   - [Cell towers: identifying nearby 2G, 4G and 5G towers](#cell-towers-identifying-nearby-2g-4g-and-5g-towers)
   - [Captures & analysis: analysing a recording](#captures--analysis-analysing-a-recording)
   - [Learn](#learn)
-- [IMSI catchers: what is detected, what is not](#imsi-catchers-what-is-detected-what-is-not)
+- [Fake cell towers (IMSI catcher, SMS blaster): what is detected, what is not](#fake-cell-towers-imsi-catcher-sms-blaster-what-is-detected-what-is-not)
   - [Detected scenarios](#detected-scenarios)
   - [Scenarios not detected or poorly detected](#scenarios-not-detected-or-poorly-detected)
   - [Measurement methods](#measurement-methods)
@@ -182,7 +182,7 @@ If the SIB1 remains unreadable, the operator is inferred from the frequency bloc
 
 ![Comparison of two searches, band by band](docs/img/cells-compare.webp)
 
-**Vigie (watch).** The **vigie** (🛡️, at the top of the results) examines each search for indicators of a fake cell tower ("IMSI catcher"); each indicator is explained and graded strong, medium, weak or informational (two medium indicators count as a strong one). In the table, 🛡️ marks the cells concerned, 👯 a duplicate PCI and 👻 a receiver ghost (radio artifact, discarded). Some checks rely on previous searches, others do not; details are given in [IMSI catchers: what is detected, what is not](#imsi-catchers-what-is-detected-what-is-not).
+**Vigie (watch).** The **vigie** (🛡️, at the top of the results) examines each search for indicators of a fake cell tower; each indicator is explained and graded strong, medium, weak or informational (two medium indicators count as a strong one). When indicators are medium or strong, it gives a **likely profile**: **IMSI catcher** (collects phone identities), **SMS blaster** (sends an SMS to every nearby phone), both, or unknown type. In the table, 🛡️ marks the cells concerned, 👯 a duplicate PCI and 👻 a receiver ghost (radio artifact, discarded). Some checks rely on previous searches, others do not; details are given in [Fake cell towers (IMSI catcher, SMS blaster): what is detected, what is not](#fake-cell-towers-imsi-catcher-sms-blaster-what-is-detected-what-is-not).
 
 **Veille (periodic watch).** The **veille** (🛡️ Veille card in the left panel) re-runs the search every 5 minutes to 1 hour. It never uses the radio during a Live session or a sweep: the round is postponed, or interrupted if a Live session starts. Each round is saved in `captures/cells/` (about 0.2 MB); the watch runs as long as the server is running. The log and the 📋 **What changed** card sit below the search results, in a collapsed section whose title summarises the watch (rounds, alerts).
 
@@ -254,13 +254,31 @@ Choose a **protocol** (the predefined **Delta Dore X3D** profile, or **Custom**:
 
 A guide in 13 sections, in French or English depending on the interface language: I/Q samples, gains, reading a spectrum and a waterfall, modulations, hands-on exercises (433 MHz remote control, Delta Dore X3D protocol, ADS-B aircraft, 2G, 4G and 5G cell towers), using the PortaPack in the field, measurement pitfalls, surveys, legal framework.
 
-## IMSI catchers: what is detected, what is not
+## Fake cell towers (IMSI catcher, SMS blaster): what is detected, what is not
 
-An "IMSI catcher" (fake cell tower) presents itself as an operator tower, more powerful than the real ones, so that phones connect to it and reveal their permanent identity (IMSI), or even fall back to weakly encrypted 2G. The vigie (watch) in the Cell towers tab works in **receive-only** mode: it analyses what towers broadcast to everyone. The tables below give, for each scenario, the check that reveals it, the indicator level and the required conditions. Two medium indicators count as a strong one. **No indicator is proof**: a new legitimate tower, maintenance work or a distant cell can also produce them.
+A fake cell tower presents itself as an operator tower, more powerful than the real ones, so that phones connect to it. Two uses are known:
+
+- **IMSI catcher**: collect the permanent identity (IMSI) of nearby phones, track them, sometimes push them to weakly encrypted 2G to listen in. In 4G, 5G or 2G; it may stay in one place for a long time and tries to go unnoticed.
+- **SMS blaster**: a 2G station (in 2G the phone does not check the network) that draws in every phone in a neighbourhood, sends them an SMS, often phishing, then releases them. Often in a vehicle, so only a few minutes in one place; it often jams 4G to push phones to 2G.
+
+ The vigie (watch) in the Cell towers tab works in **receive-only** mode: it analyses what towers broadcast to everyone. Most indicators apply to both. The tables below give, for each scenario, the check that reveals it, the indicator level and the required conditions. Two medium indicators count as a strong one. **No indicator is proof**: a new legitimate tower, maintenance work or a distant cell can also produce them.
 
 "Reference": earlier searches (up to 60); "same search": the other cells received at the same time. Reference-free checks are active from the very first search.
 
 Several checks are taken from phone-side tools, restricted to what towers broadcast: [Rayhunter](https://github.com/EFForg/rayhunter) (EFF) for priority-based downgrade and incomplete SIB1, [SnoopSnitch](https://github.com/srlabs/snoopsnitch) (SRLabs) for GSM beacons (codes A1, A2, A4, K1, K2, T1, R1, R2 of its score). Hovering an indicator marked ⓘ shows the rule, its version, its origin and its known false alarms.
+
+### Likely profile: IMSI catcher or SMS blaster
+
+As soon as the vigie finds medium or strong indicators, it gives a likely profile, based only on the indicators that tell the two uses apart:
+
+| Profile | Indicators leading to it |
+|---|---|
+| **SMS blaster** | 2G beacon whose control blocks assign a channel to a phone back to back (registrations, then SMS), especially with no paging; 4G jamming, if a suspicious 2G beacon goes with it |
+| **IMSI catcher** | medium or strong indicator on a 4G or 5G cell (known SMS blasters only transmit in 2G); paging by IMSI; very frequent periodic re-registration (T3212), to see phones again often |
+| Both | indicators from both rows |
+| Unknown type | only shared indicators (new 2G beacon, isolated area, clock, PLMN…) |
+
+The profile is a lead, not a verdict: only a few indicators tell the two uses apart, and the back-to-back registration thresholds could not be calibrated on a real SMS blaster. It also appears in the watch log and its alerts. The vigie only reads the **type** of control messages: no identity, no SMS content (sent on a dedicated channel, never decoded).
 
 ### Detected scenarios
 
@@ -288,23 +306,27 @@ Several checks are taken from phone-side tools, restricted to what towers broadc
 | **Fake 2G station** (GSM beacon contents) | test PLMN (MCC 001 or 999, the OpenBTS / Osmocom defaults); unknown or foreign PLMN; LAC area shared by no other beacon of the operator; empty neighbour list declared complete; reselection offset above 40 dB, or 20 to 40 dB while the other beacons stay at 10 dB or less (40 dB is common on real networks); paging by IMSI; no paging while another beacon broadcasts some | strong; medium; medium (strong beacon) or weak; medium; medium (weak with a single beacon to compare); weak (medium from 3); medium | no reference; system information read; LAC: at least 2 other beacons of the operator |
 | **Fake 2G station** (settings and neighbourhood) | periodic re-registration (T3212) under 30 min, or under 1 h; none of the beacons it announces as neighbours announces it back; more than 80 paging groups while the operator's other beacons have 80 at most; same cell identity (area and number) as a stronger beacon on another channel (info if 15 dB lower: receiver image), or as the one seen on another channel in earlier searches | medium, weak; medium (strong beacon) or weak; weak; medium; medium | no reference (SI3 read); neighbours: at least 2 announced beacons read; groups: 2 other beacons of the operator; identity: same search, or reference with the 900/1800 bands |
 | **Fake 5G station** (SIB1 and frequency) | test PLMN (MCC 001 or 999, the srsRAN / OpenAirInterface defaults); announced operator different from the holder of the frequency block; unknown or foreign PLMN; carrier extending beyond the operator's block; SSB outside the assigned blocks | strong; strong; medium; medium; medium (MIB read) or weak | no reference; SIB1 read, except for "SSB outside the blocks"; the frequency checks rely on the Arcep plan and only apply in France (PLMN 208, or PLMN not read) |
-| **Passing** interceptor (a few minutes) | cells appearing then disappearing from one round to the next in the 🛡️ watch log (plus all checks above, every round) | — (log) | watch running while it transmits |
+| **SMS blaster**: back-to-back registrations | share of control blocks (CCCH) assigning a channel to a phone (Immediate Assignment) above 25 %: with no paging and at least 3 times more than on the other beacons; more than the other beacons only; no paging only | strong (medium with no other beacon read); medium; weak | no reference; at least 20 control blocks read |
+| **4G jamming** (to push phones to 2G) | in a band already searched at least twice with the same radio and antenna: at least half of the usual cells missing, or received level up by 10 dB or more | strong if both with a suspicious 2G beacon; medium if both, or missing cells with a suspicious 2G beacon; weak otherwise | reference; "usual" cell: seen in two thirds of the previous searches, at 6 dB or more |
+| **Passing** fake tower (a few minutes; an SMS blaster in a car) | cells appearing then disappearing from one round to the next in the 🛡️ watch log (plus all checks above, every round) | — (log) | watch running while it transmits |
 
 ### Scenarios not detected or poorly detected
 
 | Scenario | Reason |
 |---|---|
 | What the fake tower does **to a single phone**: IMSI request, "4G not allowed" reject, redirection to 2G or 3G, no ciphering | messages addressed to that phone only, invisible to radio listening; only a phone-side tool sees them (the EFF's Rayhunter, SnoopSnitch on rooted Android) |
-| **Passive** interceptor (listens without transmitting) | no transmission to receive |
-| **High-end** interceptor: real base-station hardware (2 or 4 antennas, no spur), GPS clock, settings and neighbours copied from a real cell, same tracking area (TAC) as the neighbouring cells | all physical and configuration checks pass; what remains is the lack of paging and, if it clones an audible cell, the duplicate PCI |
-| Interceptor that **forges paging** messages | it can broadcast any paging; the "no paging" check only sees absence |
+| **Passive** IMSI catcher (listens without transmitting) | no transmission to receive |
+| **High-end** fake tower: real base-station hardware (2 or 4 antennas, no spur), GPS clock, settings and neighbours copied from a real cell, same tracking area (TAC) as the neighbouring cells | all physical and configuration checks pass; what remains is the lack of paging and, if it clones an audible cell, the duplicate PCI |
+| Fake tower that **forges paging** messages | it can broadcast any paging; the "no paging" check only sees absence |
 | **Clone** of a cell that is **not audible here**, or received more than 20 dB below the clone | the second transmitter with the same PCI is not visible |
 | Clone **synchronised** within 62 µs of the real cell | mixed up with echoes and correlation sidelobes |
-| Well-configured **standalone 5G** (NR SA) or **3G** (UMTS) interceptor | in 5G: a station with a GPS clock, placed in the imitated operator's block, with its PLMN, area and SIBs copied, is not told apart; a clock offset below 0.2 ppm is not flagged; 5G paging is not read; 3G is not examined |
+| Well-configured **standalone 5G** (NR SA) or **3G** (UMTS) fake tower | in 5G: a station with a GPS clock, placed in the imitated operator's block, with its PLMN, area and SIBs copied, is not told apart; a clock offset below 0.2 ppm is not flagged; 5G paging is not read; 3G is not examined |
 | **Bands not searched**: 1500 MHz (B32), 2600 MHz TDD (B38), 2G 850/1900, 5G outside the 3.5 GHz band (700 MHz n28, 2100 MHz n1 shared with 4G, 26 GHz beyond the radios' range), or unticked bands | no capture |
 | Fake 2G station on the **channel of an already known beacon**, with a GPS clock and copied settings (same LAC, neighbours, reselection) | the beacon is not "new", the clock is right and its contents look like the real beacons' (an identity copied onto **another** channel is flagged) |
-| **Jamming** 4G to push phones to 2G | no jamming check (only, indirectly, cells disappearing) |
-| Interceptor active **between two watch rounds**, or while the watch and server are stopped | no search while it transmits |
+| 4G **jamming** with no reference, or weak jamming | needs 2 previous searches of the band with the same radio and antenna; jamming that lets most cells through and raises the level by less than 10 dB is not seen; 5G bands are not examined |
+| **SMS blaster** drawing in **few phones** during the capture, or weak beacon | the GSM capture lasts only 2 s and reads only 40 control blocks; the shared indicators of a fake 2G station remain |
+| **Content** of the SMS sent | never read, on principle (dedicated channel addressed to one phone): the vigie only sees the number of channel assignments |
+| Fake tower active **between two watch rounds**, or while the watch and server are stopped | no search while it transmits |
 | First searches (no **reference** yet) | the "area never seen", "unknown carrier", "new cell", "new GSM beacon" checks need at least 2 searches; reference-free checks still apply |
 | **Weak** or **distant** fake tower (SNR below 5 dB) | paging and area checks weighted down; the MIB must be readable for any check |
 | Receive antenna unsuited to the band | the cell is not received |
@@ -358,7 +380,7 @@ The key stays on the local machine: it is neither sent to the Claude assistant n
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once
-.venv/bin/python -m pytest                      # 233 tests, about 3 min, no radio needed
+.venv/bin/python -m pytest                      # 237 tests, about 3 min, no radio needed
 .venv/bin/python -m hackrf_lab.reference enregistrer   # optional: real reference captures (HackRF required)
 ```
 
@@ -368,7 +390,7 @@ The tests (`tests/` folder) use synthetic signals and a test Zigbee key, with no
 - sweep: surveys (hackrf_sweep format, artifacts, bladeRF software sweep), band exploration (transmitters, merged FSK, rhythm, likely type, bursts);
 - decoders: OOK/FSK, packet comparison and voting between repetitions (synthetic X3D frames), Zigbee (channels, frequency offset, inverted spectrum, Thread) and its decryption, ADS-B, LoRa (identification, full decoding, weak bursts);
 - LTE: convolutional and turbo codes, rate matching, cell search, MIB and SIB1 with 1, 2 or 4 antennas, DCI 1A and 1C, 1.4 to 20 MHz carriers, aliases, SIB content, targeted search, load (occupied RBs, synthetic cell with known load);
-- watch (vigie) and periodic watch (veille): synthetic fake cell, offset clock, ghosts, centre spur, srsRAN signature, paging, cloned cell (confirmed on two captures), isolated area, GSM beacons (detection, clock, full decoding of a synthetic beacon, rules, including those taken from SnoopSnitch), priority-based downgrade and incomplete SIB1 (Rayhunter), watch log (including a round whose search was deleted), period summary (new, disappeared, intermittent cells; persistent signs), GSM clock confirmed by the second capture, 5G NSA indicator compared per band, cell loads kept at each round;
+- watch (vigie) and periodic watch (veille): synthetic fake cell, offset clock, ghosts, centre spur, srsRAN signature, paging, cloned cell (confirmed on two captures), isolated area, GSM beacons (detection, clock, full decoding of a synthetic beacon, rules, including those taken from SnoopSnitch), priority-based downgrade and incomplete SIB1 (Rayhunter), watch log (including a round whose search was deleted), period summary (new, disappeared, intermittent cells; persistent signs), GSM clock confirmed by the second capture, 5G NSA indicator compared per band, cell loads kept at each round, back-to-back registrations on a 2G beacon, 4G jamming (missing cells, rising level, other antenna excluded), IMSI catcher or SMS blaster profile;
 - 5G: polar (PBCH, DCI) and LDPC codes, reading synthetic SSBs (PCI, beams, MIB, inter-symbol phase rotation, noise at −3 dB), synthetic SIB1 (24 or 48 RB CORESET#0, 1 or 2 symbols, combined repetitions), synthetic SIB2 and SIB5 read in their window, LDPC with several code blocks, 5G pass of the search up to the operator read, 5G clock (4G drift, median of the 5G cells, cross-check, single-SSB measurement ignored), removal of a receiver spur without touching the SSB, 5G watch rules (contents, clock, reference), synthetic 5G paging (P-RNTI, PCCH message, short messages) and 5G load, TDD frame (patterns 1 and 2, 20 ms period, 15 kHz reference spacing), SIB2 and SIB5 in a CORESET of their own (interleaved, DMRS counted from point A, widened grid);
 - English translation: every French text in the interface and server has a translation (`python tests/i18n_extract.py` lists missing ones), variable parts are kept, the English guide has the same structure as the French one;
 - web API and WebSocket.
@@ -409,7 +431,7 @@ hackrf_lab/
   lte_tx.py       synthetic LTE transmitter, for tests only (nothing is transmitted)
   cells.py        cell-tower search: 4G band by band (captures, gain, SIB1 and other SIBs, announced carriers and targeted search, aliases),
                   2G beacons, 5G pass (SSB, SIB1 to 5); cell clocks
-  vigie.py        indicators of a fake cell tower (reference = older searches)
+  vigie.py        indicators of a fake cell tower (reference = older searches), IMSI catcher / SMS blaster profile
   gsm.py          GSM (2G) beacons: FCCH detection
   gsm_rx.py       GSM beacons: GMSK, SCH (BSIC, frame), system information SI1–4, paging, frequency lists
   gsm_tx.py       synthetic GSM transmitter, for tests only

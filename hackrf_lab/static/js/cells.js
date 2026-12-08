@@ -500,10 +500,17 @@ const Cells = {
     const ref = v.reference || {};
     const rule = (x) => x.rule ? ` title="${cellsEsc(`${L("Règle")} ${x.code} v${x.rule.v} · ${L("d'après")} ${L(x.rule.src)} · ${L("fausses alertes connues")} : ${L(x.rule.fp)}`)}"` : "";
     const li = (x) => `<li${rule(x)}><span class="lv-${x.level}">${x.level}</span> — ${cellsEsc(L(x.text))}${x.rule ? ' <span class="hint">ⓘ</span>' : ""}</li>`;
-    let h = `<div class="cl-vigie lvb-${worst || "ok"}"><h3>🛡️ Vigie <span class="hint">(fausses antennes relais, « IMSI catchers »)</span>
+    let h = `<div class="cl-vigie lvb-${worst || "ok"}"><h3>🛡️ Vigie <span class="hint">(fausses antennes relais : IMSI catcher, SMS blaster)</span>
       ${worst ? `<span class="tag lv-${worst}">${lvName[worst]}</span>` : '<span class="tag ok">rien d\'anormal</span>'}</h3>
       <p class="hint">Référence : ${ref.n_searches ? `${ref.n_searches} recherche(s) plus ancienne(s), du ${fmt(ref.first)} au ${fmt(ref.last)}, ${ref.n_cells} cellules` : "aucune recherche plus ancienne : seules les règles sans référence s'appliquent (PLMN de test, 2G annoncée…). Refais des recherches à des jours et heures différents."}
       · ${v.n_cells} cellule(s) confirmée(s) examinée(s).</p>`;
+    const pf = v.profile;
+    if (pf) {
+      const why = (pf.why || []).filter((w) => w.kind === pf.kind || pf.kind === "les_deux");
+      h += `<p class="cl-vg-profile"><b>Profil probable</b> <span class="tag lv-${worst}">${L(Cells.PROFILE[pf.kind])}</span> ${cellsEsc(L(pf.text))}
+        ${why.length ? `<br><span class="hint">D'après : ${[...new Set(why.map((w) => w.code))].map(cellsEsc).join(", ")}.</span>` : ""}
+        <br><span class="hint">Seuls quelques signes distinguent les deux usages (inscriptions à la chaîne et brouillage de la 4G pour le SMS blaster ; fausse cellule 4G/5G, appels par IMSI, réenregistrement fréquent pour l'IMSI catcher) : profil à prendre comme une piste.</span></p>`;
+    }
     if (flagged.length) h += flagged.map((c) => `<div class="cl-vg-cell"><b>${frNum(c.f_mhz, 1)} MHz</b> ${cellsEsc(c.band)} · ${cellsEsc(c.operator)} · PCI ${c.pci ?? "—"} <span class="tag lv-${c.verdict}">${c.verdict}</span>
       <ul>${c.findings.map(li).join("")}</ul></div>`).join("");
     const gl = glob.filter((g) => g.level !== "info"), gi = glob.filter((g) => g.level === "info");
@@ -511,9 +518,10 @@ const Cells = {
     if (gi.length || infos.length) {
       h += `<details><summary class="hint">Informations (${gi.length + infos.length})</summary><ul>${gi.map(li).join("")}${infos.map((c) => c.findings.map((x) => `<li${rule(x)}><span class="lv-info">info</span> — ${frNum(c.f_mhz, 1)} MHz ${cellsEsc(L(c.operator))} : ${cellsEsc(L(x.text))}</li>`).join("")).join("")}</ul></details>`;
     }
-    h += `<p class="hint">Réception seule : la vigie juge ce que les antennes diffusent (identité, zone, configuration, balises 2G), pas ce qu'une antenne fait à un téléphone. Aucun signe n'est une preuve (nouvelle antenne, travaux) ; un intercepteur ne tourne souvent que quelques minutes, d'où l'intérêt de recherches régulières. Deux signes moyens comptent comme un fort.</p></div>`;
+    h += `<p class="hint">Réception seule : la vigie juge ce que les antennes diffusent (identité, zone, configuration, balises 2G), pas ce qu'une antenne fait à un téléphone. Aucun signe n'est une preuve (nouvelle antenne, travaux) ; une fausse antenne ne tourne souvent que quelques minutes (un SMS blaster passe souvent en voiture), d'où l'intérêt de recherches régulières. Deux signes moyens comptent comme un fort.</p></div>`;
     return h;
   },
+  PROFILE: { imsi_catcher: "IMSI catcher", sms_blaster: "SMS blaster", les_deux: "IMSI catcher ou SMS blaster", indetermine: "type indéterminé" },
   sibContent(c) {
     const out = {};
     for (const si of c.si || []) Object.assign(out, (si.message || {}).content || {});
@@ -711,7 +719,7 @@ const Veille = {
       const signs = r.flagged.map((c) => `${fr(c.f_mhz.toFixed(1))} ${cellsEsc(c.operator)} <span class="lv-${c.verdict}">${c.verdict}</span> <span class="hint">(${c.signs.map(cellsEsc).join(", ")})</span>`)
         .concat(r.global_findings.map((g) => `<span class="lv-${g.level}">${g.level}</span> <span class="hint">${cellsEsc(g.code)}</span>`)).join("<br>");
       const gone = r.exists === false;
-      h += `<tr${gone ? ' title="Recherche supprimée depuis"' : ` class="vl-row" data-id="${cellsEsc(r.id)}" title="Ouvrir cette recherche"`}><td>${tm(r.t)}${r.stopped ? ' <span class="hint">(interrompue)</span>' : ""}${gone ? ' <span class="hint">(recherche supprimée)</span>' : ""}</td><td>${lv(r.verdict)}</td>
+      h += `<tr${gone ? ' title="Recherche supprimée depuis"' : ` class="vl-row" data-id="${cellsEsc(r.id)}" title="Ouvrir cette recherche"`}><td>${tm(r.t)}${r.stopped ? ' <span class="hint">(interrompue)</span>' : ""}${gone ? ' <span class="hint">(recherche supprimée)</span>' : ""}</td><td>${lv(r.verdict)}${r.profile ? `<br><span class="hint">${L(Cells.PROFILE[r.profile])}</span>` : ""}</td>
         <td class="num">${r.n_cells ?? "—"}</td><td>${signs || "—"}</td><td class="num">${cl(r.appeared)}</td><td class="num">${cl(r.gone)}</td>${bin(r)}</tr>`;
     }
     $("#vl-journal").innerHTML = h + `</tbody></table><p class="hint">Clic sur une ligne : ouvre la recherche. Apparues et disparues : survol pour la liste ; la plupart sont des cellules lointaines vues un tour sur deux — le résumé « Ce qui a changé » ne garde que les changements durables.</p>`;
@@ -793,7 +801,7 @@ const Veille = {
   alert(m) {
     const what = m.flagged.filter((c) => ["moyen", "fort"].includes(c.verdict)).map((c) => `${frNum(c.f_mhz, 1)} MHz ${c.operator} (${c.verdict})`)
       .concat(m.global_findings.filter((g) => ["moyen", "fort"].includes(g.level)).map((g) => L(g.text).slice(0, 80)));
-    const msg = `🛡️ Vigie : signes ${m.verdict}s — ${what.join(" ; ")}`;
+    const msg = `🛡️ Vigie : signes ${m.verdict}s${m.profile ? ` (${L(Cells.PROFILE[m.profile])})` : ""} — ${what.join(" ; ")}`;
     toast(msg, true);
     if (window.Notification && Notification.permission === "granted") new Notification("HackRF Lab — vigie", { body: L(msg) });
   },
