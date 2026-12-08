@@ -914,14 +914,27 @@ class Spectrum:
         buf[:n] = x
         self.X = sfft.fft(buf, workers=FFT_WORKERS)
 
+    def _wrap(self, start, count):
+        """count cases de X à partir de start, en revenant au début après la fin (count ≤ L)."""
+        start %= self.L
+        end = start + count
+        if end <= self.L:
+            return self.X[start:end]
+        return np.concatenate((self.X[start:], self.X[:end - self.L]))
+
     def extract(self, f_shift, fs_out, full=True):
         nb = int(round(self.L * fs_out / self.fs))
         b = f_shift * self.L / self.fs
         sh = int(round(b))
         res = (b - sh) * self.fs / self.L
-        j = _fft_index(nb)
-        Y = self.X[(sh + j) % self.L]
-        if nb > self.L:
+        if nb <= self.L:
+            # mêmes cases que X[(sh + fftfreq) % L], prises par tranches contiguës (2 à 4) au lieu d'un index
+            # par case : fréquences positives depuis sh, puis négatives jusqu'à sh
+            npos = (nb + 1) // 2
+            Y = np.concatenate((self._wrap(sh, npos), self._wrap(sh - nb // 2, nb // 2)))
+        else:
+            j = _fft_index(nb)
+            Y = self.X[(sh + j) % self.L]
             Y[np.abs(j) >= self.L // 2] = 0
         y = sfft.ifft(Y, workers=FFT_WORKERS, overwrite_x=True)
         y *= np.float32(nb / self.L)

@@ -1,9 +1,11 @@
 """Serveur web HackRF Lab : API REST + WebSocket temps réel."""
 import asyncio
+import collections
 import json
 import shutil
 import subprocess
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional
@@ -52,8 +54,8 @@ def _busy_for_garde():
     return _busy_for_veille() or ("une exploration de bande est en cours" if EXPLORE["running"] else None)
 
 
-garde = garde_mod.Garde(hub, RADIO, CALIB, _busy_for_garde, lambda: _all_cells(), STORE.root / "garde")
-veille = veille_mod.Veille(hub, cellsurvey, _busy_for_veille, lambda: _all_cells(), CELLS_DIR,
+garde = garde_mod.Garde(hub, RADIO, CALIB, _busy_for_garde, lambda: _cells_before(), STORE.root / "garde")
+veille = veille_mod.Veille(hub, cellsurvey, _busy_for_veille, lambda: _cells_before(), CELLS_DIR,
                            before_round=garde.yield_radio)
 
 
@@ -212,7 +214,7 @@ async def veille_digest(hours: float = 24.0):
     """Ce qui a changé sur la période (cellules nouvelles, disparues, intermittentes ; signes ; charge)."""
     if not 0.1 <= hours <= 24 * 31:
         _err("Période : 6 min à 31 jours")
-    return await run_in_threadpool(lambda: veille_mod.digest(_all_cells(), hours))
+    return await run_in_threadpool(lambda: veille_mod.digest(_cells_for_digest(hours), hours))
 
 
 @app.get("/api/veille")
@@ -653,26 +655,71 @@ def _cells(cid):
     return json.loads(f.read_text())
 
 
-_CELLS_CACHE = {}   # chemin → (date de modification, recherche complétée) : référence de la vigie
+# Recherches enregistrées, complétées (SIB décodés). Seules celles qui servent sont lues : les 300 dernières
+# avant un instant donné (référence de la vigie, stations déjà vues, balises connues de la garde) ou les
+# périodes du résumé « Ce qui a changé ». Les plus récemment utilisées restent en mémoire (CELLS_CACHE_MAX) :
+# une veille de plusieurs semaines n'occupe pas la mémoire avec toutes ses recherches.
+CELLS_REF_MAX = 300
+CELLS_CACHE_MAX = 700
+_CELLS_CACHE = collections.OrderedDict()   # chemin → (date de modification, recherche complétée)
+_CELLS_LOCK = threading.Lock()
 
 
-def _all_cells():
-    """Toutes les recherches enregistrées, complétées (SIB décodés) ; gardées en mémoire tant que le fichier
-    ne change pas."""
+def _cells_index():
+    """[(instant, chemin)] de toutes les recherches, triées, sans les lire (instant tiré du nom du fichier)."""
     out = []
-    for f in sorted(CELLS_DIR.glob("*.json")) if CELLS_DIR.exists() else []:
-        m = f.stat().st_mtime
-        hit = _CELLS_CACHE.get(f)
-        if hit is None or hit[0] != m:
+    for f in CELLS_DIR.glob("*.json") if CELLS_DIR.exists() else []:
+        try:
+            out.append((time.mktime(time.strptime(f.stem, "%Y%m%d-%H%M%S")), f))
+        except ValueError:
+            continue
+    return sorted(out)
+
+
+def _cells_load(paths):
+    out = []
+    with _CELLS_LOCK:
+        for f in paths:
             try:
-                hit = (m, cells.enrich(json.loads(f.read_text())))
-            except Exception:
+                m = f.stat().st_mtime
+            except OSError:
                 continue
-            _CELLS_CACHE[f] = hit
-        out.append(hit[1])
-    for f in [f for f in _CELLS_CACHE if not f.exists()]:
-        del _CELLS_CACHE[f]
+            hit = _CELLS_CACHE.get(f)
+            if hit is None or hit[0] != m:
+                try:
+                    hit = (m, cells.enrich(json.loads(f.read_text())))
+                except Exception:
+                    continue
+                _CELLS_CACHE[f] = hit
+            _CELLS_CACHE.move_to_end(f)
+            out.append(hit[1])
+        while len(_CELLS_CACHE) > CELLS_CACHE_MAX:
+            _CELLS_CACHE.popitem(last=False)
     return out
+
+
+def _cells_before(t=None, n=CELLS_REF_MAX):
+    """Les n dernières recherches jusqu'à l'instant t (par défaut : maintenant), elle comprise."""
+    idx = _cells_index()
+    if t is not None:
+        idx = [x for x in idx if x[0] <= t + 1]
+    return _cells_load([f for _, f in idx[-n:]])
+
+
+def _cells_for_digest(hours):
+    """Les recherches que veille.digest regarde : la période, celle d'avant (ou, vide, ce qui la précède)."""
+    now = time.time()
+    t0 = now - hours * 3600
+    idx = _cells_index()
+    m = veille_mod.DIGEST_MAX_SEARCHES
+    win = [f for t, f in idx if t0 - 60 <= t <= now + 60][-m - 5:]
+    ref = [f for t, f in idx if t0 - hours * 3600 - 60 <= t < t0 + 60][-m - 5:]
+    if len(ref) <= 1:
+        ref = [f for t, f in idx if t < t0 + 60][-m - 5:]
+    # chaque recherche de la période est jugée par la vigie contre les 60 qui la précèdent
+    first = min((t for t, f in idx if f in set(win)), default=now)
+    older = [f for t, f in idx if t < first + 60][-(vigie.HISTORY_WINDOW + 5):]
+    return _cells_load(sorted(set(win) | set(ref) | set(older)))
 
 
 @app.get("/api/cells/{cid}")
@@ -682,13 +729,13 @@ async def cells_get(cid: str, compare_to: Optional[str] = None):
         if cells.sib_content(c).get("2"):
             c["sig"] = [dict(name=k, same=a, n=b) for k, (a, b) in vigie.signature_match(c).items()]
     try:
-        d["vigie"] = await run_in_threadpool(lambda: vigie.analyse(d, _all_cells()))
+        d["vigie"] = await run_in_threadpool(lambda: vigie.analyse(d, _cells_before(d.get("created"), vigie.HISTORY_WINDOW + 1)))
     except Exception as e:   # la vigie ne doit jamais empêcher d'afficher une recherche
         d["vigie"] = dict(error=f"{type(e).__name__}: {e}")
     d["summary"] = cells.summary(d)
     d["announced"] = cells.announced(d)
     try:
-        d["sites"] = await run_in_threadpool(lambda: cells.sites(d, _all_cells()))
+        d["sites"] = await run_in_threadpool(lambda: cells.sites(d, _cells_before(d.get("created"))))
     except Exception as e:   # comme la vigie : ne jamais empêcher l'affichage
         d["sites"] = dict(error=f"{type(e).__name__}: {e}")
     d["pycrate"] = cells.lte_rrc.pycrate_available()

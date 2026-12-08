@@ -8,7 +8,10 @@ porteuse non modulée) est écarté, de même qu'une pointe isolée (bruit, OFDM
 """
 from __future__ import annotations
 
+import collections
+
 import numpy as np
+from scipy import fft as sfft
 
 TONE_HZ = 1625e3 / 24          # 67,708 kHz
 FRAME_S = 120e-3 / 26          # 4,615 ms
@@ -78,8 +81,12 @@ def tone_offset(x, fs, f_rel, rate=400e3, bw=10e3):
     n = len(x) // d1 * d1
     if n < d1 * 100:
         return None
-    k = np.arange(n)
-    z = (x[:n] * np.exp(-2j * np.pi * f_rel * k / fs)).reshape(-1, d1).mean(axis=1)
+    # translation puis moyenne par blocs de d1 : x[m·d1 + r]·e^(−jw(m·d1 + r)) = e^(−jw·m·d1) · x·e^(−jw·r),
+    # deux petits oscillateurs (d1 et n/d1 valeurs) au lieu d'un de n valeurs
+    w = -2 * np.pi * f_rel / fs
+    lo_r = np.exp(1j * w * np.arange(d1)).astype(np.complex64)
+    z = (np.asarray(x[:n], np.complex64).reshape(-1, d1) * lo_r).mean(axis=1)
+    z = z * np.exp(1j * w * d1 * np.arange(len(z)))
     m = max(1, int(rate // bw))
     z = np.convolve(z, np.ones(m) / m, mode="same")
     p = np.abs(z) ** 2
@@ -135,12 +142,19 @@ def detect_fcch(x, fs, fc, f_lo=None, f_hi=None, ppm=0.0, margin_hz=0.7e6):
         plan.append((arfcn, f_mhz, band, tone, ref))
     n_win = (len(x) - n) // hop + 1
     ratios = np.zeros((len(plan), n_win), np.float32)
+    # canaux regroupés par nombre de cases du canal : une médiane et un maximum pour tout le groupe
+    groups = collections.defaultdict(list)
+    for i, (_, _, _, _, ref) in enumerate(plan):
+        groups[len(ref)].append(i)
+    groups = [(np.array(ii), np.stack([plan[i][3] for i in ii]), np.stack([plan[i][4] for i in ii]))
+              for ii in groups.values()]
+    frames = np.lib.stride_tricks.sliding_window_view(x, n)[::hop][:n_win]
     for j0 in range(0, n_win, 64):
         j1 = min(n_win, j0 + 64)
-        idx = np.arange(j0, j1)[:, None] * hop + np.arange(n)[None, :]
-        P = np.abs(np.fft.fft(x[idx] * win, axis=1)) ** 2
-        for i, (_, _, _, tone, ref) in enumerate(plan):
-            ratios[i, j0:j1] = P[:, tone].max(axis=1) / (np.median(P[:, ref], axis=1) + 1e-20)
+        F = sfft.fft(frames[j0:j1] * win, axis=1, workers=-1)      # simple précision
+        P = F.real ** 2 + F.imag ** 2
+        for ii, tone, ref in groups:
+            ratios[ii, j0:j1] = (P[:, tone].max(axis=2) / (np.median(P[:, ref], axis=2) + 1e-20)).T
     out = []
     thr = 10 ** (THRESH_DB / 10)
     for i, (arfcn, f_mhz, band, _, _) in enumerate(plan):

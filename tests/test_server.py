@@ -177,3 +177,24 @@ def test_balayage_limite_et_fusionne_par_maximum(monkeypatch):
     assert len(sent) == 2 and eng.count == 5
     v = np.frombuffer(sent[1][1 + struct.calcsize("<dd"):], np.float32)
     assert list(v) == [-20.0, -20.0, -20.0, -80.0, -80.0]
+
+
+def test_recherches_chargees_selon_le_besoin(tmp_path, monkeypatch):
+    """Seules les recherches utiles sont lues (les n dernières avant un instant), et la mémoire est bornée."""
+    import json
+    import time
+    monkeypatch.setattr(server, "CELLS_DIR", tmp_path)
+    monkeypatch.setattr(server, "CELLS_CACHE_MAX", 25)
+    server._CELLS_CACHE.clear()
+    t0 = time.time() - 100 * 600
+    for i in range(100):
+        t = t0 + i * 600
+        rid = time.strftime("%Y%m%d-%H%M%S", time.localtime(t))
+        (tmp_path / f"{rid}.json").write_text(json.dumps(dict(id=rid, created=t, cells=[], params={})))
+    last = server._cells_before(n=10)
+    assert [r["created"] for r in last] == [t0 + i * 600 for i in range(90, 100)]
+    mid = server._cells_before(t0 + 40 * 600, n=5)
+    assert [r["created"] for r in mid] == [t0 + i * 600 for i in range(36, 41)]
+    server._cells_before(n=60)
+    assert len(server._CELLS_CACHE) == 25
+    server._CELLS_CACHE.clear()

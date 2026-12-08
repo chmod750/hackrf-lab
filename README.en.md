@@ -142,7 +142,7 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
 **Overview.** At the top of the results, the 🪪 **Overview** card gathers all cells, 2G, 4G and 5G, in one table: operator, radio identifier (BSIC or PCI), area (LAC or TAC), cell identity, SNR, clock offset, load (4G) and watch verdict. The following sections give the details: 2G beacons, 5G, then the 4G table (collapsed by default).
 
-**Base stations.** The 🗼 **4G base stations** card groups 4G cells by station (eNB, taken from the cell identity: ECI = station × 256 + sector) and by operator: bands carried, cells received (frequency, sector, PCI, SNR, load), best SNR, and the number of earlier searches (among those that explored one of its bands) in which the station was already seen. A station often carries several bands and three sectors. Idea taken from NetMonster; station numbers stay in the interface and are never sent to the assistant.
+**Base stations.** The 🗼 **4G base stations** card groups 4G cells by station (eNB, taken from the cell identity: ECI = station × 256 + sector) and by operator: bands carried, cells received (frequency, sector, PCI, SNR, load), best SNR, and the number of earlier searches (among the previous 300, those that explored one of its bands) in which the station was already seen. A station often carries several bands and three sectors. Idea taken from NetMonster; station numbers stay in the interface and are never sent to the assistant.
 
 ![Watch, operator cards and overview of a search (anonymised data: a 001-01 test station is flagged)](docs/img/cells-overview.webp)
 
@@ -392,21 +392,21 @@ The key stays on the local machine: it is neither sent to the Claude assistant n
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once
-.venv/bin/python -m pytest                      # 246 tests, about 3 min, no radio needed
+.venv/bin/python -m pytest                      # 250 tests, about 2.5 min, no radio needed
 .venv/bin/python -m hackrf_lab.reference enregistrer   # optional: real reference captures (HackRF required)
 ```
 
 The tests (`tests/` folder) use synthetic signals and a test Zigbee key, with no radio plugged in. Several reproduce fixed defects to prevent regressions. They cover:
-- reception and captures: automatic gain, cropping and capture size, markers, signal processing (FFT, NFM/AM demodulation), spectrogram and statistics;
+- reception and captures: automatic gain, cropping and capture size, markers, signal processing (FFT, NFM/AM demodulation, fast Live decimation at 20 Msps with no aliasing and no dependence on block boundaries), spectrogram and statistics;
 - radios: selection and detection, 8- and 16-bit samples, single-gain auto gain, per-radio calibration, bladeRF unplugged or stalled, dropped samples;
 - sweep: surveys (hackrf_sweep format, artifacts, bladeRF software sweep), band exploration (transmitters, merged FSK, rhythm, likely type, bursts);
 - decoders: OOK/FSK, packet comparison and voting between repetitions (synthetic X3D frames), Zigbee (channels, frequency offset, inverted spectrum, Thread) and its decryption, ADS-B, LoRa (identification, full decoding, weak bursts);
-- LTE: convolutional and turbo codes, rate matching, cell search, MIB and SIB1 with 1, 2 or 4 antennas, DCI 1A and 1C, 1.4 to 20 MHz carriers, aliases, SIB content, targeted search, load (occupied RBs, synthetic cell with known load);
+- LTE: convolutional and turbo codes, rate matching, cell search, MIB and SIB1 with 1, 2 or 4 antennas, DCI 1A and 1C, 1.4 to 20 MHz carriers, aliases, sub-band extraction identical to direct indexing, SIB content, targeted search, load (occupied RBs, synthetic cell with known load);
 - watch (vigie) and periodic watch (veille): synthetic fake cell, offset clock, ghosts, centre spur, srsRAN signature, paging, cloned cell (confirmed on two captures), isolated area, GSM beacons (detection, clock, full decoding of a synthetic beacon, rules, including those taken from SnoopSnitch), priority-based downgrade and incomplete SIB1 (Rayhunter), watch log (including a round whose search was deleted), period summary (new, disappeared, intermittent cells; persistent signs), GSM clock confirmed by the second capture, 5G NSA indicator compared per band, cell loads kept at each round, back-to-back registrations on a 2G beacon, 4G jamming (missing cells, rising level, other antenna excluded), IMSI catcher or SMS blaster profile, beacon without SI13, changing area, another operator's channel, desynchronised 4G and 5G cells (frame timing measured on two synthetic cells);
 - 2G guard (simulated radio): new beacon spotted then read in detail, uplink access bursts, judgement (SMS blaster), passage summarised, known beacon never read again;
 - 5G: polar (PBCH, DCI) and LDPC codes, reading synthetic SSBs (PCI, beams, MIB, inter-symbol phase rotation, noise at −3 dB), synthetic SIB1 (24 or 48 RB CORESET#0, 1 or 2 symbols, combined repetitions), synthetic SIB2 and SIB5 read in their window, LDPC with several code blocks, 5G pass of the search up to the operator read, 5G clock (4G drift, median of the 5G cells, cross-check, single-SSB measurement ignored), removal of a receiver spur without touching the SSB, 5G watch rules (contents, clock, reference), synthetic 5G paging (P-RNTI, PCCH message, short messages) and 5G load, TDD frame (patterns 1 and 2, 20 ms period, 15 kHz reference spacing), SIB2 and SIB5 in a CORESET of their own (interleaved, DMRS counted from point A, widened grid);
 - English translation: every French text in the interface and server has a translation (`python tests/i18n_extract.py` lists missing ones), variable parts are kept, the English guide has the same structure as the French one;
-- web API and WebSocket.
+- web API and WebSocket, saved searches read on demand (bounded memory).
 
 **Real reference captures.** Synthetic signals reproduce neither real noise, nor the channel, nor the radio's filter, nor neighbouring cells. `python -m hackrf_lab.reference enregistrer` takes, from the latest search, a capture centred on each cell (4G, 2G beacons, 5G) and keeps what the decoders read from it; the test `tests/test_reference.py` then re-reads these captures at every run and reports any difference (identities and messages identical, measurements within a tolerance; a read that improves is not an error). After an intended and verified change to the decoders, `python -m hackrf_lab.reference relire` updates the reference and shows the differences. These captures stay in `captures/reference/`, out of the repository: they would reveal the reception site. Without them, the test is skipped.
 

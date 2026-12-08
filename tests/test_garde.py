@@ -76,13 +76,21 @@ def test_garde_reads_new_beacon_and_summarises_passage(tmp_path, monkeypatch):
     level = {"now": None}
     rng = np.random.default_rng(0)
 
+    synth = {}     # signaux fabriqués une fois par centre (bruit) et par balise, puis mis à l'échelle
+
+    def unit(key, make):
+        if key not in synth:
+            synth[key] = make().astype(np.complex64)
+        return synth[key]
+
     def capture(dev, path, fc, sr, seconds, gain=None):
         if sr == FS:                                    # balayage : balises 40 (connue) et 60 (nouvelle)
             n = int(FS * seconds)
-            x = 0.003 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))
+            x = 0.003 * unit(("bruit", fc, n), lambda: rng.standard_normal(n) + 1j * rng.standard_normal(n))
             for f, amp in ((943.0e6, 0.1), (947.0e6, level["now"])):
                 if amp and abs(f - fc) < 9e6:
-                    x = x + amp * gsm.synth_bcch(FS, seconds, f - fc, snr_db=40, seed=int(f) % 97)
+                    x = x + amp * unit((f, fc, n), lambda: gsm.synth_bcch(FS, seconds, f - fc, snr_db=40,
+                                                                           seed=int(f) % 97))
             return x.astype(np.complex64)
         if abs(fc - (947.0e6 + G.DEEP_OFF)) < 1e3:      # lecture détaillée de la balise
             return _carrier(int(seconds / gsm.FRAME_S), -G.DEEP_OFF, sr, 0.05,

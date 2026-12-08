@@ -391,3 +391,26 @@ def test_rb_load_measures_synthetic_occupancy(load, lo, hi):
     assert lo <= r["load_pct"] <= hi, r
     assert r["cfi_mean"] == 2.0 and r["rb_used"] == "25/25"
     assert cells.load_of(dict(load=[dict(r, snr_db=3.0), dict(r, snr_db=12.0, load_pct=-1)]))["load_pct"] == -1
+
+
+def test_spectrum_extract_identique_a_l_indexation_directe():
+    """Extraction par tranches contiguës : mêmes valeurs que l'ancienne indexation X[(sh + fftfreq) % L],
+    bords du spectre et débit de sortie supérieur au débit d'entrée compris."""
+    from scipy import fft as sfft
+    rng = np.random.default_rng(0)
+    x = (rng.standard_normal(100_003) + 1j * rng.standard_normal(100_003)).astype(np.complex64)
+    sp = L.Spectrum(x, 15.36e6)
+    for f in (0.0, 3.3e6, -7.6e6, 7.6e6, 123.4):
+        for fo in (1.92e6, 7.68e6, 15.36e6, 30.72e6):
+            nb = int(round(sp.L * fo / sp.fs))
+            b = f * sp.L / sp.fs
+            sh = int(round(b))
+            j = L._fft_index(nb)
+            Y = sp.X[(sh + j) % sp.L]
+            if nb > sp.L:
+                Y[np.abs(j) >= sp.L // 2] = 0
+            ref = sfft.ifft(Y) * np.float32(nb / sp.L)
+            res = (b - sh) * sp.fs / sp.L
+            if res:
+                ref = ref * np.exp(np.arange(nb, dtype=np.float32) * np.float32(-2 * np.pi * res / fo) * np.complex64(1j))
+            assert np.allclose(sp.extract(f, fo, full=False), ref, atol=1e-5)
