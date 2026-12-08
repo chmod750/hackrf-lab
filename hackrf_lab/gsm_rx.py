@@ -628,3 +628,49 @@ def summarize(dec):
                         assignments=sum(1 for p in pg if p["type"].startswith("immediate_assignment")),
                         seconds=dec.get("seconds"))
     return cell
+
+
+# ------------------------------------------------------------------ voie montante : salves des téléphones
+
+ACCESS_US = (230.0, 420.0)       # salve d'accès (RACH) : 88 bits utiles ≈ 325 µs
+NORMAL_US = (450.0, 650.0)       # salve normale : 148 bits ≈ 546 µs
+
+
+def uplink_bursts(x, fs, f_rel, thr_db=8.0):
+    """Salves reçues sur un canal montant (téléphones vers la station), comptées sans rien décoder.
+
+    Un téléphone qui s'inscrit, envoie un SMS ou répond à un appel commence par une salve d'accès (RACH,
+    ≈ 325 µs) ; les échanges qui suivent utilisent des salves normales (≈ 546 µs). On ne mesure que la durée
+    et le niveau des salves : ni identité, ni contenu. → dict(seconds, access, normal, access_per_s,
+    normal_per_s, floor_db) ; floor_db : bruit du canal (relatif, pour comparer deux canaux)."""
+    w = baseband(np.asarray(x, np.complex64), fs, f_rel)
+    p = np.abs(w) ** 2
+    k = 8                                       # ≈ 7,4 µs : lisse le bruit sans écraser les fronts
+    p = np.convolve(p, np.ones(k) / k, mode="same")
+    floor = float(np.median(p)) + 1e-20
+    on = p > floor * 10 ** (thr_db / 10)
+    seconds = len(p) / FS
+    d = np.diff(np.concatenate([[0], on.astype(np.int8), [0]]))
+    starts, ends = np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]
+    # trous de moins de 15 µs (creux de la modulation) : même salve
+    runs = []
+    for a, b in zip(starts, ends):
+        if runs and (a - runs[-1][1]) / FS < 15e-6:
+            runs[-1][1] = b
+        else:
+            runs.append([a, b])
+    n_acc = n_norm = 0
+    for a, b in runs:
+        us = (b - a) / FS * 1e6
+        if ACCESS_US[0] <= us <= ACCESS_US[1]:
+            n_acc += 1
+        elif NORMAL_US[0] <= us <= NORMAL_US[1]:
+            n_norm += 1
+    return dict(seconds=round(seconds, 2), access=n_acc, normal=n_norm,
+                access_per_s=round(n_acc / max(seconds, 1e-3), 2), normal_per_s=round(n_norm / max(seconds, 1e-3), 2),
+                floor_db=round(float(10 * np.log10(floor)), 1))
+
+
+def uplink_mhz(f_dl_mhz):
+    """Fréquence montante associée à une balise : 45 MHz plus bas en 900, 95 MHz en 1800."""
+    return round(f_dl_mhz - (95.0 if f_dl_mhz > 1500 else 45.0), 1)

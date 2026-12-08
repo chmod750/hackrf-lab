@@ -216,6 +216,29 @@ def capture_bladerf(dev, fc, seconds, gain):
     return dev.read_samples(int(FS * seconds), skip=BLADERF_SKIP)
 
 
+def capture_auto(dev, path, fc, seconds, gain, amp):
+    """Capture avec ajustement du gain (VGA du HackRF, gain du bladeRF ouvert `dev`) : baisse si ça sature,
+    hausse si c'est trop faible (niveau efficace sous 4 à l'échelle 8 bits). gain (dict) est mis à jour pour
+    la capture suivante. → (échantillons bruts, infos : gain utilisé, % saturé, niveau efficace)."""
+    k = "gain" if dev is not None else "vga"
+    lo, hi = (-15, 60) if k == "gain" else (0, 62)
+    for _ in range(3):
+        used = dict(gain)    # gain de cette capture (celui de `gain` peut encore bouger pour la suivante)
+        if dev is not None:
+            raw = capture_bladerf(dev, fc, seconds, gain["gain"])
+        else:
+            raw = capture(path, fc, seconds, gain["lna"], gain["vga"], amp)
+        clip, rms = levels(raw)
+        if clip > 0.05 and gain[k] >= lo + 6:
+            gain[k] -= 6
+            continue
+        if rms < 4 and clip == 0 and gain[k] <= hi - 6:
+            gain[k] += 6
+            continue
+        break
+    return raw, dict(**used, clip_pct=round(clip, 3), rms=round(rms, 1))
+
+
 def levels(raw):
     """(% saturé, niveau efficace à l'échelle 8 bits) d'une capture brute (HackRF int8 ou bladeRF int16)."""
     return radio_mod.levels(raw)
@@ -409,7 +432,7 @@ def _lte_centered_job(raw, f, ppm, si, sensitive, t):
             rng = lte_rrc.range_of(c["f_dl_hz"])
             c["band_tag"] = rng[2] if rng else "?"
             c["capture_fc"] = f
-            _measure(x[s0:], c, f, t)
+            _measure(x[s0:], c, f, round(t + s0 / FS, 3))
             if sensitive:
                 c["found_by"] = "SIB5"
             if si and c.get("sib1") and c.get("_sync"):
@@ -468,6 +491,13 @@ def _measure(x, c, fc, t):
     """Mesure fine de l'horloge d'une cellule confirmée (ajoutée à c["clock"], avec l'instant de la capture)."""
     if not c.get("confirmed") or not c.get("_sync"):
         return
+    # instant de trame (début de la trame SFN 0, modulo 10,24 s ; et début de trame modulo 10 ms), relatif au
+    # début de la capture : comparé entre cellules d'une même capture (synchronisation, vigie)
+    sy = c["_sync"]
+    if sy.get("frame_1920") is not None and sy.get("sfn") is not None:
+        us = sy["frame_1920"] / 1.92
+        c.setdefault("frame", []).append(dict(t=t, fc=fc, us=round(us % 10000, 1),
+                                              sfn0_ms=round((us / 1000 - sy["sfn"] * 10) % 10240, 4)))
     try:
         r = lte.fine_cfo(x, FS, c, max_frames=CLOCK_FRAMES)
     except Exception:   # une mesure ratée ne doit pas arrêter la recherche
@@ -1087,25 +1117,7 @@ class CellSurvey:
         return n_ok
 
     def _capture_auto(self, path, fc, seconds, gain, amp):
-        """Capture avec ajustement du gain (VGA du HackRF, gain du bladeRF) : baisse si ça sature, hausse si
-        c'est trop faible (niveau efficace sous 4 à l'échelle 8 bits)."""
-        k = "gain" if self._dev is not None else "vga"
-        lo, hi = (-15, 60) if k == "gain" else (0, 62)
-        for _ in range(3):
-            used = dict(gain)    # gain de cette capture (celui de `gain` peut encore bouger pour la suivante)
-            if self._dev is not None:
-                raw = capture_bladerf(self._dev, fc, seconds, gain["gain"])
-            else:
-                raw = capture(path, fc, seconds, gain["lna"], gain["vga"], amp)
-            clip, rms = levels(raw)
-            if clip > 0.05 and gain[k] >= lo + 6:
-                gain[k] -= 6
-                continue
-            if rms < 4 and clip == 0 and gain[k] <= hi - 6:
-                gain[k] += 6
-                continue
-            break
-        return raw, dict(**used, clip_pct=round(clip, 3), rms=round(rms, 1))
+        return capture_auto(self._dev, path, fc, seconds, gain, amp)
 
     @staticmethod
     def _merge(result, c):
@@ -1126,6 +1138,9 @@ class CellSurvey:
                 ld = (o.get("load") or []) + (c.get("load") or [])
                 if ld:
                     best["load"] = ld
+                fr = (o.get("frame") or []) + (c.get("frame") or [])
+                if fr:
+                    best["frame"] = fr
                 if "paging" in other and "paging" not in best:
                     best["paging"] = other["paging"]
                 if other.get("pci_twins") and not best.get("pci_twins"):

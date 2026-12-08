@@ -651,3 +651,82 @@ def test_veille_journal_keeps_profile():
     cur = _search(5, _normal() + [fake], gsm_carriers=[40])
     e = veille.summarize(cur, vigie.analyse(cur, hist + [cur]), hist[-1])
     assert e["profile"] == "imsi_catcher"
+
+
+# ------------------------------------------------------------------ synchronisation des cellules, SI13
+
+def test_lte_frame_timing_measured_per_cell():
+    """Deux cellules d'une même capture, trames décalées de 2,1 ms : l'instant de trame lu (début de trame,
+    modulo 10 ms) donne bien cet écart."""
+    fs = 10e6
+
+    def cell(pci, f_off, delay, seed):
+        enb = T.Enb(cell=pci, n_rb=25, ports=2, sib1=T.sib1_bytes(mcc="001", mnc="01"), seed=seed)
+        return to_capture(enb.frames(100, 6), 25, fs, f_off, snr_db=25, delay_s=delay, seed=seed)
+    a, b = cell(31, -2.2e6, 0.0037, 1), cell(76, 2.2e6, 0.0058, 2)
+    n = min(len(a), len(b))
+    x = (0.5 * a[:n] + 0.5 * b[:n]).astype(np.complex64)
+    got = {c["pci"]: c["_sync"]["frame_1920"] / 1.92 for c in L.scan(x, fs, 1840e6, want_sib1=False)["cells"]
+           if c["confirmed"]}
+    assert set(got) == {31, 76}
+    assert abs(vigie._circ(got[76], got[31], 10000.0) - 2100) < 3
+
+
+def _fcell(f, pci, us, caps=((1840e6, 1.0),), mnc="15"):
+    c = _cell(f, pci, mnc=mnc)
+    c["frame"] = [dict(fc=fc, t=t, us=us) for fc, t in caps]
+    return c
+
+
+def test_lte_desynchronised_cell():
+    """Opérateur dont les cellules sont alignées (référence et recherche) : une cellule décalée de 3 ms est
+    signalée ; sans référence alignée, rien."""
+    hist = []
+    for i in range(3):
+        cs = [_fcell(1810.0, 10, 1000.0 + 3 * i, caps=((1820e6, float(i)),)),
+              _fcell(1830.0, 11, 1012.0, caps=((1820e6, float(i)),))]
+        hist.append(_search(i, cs))
+    cur_cells = [_fcell(1810.0, 10, 4000.0, caps=((1820e6, 9.0),)), _fcell(1830.0, 11, 4010.0, caps=((1820e6, 9.0),)),
+                 _fcell(1825.0, 99, 7100.0, caps=((1820e6, 9.0), (1830e6, 10.0))),
+                 _fcell(1835.0, 12, 4005.0, caps=((1830e6, 10.0),))]
+    cur = _search(5, cur_cells)
+    a = vigie.analyse(cur, hist + [cur])
+    (fc,) = [c for c in a["cells"] if c["pci"] == 99]
+    (f,) = [x for x in fc["findings"] if x["code"] == "lte_desynchro"]
+    assert f["level"] == "fort"                                  # vu dans deux captures
+    assert not any(x["code"] == "lte_desynchro" for c in a["cells"] if c["pci"] != 99 for x in c["findings"])
+    # opérateur qui ne synchronise pas ses cellules : rien
+    for r in hist:
+        r["cells"][1]["frame"][0]["us"] = 6000.0
+    cur["cells"][1]["frame"][0]["us"] = 9000.0
+    cur["cells"][3]["frame"][0]["us"] = 2000.0
+    a = vigie.analyse(cur, hist + [cur])
+    assert not any(x["code"] == "lte_desynchro" for c in a["cells"] for x in c["findings"])
+
+
+def test_nr_desynchronised_cell():
+    def cell(pci, t0, mib=True):
+        # faisceaux 0 à 3 aux symboles 2, 8, 16, 22 après le début de la demi-trame t0 (ms)
+        return dict(pci=pci, mib={"sfn": 1} if mib else None,
+                    ssb=[dict(index=i, t_ms=t0 + (2 + 6 * (i % 2) + 14 * (i // 2)) / 28) for i in range(4)])
+    e1 = dict(ss_ref_mhz=3650.0, capture_fc=3650e6, cells=[cell(10, 3.000), cell(11, 3.004)])
+    e2 = dict(ss_ref_mhz=3655.0, capture_fc=3650e6, cells=[cell(500, 4.300)])
+    fs = vigie.nr_sync_findings([e1, e2])
+    assert [(f["code"], f["level"]) for f in fs] == [("nr_desynchro", "fort")] and "PCI 500" in fs[0]["text"]
+    assert vigie.nr_sync_findings([e1]) == []
+    two = vigie.nr_sync_findings([dict(e1, cells=[cell(10, 3.0), cell(12, 1.0)])])
+    assert {f["level"] for f in two} == {"faible"} and len(two) == 2
+    # autres captures : jamais comparées entre elles
+    assert vigie.nr_sync_findings([e1, dict(e2, capture_fc=3662e6)]) == []
+
+
+def test_gsm_beacon_without_gprs():
+    def car(arfcn, si):
+        return {"arfcn": arfcn, "f_mhz": 935 + 0.2 * arfcn, "snr_db": 20.0,
+                "cell": {"mcc": "208", "mnc": "01", "operator": "Orange", "lac": 5, "si": si}}
+    full = ["SI1", "SI13", "SI2", "SI3", "SI4"]
+    cs = [car(40, full), car(42, full), car(60, ["SI1", "SI2", "SI3", "SI4"])]
+    fs = [f for f in vigie.gsm_cell_findings(cs) if f["code"] == "gsm_sans_gprs"]
+    assert len(fs) == 1 and fs[0]["level"] == "moyen" and "947" in fs[0]["text"]
+    cs[1]["cell"]["si"] = ["SI1", "SI2", "SI3", "SI4"]          # l'opérateur n'en diffuse pas partout : rien
+    assert not [f for f in vigie.gsm_cell_findings(cs) if f["code"] == "gsm_sans_gprs"]

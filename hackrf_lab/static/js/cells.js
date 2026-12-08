@@ -40,6 +40,7 @@ const Cells = {
     WS.on("tab", (t) => t === "cells" && this.load());
     this.load();
     Veille.init();
+    Garde.init();
   },
   // Conseil d'antenne par bande, et bilan pour les bandes cochées
   updAnt() {
@@ -808,3 +809,76 @@ const Veille = {
 };
 const LOAD_WEAK_DB = 6;   // sous ce RSB, la charge est un majorant (voisines sur la même porteuse)
 function cellsEsc(v) { return String(v ?? "").replace(/[<>&"]/g, ""); }
+
+// ------------------------------------------------------------------ garde 2G (balises GSM en continu)
+const Garde = {
+  st: null, rows: [],
+  init() {
+    $("#gd-start").onclick = () => this.start();
+    $("#gd-stop").onclick = async () => this.show(await api("/api/garde/stop", { method: "POST" }));
+    $("#gd-clear").onclick = async () => {
+      if (!this.rows.length || !confirm(L(`Vider le journal de la garde (${this.rows.length} événement(s)) ?`))) return;
+      await api("/api/garde/journal/clear", { method: "POST" });
+      this.load();
+    };
+    WS.on("garde", (m) => this.show(m));
+    WS.on("garde_event", () => this.load());
+    WS.on("garde_alert", (m) => this.alert(m));
+    this.load();
+  },
+  async start() {
+    const bands = [["900", "#gd-900"], ["1800", "#gd-1800"]].filter(([, id]) => $(id).checked).map(([b]) => b);
+    if (!bands.length) return toast("Choisis au moins une bande GSM.", true);
+    if (window.Notification && Notification.permission === "default") Notification.requestPermission();
+    this.show(await api("/api/garde/start", { method: "POST", body: { interval_s: +$("#gd-int").value, bands, uplink: $("#gd-ul").checked } }));
+    toast("Garde 2G démarrée : les balises connues sont celles des recherches enregistrées, puis celles que la garde voit longtemps.");
+  },
+  async load() {
+    const d = await api("/api/garde").catch(() => null);
+    if (!d) return;
+    this.rows = d.journal;
+    this.show(d.status);
+    this.journal(d.journal);
+  },
+  show(st) {
+    this.st = st;
+    $("#gd-start").disabled = !!st.running;
+    $("#gd-stop").disabled = !st.running;
+    const n = (st.beacons || []).length, nw = (st.beacons || []).filter((b) => b.new).length;
+    $("#gd-status").innerHTML = st.running
+      ? `<b>en marche</b> · ${st.cycles} passage(s) · ${n} balise(s)${nw ? ` · <span class="lv-moyen">${nw} nouvelle(s)</span>` : ""} · ${cellsEsc(L(st.message || ""))}`
+      : "arrêtée";
+    $("#gd-sec").hidden = !st.running && !this.rows.length;
+    $("#gd-sum").innerHTML = st.running ? ` : ${n} balise(s) vue(s), ${st.n_known} connue(s)` : (this.rows.length ? ` : ${this.rows.length} événement(s)` : "");
+    this.beacons(st.beacons || []);
+  },
+  beacons(bs) {
+    if (!bs.length) { $("#gd-beacons").innerHTML = ""; return; }
+    const st = (b) => b.verdict && b.verdict !== "info" ? `<span class="tag lv-${b.verdict}">${b.verdict}</span>${b.profile ? ` <span class="hint">${L(Cells.PROFILE[b.profile])}</span>` : ""}`
+      : b.new ? (b.read ? '<span class="hint">nouvelle, lue : rien d\'anormal</span>' : '<span class="lv-moyen">nouvelle</span>') : '<span class="hint">connue</span>';
+    $("#gd-beacons").innerHTML = `<table><thead><tr><th>Fréquence</th><th>Canal</th><th title="Ton FCCH au-dessus du bruit">RSB</th><th>Opérateur</th><th>État</th></tr></thead><tbody>`
+      + bs.map((b) => `<tr><td>${frNum(b.f_mhz, 1)} MHz</td><td class="num">${b.arfcn}</td><td class="num">${b.snr_db != null ? frNum(b.snr_db, 0) + " dB" : "—"}</td><td>${cellsEsc(b.operator || "—")}</td><td>${st(b)}</td></tr>`).join("")
+      + "</tbody></table>";
+  },
+  journal(rows) {
+    if (!rows.length) { $("#gd-journal").innerHTML = '<p class="hint">Aucun événement : la garde note les balises nouvelles lues en détail, leur passage et les erreurs.</p>'; return; }
+    const tm = (t) => new Date(t * 1000).toLocaleString(I18N.locale, { dateStyle: "short", timeStyle: "medium" });
+    const rule = (x) => x.rule ? ` title="${cellsEsc(`${L("Règle")} ${x.code} v${x.rule.v} · ${L("d'après")} ${L(x.rule.src)} · ${L("fausses alertes connues")} : ${L(x.rule.fp)}`)}"` : "";
+    const li = (x) => `<li${rule(x)}><span class="lv-${x.level}">${x.level}</span> — ${cellsEsc(L(x.text))}${x.rule ? ' <span class="hint">ⓘ</span>' : ""}</li>`;
+    const kind = { lecture: "🔎 Lecture détaillée", passage: "🚗 Passage terminé", erreur: "⚠️ Erreur" };
+    const ul = (u, r) => u ? `<br><span class="hint">Voie montante : ${frNum(u.access_per_s, 1)} salve(s) d'accès/s${r ? `, contre ${frNum(r.access_per_s, 1)} sur la balise ${frNum(r.f_mhz, 1)} MHz` : ""}.</span>` : "";
+    $("#gd-journal").innerHTML = rows.slice(0, 100).map((e) => {
+      if (e.kind === "erreur") return `<div class="cl-vg-cell"><b>${tm(e.t)}</b> ${L(kind.erreur)} <span class="hint">${cellsEsc(L(e.reason || ""))}</span></div>`;
+      const v = e.verdict && e.verdict !== "info" ? `<span class="tag lv-${e.verdict}">${e.verdict}</span>` : '<span class="tag ok">rien d\'anormal</span>';
+      const pf = e.profile ? ` <span class="tag lv-${e.verdict}">${L(Cells.PROFILE[e.profile])}</span>` : "";
+      const dur = e.kind === "passage" ? ` <span class="hint">(${L(`vue ${Math.max(1, Math.round((e.last - e.first) / 60))} min`)})</span>` : "";
+      return `<div class="cl-vg-cell"><b>${tm(e.t)}</b> ${L(kind[e.kind] || e.kind)} · <b>${frNum(e.f_mhz, 1)} MHz</b> (canal ${e.arfcn})${e.operator ? " · " + cellsEsc(e.operator) : ""}${dur} ${v}${pf}
+        ${ul(e.ul, e.ul_ref)}${(e.findings || []).length ? `<ul>${e.findings.map(li).join("")}</ul>` : ""}</div>`;
+    }).join("");
+  },
+  alert(m) {
+    const msg = `📡 Garde 2G : balise ${frNum(m.f_mhz, 1)} MHz, signes ${m.verdict}s${m.profile ? ` (${L(Cells.PROFILE[m.profile])})` : ""}`;
+    toast(msg, true);
+    if (window.Notification && Notification.permission === "granted") new Notification("HackRF Lab — garde 2G", { body: L(msg) });
+  },
+};

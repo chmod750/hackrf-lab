@@ -6,7 +6,7 @@ import subprocess
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
@@ -14,7 +14,8 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import analysis, calib, cells, explore, inventory, packets, radio as radio_mod, veille as veille_mod, vigie
+from . import analysis, calib, cells, explore, garde as garde_mod, inventory, packets, radio as radio_mod, \
+    veille as veille_mod, vigie
 from .captures import EXT_FORMAT, FORMATS, CaptureStore, parse_mayhem_txt
 from .assistant import Assistant
 from .engines import Hub, RxEngine, SweepEngine
@@ -46,7 +47,14 @@ def _busy_for_veille():
     return None
 
 
-veille = veille_mod.Veille(hub, cellsurvey, _busy_for_veille, lambda: _all_cells(), CELLS_DIR)
+def _busy_for_garde():
+    """Raison pour laquelle la garde 2G doit attendre (radio prise ailleurs), ou None."""
+    return _busy_for_veille() or ("une exploration de bande est en cours" if EXPLORE["running"] else None)
+
+
+garde = garde_mod.Garde(hub, RADIO, CALIB, _busy_for_garde, lambda: _all_cells(), STORE.root / "garde")
+veille = veille_mod.Veille(hub, cellsurvey, _busy_for_veille, lambda: _all_cells(), CELLS_DIR,
+                           before_round=garde.yield_radio)
 
 
 @asynccontextmanager
@@ -54,6 +62,7 @@ async def lifespan(app):
     hub.loop = asyncio.get_running_loop()
     yield
     veille.stop()
+    garde.stop()
     rx.stop()
     sweep.stop()
     cellsurvey.stop()
@@ -93,8 +102,8 @@ class RadioParams(BaseModel):
 async def radio_set(p: RadioParams):
     if p.kind not in radio_mod.PROFILES:
         _err("Radio inconnue")
-    if p.kind != RADIO.get() and (_radio_busy() or veille.status().get("running")):
-        _err("La radio est en cours d'utilisation (Live, balayage, recherche ou veille) : arrête-la avant d'en changer.")
+    if p.kind != RADIO.get() and (_radio_busy() or veille.status().get("running") or garde.running):
+        _err("La radio est en cours d'utilisation (Live, balayage, recherche, veille ou garde 2G) : arrête-la avant d'en changer.")
     RADIO.set(p.kind)
     info = await run_in_threadpool(RADIO.info)
     hub.json(type="radio", **info)
@@ -106,7 +115,7 @@ async def radio_set(p: RadioParams):
 async def device():
     kind = RADIO.get()
     label = radio_mod.PROFILES[kind]["label"]
-    if _radio_busy():
+    if _radio_busy() or garde.capturing:
         return dict(busy=True, info=f"Le {label} est en cours d'utilisation par le labo.")
 
     def info():
@@ -123,7 +132,44 @@ async def device():
 @app.get("/api/status")
 async def status():
     return dict(rx=rx.status(), sweep=sweep.status(), cells=cellsurvey.status(), calibration=CALIB.get(),
-                veille=veille.status())
+                veille=veille.status(), garde=garde.status())
+
+
+class GardeParams(BaseModel):
+    interval_s: float = 20
+    bands: List[str] = ["900", "1800"]
+    uplink: bool = True
+    deep_s: float = 6.0
+    lna: int = 24
+    vga: int = 20
+    gain: int = 40
+
+
+@app.post("/api/garde/start")
+async def garde_start(p: GardeParams):
+    try:
+        garde.start(p.interval_s, p.bands, p.uplink, p.deep_s, p.lna, p.vga, p.gain)
+    except Exception as e:
+        _err(e)
+    return garde.status()
+
+
+@app.post("/api/garde/stop")
+async def garde_stop():
+    await run_in_threadpool(garde.stop)
+    return garde.status()
+
+
+@app.get("/api/garde")
+async def garde_get(limit: int = 200):
+    return dict(status=garde.status(), journal=garde.journal(max(1, min(limit, 2000))))
+
+
+@app.post("/api/garde/journal/clear")
+async def garde_clear():
+    garde.clear()
+    hub.json(type="garde_event")
+    return dict(ok=True)
 
 
 class VeilleParams(BaseModel):
@@ -265,6 +311,7 @@ def _rxp(p: RxParams):
 async def rx_start(p: RxParams):
     d = _rxp(p)
     _free_for_rx()
+    await run_in_threadpool(garde.yield_radio)
     sweep.stop()
     try:
         await run_in_threadpool(rx.start, **d)
@@ -351,6 +398,7 @@ async def sweep_start(p: SweepParams):
     if not (2445 <= p.bin <= 5_000_000):
         _err("Résolution invalide (2445 Hz – 5 MHz)")
     _free_for_rx()
+    await run_in_threadpool(garde.yield_radio)
     await run_in_threadpool(rx.stop)
     await asyncio.sleep(0.3)
     try:
@@ -387,6 +435,7 @@ async def inventory_run(p: InventoryParams):
     if not (0 <= p.f0 < p.f1 <= 7250) or not (1 <= p.sweeps <= 200):
         _err("Paramètres invalides")
     _free_for_rx()
+    await run_in_threadpool(garde.yield_radio)
     await run_in_threadpool(rx.stop)
     await run_in_threadpool(sweep.stop)
     await asyncio.sleep(0.3)
@@ -455,6 +504,7 @@ async def explore_run(p: ExploreParams):
     if EXPLORE["running"]:
         _err("Exploration déjà en cours")
     _free_for_rx()
+    await run_in_threadpool(garde.yield_radio)
     await run_in_threadpool(rx.stop)
     await run_in_threadpool(sweep.stop)
     await asyncio.sleep(0.3)
@@ -528,6 +578,7 @@ async def explore_capture(p: ExploreCaptureParams):
     if EXPLORE["running"]:
         _err("Exploration en cours : attends la fin ou arrête-la.")
     _free_for_rx()
+    await run_in_threadpool(garde.yield_radio)
     try:
         return await run_in_threadpool(_explore_capture, p)
     except Exception as e:
@@ -560,6 +611,7 @@ async def cells_start(p: CellsParams):
         _err("Durée par capture : 0,1 à 1 s")
     await run_in_threadpool(rx.stop)
     await run_in_threadpool(sweep.stop)
+    await run_in_threadpool(garde.yield_radio)
     await asyncio.sleep(0.3)
     try:
         cellsurvey.start(p.bands, p.lna, p.vga, p.amp, p.seconds, store=STORE, keep=p.keep, note=p.note,

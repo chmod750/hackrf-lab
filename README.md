@@ -2,7 +2,7 @@
 
 🇬🇧 [English version](README.en.md)
 
-HackRF Lab est un laboratoire web local destiné à l'apprentissage et à l'analyse radio, conçu d'abord pour le **HackRF One** (et, en option, son PortaPack). Le **bladeRF 2.0 micro** est aussi pris en charge, et un **RTL-SDR** classique le sera bientôt (voir [Radios prises en charge](#radios-prises-en-charge--hackrf-one-ou-bladerf-20-micro)). Au programme : visualisation et écoute en temps réel, enregistrement, analyse de signaux, identification des antennes relais 2G, 4G et 5G, mesure de leur activité (charge 4G) et détection de fausses antennes relais (« IMSI catchers »). Interface en français ou en anglais.
+HackRF Lab est un laboratoire web local destiné à l'apprentissage et à l'analyse radio, conçu d'abord pour le **HackRF One** (et, en option, son PortaPack). Le **bladeRF 2.0 micro** est aussi pris en charge, et un **RTL-SDR** classique le sera bientôt (voir [Radios prises en charge](#radios-prises-en-charge--hackrf-one-ou-bladerf-20-micro)). Au programme : visualisation et écoute en temps réel, enregistrement, analyse de signaux, identification des antennes relais 2G, 4G et 5G, mesure de leur activité (charge 4G) et détection de fausses antennes relais, avec leur profil probable : **IMSI catcher** ou **SMS blaster**. Une veille relance la recherche à intervalle régulier, et une garde 2G surveille en continu les balises GSM de passage. Interface en français ou en anglais.
 
 <!-- sommaire -->
 **Sommaire**
@@ -18,6 +18,7 @@ HackRF Lab est un laboratoire web local destiné à l'apprentissage et à l'anal
   - [Captures et analyse : étude d'un enregistrement](#captures-et-analyse--étude-dun-enregistrement)
   - [Apprendre](#apprendre)
 - [Fausses antennes (IMSI catcher, SMS blaster) : ce qui est détecté, ce qui ne l'est pas](#fausses-antennes-imsi-catcher-sms-blaster--ce-qui-est-détecté-ce-qui-ne-lest-pas)
+  - [Profil probable : IMSI catcher ou SMS blaster](#profil-probable--imsi-catcher-ou-sms-blaster)
   - [Scénarios détectés](#scénarios-détectés)
   - [Scénarios non détectés ou mal détectés](#scénarios-non-détectés-ou-mal-détectés)
   - [Méthodes de mesure](#méthodes-de-mesure)
@@ -49,7 +50,7 @@ HackRF Lab est un laboratoire web local destiné à l'apprentissage et à l'anal
 
 ## Radios prises en charge : HackRF One ou bladeRF 2.0 micro
 
-Le laboratoire a été conçu pour le **HackRF One** : c'est la radio de référence, avec laquelle toutes les fonctions ont été mises au point. Le **bladeRF 2.0 micro** (xA4 ou xA9) est pris en charge pour tout, sauf les captures de référence. La prise en charge d'un **RTL-SDR** classique (environ 24 MHz – 1,7 GHz) est prévue. Une seule radio sert à la fois. La radio se choisit dans l'en-tête (📻) ; le choix est enregistré dans `captures/radio.json`. Sans choix enregistré, le HackRF est pris s'il est branché, sinon le bladeRF. On ne peut pas changer de radio pendant le Live, un balayage, une recherche ou la veille.
+Le laboratoire a été conçu pour le **HackRF One** : c'est la radio de référence, avec laquelle toutes les fonctions ont été mises au point. Le **bladeRF 2.0 micro** (xA4 ou xA9) est pris en charge pour tout, sauf les captures de référence. La prise en charge d'un **RTL-SDR** classique (environ 24 MHz – 1,7 GHz) est prévue. Une seule radio sert à la fois. La radio se choisit dans l'en-tête (📻) ; le choix est enregistré dans `captures/radio.json`. Sans choix enregistré, le HackRF est pris s'il est branché, sinon le bladeRF. On ne peut pas changer de radio pendant le Live, un balayage, une recherche, la veille ou la garde 2G.
 
 | | HackRF One | bladeRF 2.0 micro |
 |---|---|---|
@@ -186,6 +187,8 @@ Si le SIB1 reste illisible, l'opérateur est déduit du bloc de fréquences que 
 
 **Veille.** La **veille** (carte 🛡️ Veille du panneau de gauche) relance la recherche toutes les 5 minutes à 1 heure. Elle n'utilise jamais la radio pendant une session Live ou un balayage : le tour est reporté, ou interrompu si une session Live démarre. Chaque tour est enregistré dans `captures/cells/` (environ 0,2 Mo) ; la veille fonctionne tant que le serveur est actif. Le journal et la carte 📋 **Ce qui a changé** sont regroupés sous les résultats de la recherche, dans une section repliée dont le titre résume la veille (nombre de tours, alertes).
 
+**Garde 2G.** La **garde 2G** (carte 📡 Garde 2G du panneau de gauche) surveille les balises GSM en continu, toutes les 10 secondes à 1 minute : 0,25 s de capture par tranche de 20 MHz des bandes 900 et 1800, et recherche des balises (calcul léger). Elle vise les fausses stations **de passage**, comme un SMS blaster dans un véhicule, que la veille peut manquer entre deux tours. Une balise **nouvelle** (absente des recherches enregistrées et de ce que la garde a déjà vu longtemps) et assez forte (12 dB), vue deux fois de suite, est **lue en détail** : quelques secondes sur la balise (messages système, blocs de contrôle), puis 2 s sur sa voie montante et sur celle d'une balise connue, pour compter les salves des téléphones. La vigie la juge et en tire un profil. Quand la balise disparaît, la garde résume son **passage** (durée, niveau qui monte puis redescend). Une alerte part dès un signe moyen ou fort. La garde cède la radio dès que l'utilisateur lance le Live, un balayage, une recherche ou une exploration, et pendant chaque tour de veille ; elle reprend seule quand la radio est libre. Pour qu'une fausse station déjà présente au démarrage ne soit pas apprise comme « connue », mieux vaut avoir fait une recherche avant. Journal : `captures/garde/`. Le tableau des balises vues et les événements sont regroupés sous les résultats, dans la section repliée 📡 **Garde 2G**.
+
 **Journal de la veille.** Il s'ouvre sur deux graphiques : nombre de cellules à chaque tour (avec les tours où la vigie a relevé des indices), puis charge 4G moyenne de chaque opérateur (détail par cellule au survol). Il consigne à chaque tour le verdict, les indices et le nombre de cellules apparues ou disparues (liste au survol ; un clic ouvre la recherche correspondante) ; une alerte, accompagnée d'une notification du navigateur si celle-ci est autorisée, est émise dès un indice moyen ou fort. Le bouton 🗑 d'une ligne retire ce tour du journal, et **Vider le journal** les retire tous. Si la case « supprimer aussi les recherches de ces tours » est cochée, les recherches faites par la veille sont aussi supprimées ; jamais celles lancées à la main. Le résumé « Ce qui a changé » est calculé sur ces recherches.
 
 ![Journal de la veille : cellules et verdicts de la vigie à chaque tour, charge 4G par opérateur (données anonymisées)](docs/img/veille-journal.webp)
@@ -261,7 +264,7 @@ Une fausse antenne relais se présente comme une antenne d'opérateur, plus puis
 - **IMSI catcher** : relever l'identité permanente des téléphones proches (IMSI), les suivre, parfois les faire basculer en 2G, faiblement chiffrée, pour les écouter. En 4G, 5G ou 2G ; il peut rester longtemps au même endroit et cherche à passer inaperçu.
 - **SMS blaster** : station 2G (en 2G, le téléphone ne vérifie pas le réseau) qui attire tous les téléphones d'un quartier, leur envoie un SMS, souvent d'hameçonnage, puis les relâche. Souvent dans un véhicule, donc quelques minutes au même endroit ; il brouille souvent la 4G pour pousser les téléphones vers la 2G.
 
- La vigie de l'onglet Antennes relais fonctionne uniquement en **réception** : elle analyse ce que les antennes diffusent à tous. La plupart des indices valent pour les deux. Les tableaux ci-dessous indiquent, pour chaque scénario, le contrôle qui le révèle, le niveau de l'indice et les conditions requises. Deux indices moyens équivalent à un indice fort. **Aucun indice ne constitue une preuve** : une nouvelle antenne légitime, des travaux ou une cellule éloignée peuvent en produire.
+La vigie de l'onglet Antennes relais fonctionne uniquement en **réception** : elle analyse ce que les antennes diffusent à tous. La plupart des indices valent pour les deux. Les tableaux ci-dessous indiquent, pour chaque scénario, le contrôle qui le révèle, le niveau de l'indice et les conditions requises. Deux indices moyens équivalent à un indice fort. **Aucun indice ne constitue une preuve** : une nouvelle antenne légitime, des travaux ou une cellule éloignée peuvent en produire.
 
 « Référence » : les recherches antérieures (60 au maximum) ; « même recherche » : les autres cellules reçues simultanément. Les contrôles sans référence sont actifs dès la première recherche.
 
@@ -273,8 +276,8 @@ Dès que la vigie relève des indices moyens ou forts, elle donne un profil prob
 
 | Profil | Indices qui y conduisent |
 |---|---|
-| **SMS blaster** | balise 2G dont les blocs de contrôle attribuent un canal à un téléphone à la chaîne (inscriptions, puis SMS), surtout sans appel de recherche ; brouillage de la 4G, s'il s'accompagne d'une balise 2G suspecte |
-| **IMSI catcher** | indice moyen ou fort sur une cellule 4G ou 5G (les SMS blasters connus n'émettent qu'en 2G) ; appels de recherche par IMSI ; réenregistrement périodique très fréquent (T3212), pour revoir souvent les téléphones |
+| **SMS blaster** | balise 2G dont les blocs de contrôle attribuent un canal à un téléphone à la chaîne (inscriptions, puis SMS), surtout sans appel de recherche ; brouillage de la 4G, s'il s'accompagne d'une balise 2G suspecte ; zone (LAC) qui change sans cesse sur la même station ; balise de passage dont le niveau monte puis redescend (émetteur qui se déplace) |
+| **IMSI catcher** | indice moyen ou fort sur une cellule 4G ou 5G (les SMS blasters connus n'émettent qu'en 2G) ; appels de recherche par IMSI ; réenregistrement périodique très fréquent (T3212), pour revoir souvent les téléphones ; cellule 4G ou 5G désynchronisée |
 | Les deux | indices des deux colonnes |
 | Type indéterminé | seulement des indices communs (balise 2G nouvelle, zone isolée, horloge, PLMN…) |
 
@@ -308,7 +311,13 @@ Le profil est une piste, pas un verdict : seuls quelques indices distinguent les
 | **Fausse station 5G** (SIB1 et fréquence) | PLMN de test (MCC 001 ou 999, réglages par défaut de srsRAN / OpenAirInterface) ; opérateur annoncé différent du titulaire du bloc de fréquences ; PLMN inconnu ou étranger ; porteuse qui déborde du bloc de l'opérateur ; SSB hors des blocs attribués | fort ; fort ; moyen ; moyen ; moyen (MIB lu) ou faible | sans référence ; SIB1 lu, sauf pour « SSB hors des blocs » ; les contrôles de fréquence s'appuient sur le plan de l'Arcep et ne s'appliquent qu'en France (PLMN 208, ou PLMN non lu) |
 | **SMS blaster** : inscriptions à la chaîne | part des blocs de contrôle (CCCH) qui attribuent un canal à un téléphone (Immediate Assignment) au-delà de 25 % : sans appel de recherche et au moins 3 fois plus que sur les autres balises ; plus que les autres balises seulement ; sans appel de recherche seulement | fort (moyen sans autre balise lue) ; moyen ; faible | sans référence ; au moins 20 blocs de contrôle lus |
 | **Brouillage de la 4G** (pousser les téléphones vers la 2G) | dans une bande déjà explorée au moins 2 fois avec la même radio et la même antenne : la moitié au moins des cellules habituelles absentes, ou niveau reçu monté de 10 dB ou plus | fort si les deux avec une balise 2G suspecte ; moyen si les deux, ou cellules absentes avec une balise 2G suspecte ; faible sinon | référence ; cellule « habituelle » : vue dans les deux tiers des recherches précédentes, à 6 dB au moins |
-| Fausse antenne **de passage** (quelques minutes ; un SMS blaster en voiture) | cellules apparues puis disparues d'un tour à l'autre dans le journal de la 🛡️ veille (et tous les contrôles ci-dessus à chaque tour) | — (journal) | veille active pendant son émission |
+| Fausse antenne **de passage** (quelques minutes ; un SMS blaster en voiture) | cellules apparues puis disparues d'un tour à l'autre dans le journal de la 🛡️ veille (et tous les contrôles ci-dessus à chaque tour) ; en 2G, balise nouvelle repérée par la 📡 garde en 10 à 60 s, lue en détail, et son passage résumé : niveau monté puis redescendu d'au moins 8 dB (et du double de la variation des balises connues) en moins de 30 min | — (journal) ; passage : moyen si le niveau monte et redescend, sinon faible | veille ou garde active pendant son émission ; garde : balise à 12 dB au moins, vue deux fois de suite |
+| Fausse station 2G qui **attire les téléphones** | salves d'accès (≈ 325 µs, comptées sans rien décoder) sur la voie montante de la balise, au moins 1 par seconde et 3 fois plus que sur celle d'une balise connue (fort à 5 fois et 10 salves) | moyen ou fort ; faible sans comparaison | garde 2G, voie montante cochée |
+| Fausse station 2G **réduite au minimum** | aucune annonce de données mobiles (SI13, GPRS/EDGE) alors que toutes les autres balises lues de l'opérateur en diffusent | moyen (2 balises de comparaison), faible (1) | au moins 3 types de messages système lus |
+| Station 2G qui **change de zone** pour forcer les réinscriptions | zone (LAC) différente des lectures précédentes de la même station (même canal, même BSIC) ; changée plusieurs fois | moyen ; fort | référence ou lectures de la garde |
+| Balise sur les **canaux d'un autre opérateur** | canal jusqu'ici utilisé par un autre opérateur seulement ; canal au milieu de la plage d'un autre opérateur, loin de la sienne | fort ; moyen (faible si l'autre opérateur a moins de 4 canaux connus) | référence (2 lectures du canal) ; plages : au moins 3 canaux de l'autre opérateur et 2 du sien |
+| Station 4G **sans horloge de temps commune** | instant de trame décalé de plus de 100 µs de toutes les autres cellules du même opérateur dans la même capture, quand l'opérateur synchronise les siennes (≥ 3 paires alignées à 40 µs près, ≥ 90 %) | fort si vu dans 2 captures, sinon moyen | au moins une autre cellule de l'opérateur dans la même capture ; opérateur synchronisé d'après la référence et la recherche |
+| Station 5G **désynchronisée** (en 3,5 GHz, TDD, toutes les stations émettent au même rythme) | SSB à plus de 100 µs du début de demi-trame des autres cellules de la même capture, elles-mêmes alignées ; avec une seule autre cellule, les deux sont signalées | fort (MIB lu) ou moyen ; faible avec une seule autre cellule | au moins 2 autres cellules 5G dans la capture |
 
 ### Scénarios non détectés ou mal détectés
 
@@ -316,17 +325,18 @@ Le profil est une piste, pas un verdict : seuls quelques indices distinguent les
 |---|---|
 | Ce que la fausse antenne fait **à un seul téléphone** : demande d'IMSI, refus « 4G non autorisée », renvoi vers la 2G ou la 3G, absence de chiffrement | messages adressés à ce téléphone seulement, invisibles depuis l'écoute radio ; seul un outil côté téléphone les voit (Rayhunter de l'EFF, SnoopSnitch sur Android rooté) |
 | IMSI catcher **passif** (il écoute sans émettre) | aucune émission à recevoir |
-| Fausse antenne **haut de gamme** : matériel de vraie station (2 ou 4 antennes, pas de raie), horloge GPS, réglages et voisines recopiés d'une vraie cellule, même zone (TAC) que les cellules voisines | tous les contrôles physiques et de configuration passent ; restent l'absence de paging et, s'il copie une cellule audible, le PCI en double |
+| Fausse antenne **haut de gamme** : matériel de vraie station (2 ou 4 antennes, pas de raie), horloge GPS, réglages et voisines recopiés d'une vraie cellule, même zone (TAC) que les cellules voisines | tous les contrôles physiques et de configuration passent ; restent l'absence de paging et, si elle copie une cellule audible, le PCI en double |
 | Fausse antenne qui **fabrique des appels de recherche** factices | il peut diffuser n'importe quel paging ; le contrôle « aucun paging » ne voit que l'absence |
 | **Copie** d'une cellule **inaudible ici**, ou reçue à plus de 20 dB sous la copie | le second émetteur de même PCI n'est pas visible |
 | Copie **synchronisée** à moins de 62 µs de la vraie cellule | confondue avec les échos et lobes de corrélation |
-| Fausse antenne **5G autonome** (NR SA) bien réglé, ou **3G** (UMTS) | en 5G : une station avec horloge GPS, placée dans le bloc de l'opérateur imité, avec son PLMN, sa zone et ses SIB recopiés, n'est pas distinguée ; un écart d'horloge sous 0,2 ppm n'est pas signalé ; le paging 5G n'est pas lu ; la 3G n'est pas examinée |
+| Fausse antenne **5G autonome** (NR SA) bien réglée, ou **3G** (UMTS) | en 5G : une station avec horloge GPS, placée dans le bloc de l'opérateur imité, avec son PLMN, sa zone et ses SIB recopiés, n'est pas distinguée ; un écart d'horloge sous 0,2 ppm n'est pas signalé ; le paging 5G n'est pas lu ; la 3G n'est pas examinée |
 | Bandes **non explorées** : 1500 MHz (B32), 2600 MHz TDD (B38), 2G 850/1900, 5G hors de la bande 3,5 GHz (700 MHz n28, 2100 MHz n1 partagée avec la 4G, 26 GHz hors de portée des radios), ou bandes décochées | pas de capture |
 | Fausse station 2G sur le **canal d'une balise déjà connue**, avec horloge GPS et réglages recopiés (même LAC, voisines, resélection) | la balise n'est pas « nouvelle », l'horloge est juste et son contenu ressemble à celui des vraies balises (une identité recopiée sur un **autre** canal, elle, est signalée) |
 | **Brouillage** de la 4G sans référence, ou brouillage faible | il faut 2 recherches précédentes de la bande avec la même radio et la même antenne ; un brouillage qui laisse passer la plupart des cellules et monte le niveau de moins de 10 dB n'est pas vu ; les bandes 5G ne sont pas examinées |
-| **SMS blaster** qui n'attire que **peu de téléphones** pendant la capture, ou balise faible | la capture GSM ne dure que 2 s et ne lit que 40 blocs de contrôle ; restent les indices communs d'une fausse station 2G |
+| **SMS blaster** qui n'attire que **peu de téléphones** pendant la capture, ou balise faible | la capture GSM de la recherche ne dure que 2 s et ne lit que 40 blocs de contrôle (la lecture détaillée de la garde : 6 s, tous les blocs) ; la voie montante ne voit que les téléphones assez proches de l'antenne de réception ; restent les indices communs d'une fausse station 2G |
 | **Contenu** des SMS envoyés | jamais lu, par principe (canal dédié adressé à un téléphone) : la vigie ne voit que le nombre d'attributions de canal |
-| Fausse antenne active **entre deux tours** de veille, ou quand la veille et le serveur sont arrêtés | pas de recherche pendant qu'il émet |
+| Fausse antenne active **entre deux tours** de veille, ou quand la veille et le serveur sont arrêtés | pas de recherche pendant qu'il émet ; en 2G, la garde réduit ce trou à 10–60 s, sauf pendant le Live, un balayage ou une recherche (elle cède la radio) |
+| Fausse station 2G **déjà présente** au démarrage de la garde, sans recherche enregistrée avant | la garde apprend comme « connues » les balises vues longtemps (10 passages sur plus de 30 min) ; une recherche enregistrée avant sert de référence |
 | Premières recherches (pas encore de **référence**) | les contrôles « zone jamais vue », « porteuse inconnue », « cellule nouvelle », « balise GSM nouvelle » attendent 2 recherches au moins ; restent les contrôles sans référence |
 | Fausse antenne **faible** ou **lointaine** (RSB sous 5 dB) | paging et zone pondérés à la baisse ; le MIB doit être lisible pour tout contrôle |
 | Antenne de réception inadaptée à la bande | la cellule n'est pas reçue |
@@ -341,6 +351,8 @@ Le profil est une piste, pas un verdict : seuls quelques indices distinguent les
 - **PCI en double** : corrélation du signal de synchronisation cumulée sur 5 ms, recherche d'un second pic hors ±62 µs, confirmé par le SSS.
 - **5G** : l'émetteur remet la phase à zéro au début de chaque symbole OFDM (TS 38.211 § 5.4) ; vue du récepteur, la phase tourne d'un symbole à l'autre (jusqu'à 180°), ce qui est compensé avant toute mesure. Le SIB1 est relu avec le repère de temps du SSB (trame, demi-trame, faisceau) et l'erreur d'horloge de la radio. Le SIB1 est lu sur une capture de 0,36 s centrée sur le CORESET#0 (indiqué par le MIB) ; ses répétitions, environ toutes les 20 ms, sont additionnées jusqu'à obtenir un message valide. Les SIB2 à 5 sont cherchés dans la fenêtre que le SIB1 leur attribue (période et longueur), dans l'espace de recherche des SI, y compris quand il est dans un CORESET propre plutôt que le CORESET#0 ; une seconde capture (1,4 s au plus) est faite si cette fenêtre tombe après la première ; leurs signaux de référence se repèrent depuis le point A de la porteuse, et non depuis le CORESET#0 comme pour le SIB1 (TS 38.211 § 7.4.1.1.2). La charge 5G compte les blocs de ressources occupés dans les créneaux descendants, avec un plancher de bruit pris dans les créneaux montants. Le paging 5G n'est lu que dans le CORESET#0, aux occasions annoncées dans le SIB1 ; la trame TDD complète (premier et second motif, période jusqu'à 20 ms) classe les créneaux, et une occasion qui touche un symbole montant est écartée (TS 38.304). L'horloge d'une cellule 5G est la médiane des fréquences mesurées sur ses SSB ; d'une capture à l'autre, elle varie de ±0,03 à 0,06 ppm sur de vraies cellules, d'où un seuil de 0,2 ppm. Au-dessus de 2,74 GHz, le HackRF ajoute des raies étroites (jusqu'à +35 dB) sur une grille de 625 kHz ; tombées dans le SSB, elles faussaient cette mesure de 0,17 ppm pour certains centres de capture : elles sont retirées avant l'analyse (porteuses pures, soustraites sans toucher au reste du signal). La dérive de la radio est remesurée sur une cellule 4G après la passe 5G, pour encadrer les mesures 5G au lieu de les extrapoler. Une mesure sur moins de 3 SSB reste indicative (≈ dans la vue d'ensemble) et n'est pas un indice pour la vigie.
 - **Balises GSM** : ton FCCH à +67,7 kHz au rythme exact de la multitrame ; leur horloge est mesurée salve par salve (précision ±0,02 à 0,07 ppm) ; démodulation GMSK avec égaliseur (MLSE), décodage des blocs (code convolutif, entrelacement, code de Fire), listes de fréquences des voisines.
+- **Voie montante 2G** (garde) : 2 s sur le canal montant de la balise (45 MHz plus bas en 900, 95 MHz en 1800), énergie lissée, seuil à 8 dB au-dessus du niveau médian ; une salve de 230 à 420 µs est une salve d'accès (≈ 325 µs), de 450 à 650 µs une salve normale. Rien n'est démodulé ; la balise connue de comparaison est mesurée avec le même gain.
+- **Synchronisation 4G et 5G** : chaque recherche note l'instant de trame de chaque cellule 4G (au 1/1,92 µs près, modulo 10 ms) ; seules les cellules d'une même capture sont comparées, ce qui élimine la dérive de la radio. En 5G (TDD), les SSB sont ramenés au début de leur demi-trame (cas C : symboles 2 et 8, 1/28 ms par symbole).
 
 ### Fausses alertes connues et écartées
 
@@ -380,7 +392,7 @@ La clé reste sur la machine locale : elle n'est ni transmise à l'assistant Cla
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # une seule fois
-.venv/bin/python -m pytest                      # 237 tests, environ 3 min, sans radio
+.venv/bin/python -m pytest                      # 246 tests, environ 3 min, sans radio
 .venv/bin/python -m hackrf_lab.reference enregistrer   # facultatif : captures réelles de référence (HackRF requis)
 ```
 
@@ -390,7 +402,8 @@ Les tests (dossier `tests/`) utilisent des signaux synthétiques et une clé Zig
 - balayage : inventaire (format hackrf_sweep, artefacts, balayage logiciel du bladeRF), exploration d'une bande (émetteurs, FSK regroupée, rythme, type probable, salves) ;
 - décodeurs : OOK/FSK, comparaison de paquets et vote entre répétitions (trames X3D synthétiques), Zigbee (canaux, écart de fréquence, spectre inversé, Thread) et son déchiffrement, ADS-B, LoRa (identification, décodage complet, salves faibles) ;
 - LTE : codes convolutif et turbo, adaptation de débit, recherche de cellules, MIB et SIB1 avec 1, 2 ou 4 antennes, DCI 1A et 1C, porteuses de 1,4 à 20 MHz, repliements, contenu des SIB, recherche ciblée, charge (RB occupés, cellule synthétique à charge connue) ;
-- vigie et veille : fausse cellule synthétique, horloge décalée, fantômes, raie centrale, signature srsRAN, paging, copie de cellule (confirmée sur deux captures), zone isolée, balises GSM (détection, horloge, décodage complet d'une balise synthétique, règles, dont celles reprises de SnoopSnitch), rétrogradation par priorité et SIB1 incomplet (Rayhunter), journal de la veille (y compris un tour dont la recherche a été supprimée), résumé d'une période (cellules nouvelles, disparues, intermittentes ; signes persistants), horloge GSM confirmée par la 2e capture, indicateur 5G NSA comparé par bande, charge des cellules gardée à chaque tour, inscriptions à la chaîne sur une balise 2G, brouillage de la 4G (cellules absentes, niveau en hausse, autre antenne écartée), profil IMSI catcher ou SMS blaster ;
+- vigie et veille : fausse cellule synthétique, horloge décalée, fantômes, raie centrale, signature srsRAN, paging, copie de cellule (confirmée sur deux captures), zone isolée, balises GSM (détection, horloge, décodage complet d'une balise synthétique, règles, dont celles reprises de SnoopSnitch), rétrogradation par priorité et SIB1 incomplet (Rayhunter), journal de la veille (y compris un tour dont la recherche a été supprimée), résumé d'une période (cellules nouvelles, disparues, intermittentes ; signes persistants), horloge GSM confirmée par la 2e capture, indicateur 5G NSA comparé par bande, charge des cellules gardée à chaque tour, inscriptions à la chaîne sur une balise 2G, brouillage de la 4G (cellules absentes, niveau en hausse, autre antenne écartée), profil IMSI catcher ou SMS blaster, balise sans SI13, zone qui change, canal d'un autre opérateur, cellules 4G et 5G désynchronisées (instant de trame mesuré sur deux cellules synthétiques) ;
+- garde 2G (radio simulée) : balise nouvelle repérée puis lue en détail, salves d'accès de la voie montante, jugement (SMS blaster), passage résumé, balise connue jamais relue ;
 - 5G : codes polaire (PBCH, DCI) et LDPC, lecture des SSB synthétiques (PCI, faisceaux, MIB, rotation de phase entre symboles, bruit à −3 dB), SIB1 synthétique (CORESET#0 de 24 ou 48 RB, 1 ou 2 symboles, répétitions combinées), SIB2 et SIB5 synthétiques lus dans leur fenêtre, LDPC en plusieurs blocs de code, passe 5G de la recherche jusqu'à l'opérateur lu, horloge 5G (dérive 4G, médiane des cellules 5G, contre-vérification, mesure sur un seul SSB ignorée), retrait d'une raie du récepteur sans toucher au SSB, règles de vigie 5G (contenu, horloge, référence), paging 5G (P-RNTI, message PCCH, messages courts) et charge 5G synthétiques, trame TDD (motifs 1 et 2, période de 20 ms, espacement de référence 15 kHz), SIB2 et SIB5 dans un CORESET propre (entrelacé, DMRS repérés depuis le point A, grille élargie) ;
 - traduction anglaise : chaque texte français de l'interface et du serveur a sa traduction (`python tests/i18n_extract.py` liste les manquants), parties variables conservées, guide anglais de même structure que le français ;
 - API web et WebSocket.
@@ -433,7 +446,7 @@ hackrf_lab/
                   balises 2G, passe 5G (SSB, SIB1 à 5) ; horloge des cellules
   vigie.py        indices de fausse antenne relais (référence = recherches plus anciennes), profil IMSI catcher / SMS blaster
   gsm.py          balises GSM (2G) : détection du FCCH
-  gsm_rx.py       balises GSM : GMSK, SCH (BSIC, trame), messages système SI1–4, paging, listes de fréquences
+  gsm_rx.py       balises GSM : GMSK, SCH (BSIC, trame), messages système SI1–4, paging, listes de fréquences ; salves de la voie montante
   gsm_tx.py       émetteur GSM synthétique, pour les tests seulement
   nr.py           5G NR (n78) : SSB, PSS/SSS (PCI), faisceaux (DMRS), PBCH et DCI (code polaire), MIB
   nr_tables.py    tables des codes polaire et LDPC (TS 38.212)
@@ -443,20 +456,21 @@ hackrf_lab/
   nr_tx.py        émetteur synthétique de SSB, SIB1, SI et paging, pour les tests seulement
   reference.py    captures réelles de référence : enregistrement, relecture, comparaison (hors dépôt)
   veille.py       recherches relancées à intervalle régulier, journal et alertes de la vigie
+  garde.py        garde 2G : balises GSM en continu, lecture détaillée des nouvelles, passage
   calib.py        calibration de l'horloge de chaque radio d'après les antennes relais (correction de l'accord)
   assistant.py    assistant Claude (outils : activité, analyse, comparaison de paquets)
   static/         interface (HTML, CSS, JS sans dépendance externe) ; js/i18n.js traduit l'affichage d'après
                   le catalogue js/i18n-en.js (clé = texte français) ; guide Apprendre : learn.js, learn-en.js
 tests/            tests pytest (sans matériel)
 captures/         captures (non versionnées sauf les démos) ; captures/inventories/ : inventaires ;
-                  captures/cells/ : recherches d'antennes relais
+                  captures/cells/ : recherches d'antennes relais ; captures/garde/ : journal de la garde 2G
 ```
 
 **API REST** (toutes les réponses en JSON sauf mention contraire)
 
 | Méthode | Route | Rôle |
 |---|---|---|
-| GET | `/api/status` | état de la réception, du balayage, de la recherche d'antennes relais et de la veille |
+| GET | `/api/status` | état de la réception, du balayage, de la recherche d'antennes relais, de la veille et de la garde 2G |
 | GET | `/api/device` | sortie de `hackrf_info` ou de `bladeRF-cli -e info` (si la radio est libre) |
 | GET, POST | `/api/radio` | radio choisie, radios branchées, profils / changer de radio (`kind` : `hackrf` ou `bladerf`) |
 | POST | `/api/rx/start`, `/api/rx/set`, `/api/rx/stop` | démarrer, régler (fréquence, échantillonnage, gains, démodulation), arrêter la réception |
@@ -468,6 +482,7 @@ captures/         captures (non versionnées sauf les démos) ; captures/invento
 | POST | `/api/explore`, `/api/explore/stop`, `/api/explore/capture` | explorer une bande (émetteurs, rythme, type), l'arrêter, capturer un émetteur (salves repérées) |
 | POST | `/api/cells/start`, `/api/cells/stop` | lancer (`bands`, gains, durée, `si`, `targeted`, `antenna`, `keep`, `note`) / arrêter une recherche d'antennes relais (progression par WebSocket) |
 | GET / DELETE | `/api/cells`, `/api/cells/{id}` | lister, lire (avec résumé par opérateur, porteuses annoncées, analyse de la vigie, `?compare_to=` pour comparer deux recherches), supprimer une recherche |
+| POST / GET | `/api/garde/start`, `/api/garde/stop`, `/api/garde`, `/api/garde/journal/clear` | garde 2G : démarrer (`interval_s`, `bands` 900/1800, `uplink`, `deep_s`), arrêter, état (balises vues) et journal, vider le journal |
 | POST / GET | `/api/veille/start`, `/api/veille/stop`, `/api/veille/now`, `/api/veille` | veille : démarrer (`interval_min`, `bands`, `targeted`), arrêter, lancer un tour tout de suite, état et journal |
 | POST | `/api/veille/journal/delete` | retirer des tours du journal (`times` : heures des tours, `null` : tout ; `searches` : supprimer aussi leurs recherches) |
 | POST | `/api/analyze/cancel` | arrêter l'analyse de capture en cours |
@@ -484,6 +499,6 @@ captures/         captures (non versionnées sauf les démos) ; captures/invento
 | GET | `/api/captures/{id}/export`, `/raw` | export .cs8 ou PortaPack (.zip), fichier IQ brut |
 | POST | `/api/import` | import d'un fichier IQ (+ .TXT du PortaPack) |
 | GET / POST | `/api/assistant/status`, `/api/assistant`, `/api/assistant/reset` | assistant Claude (réponse en flux SSE) |
-| WebSocket | `/ws` | flux temps réel (binaire : 1 = spectre, 2 = audio, 3 = balayage ; JSON : statuts, repères, gain auto, recherche d'antennes relais, veille et alertes) |
+| WebSocket | `/ws` | flux temps réel (binaire : 1 = spectre, 2 = audio, 3 = balayage ; JSON : statuts, repères, gain auto, recherche d'antennes relais, veille, garde 2G et alertes) |
 
 **Fichiers de configuration locaux** (jamais versionnés) : `.env` (`ANTHROPIC_API_KEY`, `ZIGBEE_NETWORK_KEY`, `HACKRF_LAB_MODEL`, `HACKRF_LAB_EFFORT`) et `zigbee_devices.json` (noms des appareils Zigbee). Modèles fournis : `.env.example`, `zigbee_devices.example.json`.

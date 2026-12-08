@@ -182,6 +182,27 @@ RULES = {
     "brouillage_4g": dict(v=1, src="HackRF Lab (méthode publiée des SMS blasters : brouiller la 4G pour pousser vers la 2G)",
                           fp="Antenne déplacée ou changée, panne ou maintenance d'une station, réception différente "
                              "(météo, porte ouverte) ; seule, jamais plus que moyen."),
+    "gsm_sans_gprs": dict(v=1, src="HackRF Lab", fp="Balise dont le SI13 n'a pas été lu (capture courte, balise faible) ; "
+                                                     "opérateur qui coupe la 2G data sur certaines stations."),
+    "gsm_acces": dict(v=1, src="HackRF Lab (voie montante : salves d'accès comptées, rien de décodé)",
+                      fp="Heure de pointe sur une vraie station ; téléphones très proches de l'antenne de réception ; "
+                         "seuils non calibrés sur une vraie fausse station."),
+    "gsm_lac_change": dict(v=1, src="HackRF Lab (SnoopSnitch A1/A2, dans le temps)",
+                           fp="Réorganisation des zones par l'opérateur."),
+    "gsm_lac_cycle": dict(v=1, src="HackRF Lab (déroulé publié des SMS blasters)",
+                          fp="Aucune connue sur un vrai réseau (zones stables) ; deux stations de même BSIC captées "
+                             "tour à tour sur le même canal (réutilisation de fréquence)."),
+    "gsm_canal_autre": dict(v=1, src="HackRF Lab (comme « freq_autre » en 4G)",
+                            fp="Canal réattribué entre opérateurs (rare, annoncé par l'Arcep)."),
+    "gsm_canal_hors_plage": dict(v=1, src="HackRF Lab", fp="Opérateur dont les canaux ne sont pas d'un seul tenant ; "
+                                                            "peu de balises connues."),
+    "gsm_passage": dict(v=1, src="HackRF Lab (garde 2G)",
+                        fp="Balise lointaine qui va et vient avec la propagation ; personne qui passe près de l'antenne "
+                           "de réception."),
+    "lte_desynchro": dict(v=1, src="HackRF Lab",
+                          fp="Cellule très lointaine (> 15 km) ; opérateur qui ne synchronise qu'une partie de ses sites."),
+    "nr_desynchro": dict(v=1, src="HackRF Lab (synchronisation TDD exigée en 3,5 GHz)",
+                         fp="Cellule très lointaine ; détection d'un SSB fantôme."),
     "nr_horloge": dict(v=2, src="HackRF Lab", fp="Raies du HackRF dans le bloc SSB, et HackRF qui chauffe : corrigé "
                                                  "(raies retirées, horloge 4G remesurée après la 5G)."),
 }
@@ -654,11 +675,14 @@ def paging_groups(c):
     return max(blocks - c["bs_ag_blks_res"], 0) * c["bs_pa_mfrms"]
 
 
-def gsm_cell_findings(carriers):
-    """Contenu décodé des balises GSM (gsm_rx.summarize) : mêmes indices que pour la 4G, sans référence."""
+def gsm_cell_findings(carriers, only=None):
+    """Contenu décodé des balises GSM (gsm_rx.summarize) : mêmes indices que pour la 4G, sans référence.
+    only : balises à juger (par défaut toutes) ; les autres servent de comparaison."""
     out = []
     cells_ = [g for g in carriers if g.get("cell") and g["cell"].get("mcc")]
     for g in carriers:
+        if only is not None and not any(g is o for o in only):
+            continue
         c = g.get("cell") or {}
         where = f"Balise GSM {_mhz(g['f_mhz'])} MHz"
         mcc, mnc = c.get("mcc"), c.get("mnc")
@@ -746,6 +770,205 @@ def gsm_cell_findings(carriers):
                                 f"{where} ({op}) : aucun appel de recherche en {cc.get('seconds')} s, alors qu'une autre balise "
                                 f"en diffuse {max(rates):.0f} par seconde : pas de réseau derrière la station ?"))
         out += assignment_findings(g, cells_, where, op)
+        out += gprs_findings(g, others, where, op)
+        out += uplink_findings(g, carriers, where, op)
+    return out
+
+
+def gprs_findings(g, others, where, op):
+    """Balise sans SI13 (pas de données mobiles GPRS/EDGE) alors que les autres balises de l'opérateur en
+    diffusent : une station 2G logicielle montée pour attirer des téléphones s'en passe souvent."""
+    si = set((g.get("cell") or {}).get("si") or [])
+    if len(si) < 3 or "SI13" in si:
+        return []
+    ref = [o for o in others if len(set(o["cell"].get("si") or [])) >= 3]
+    with13 = [o for o in ref if "SI13" in (o["cell"].get("si") or [])]
+    if not with13 or len(with13) < len(ref):
+        return []
+    return [_finding("moyen" if len(with13) >= 2 else "faible", "gsm_sans_gprs",
+                     f"{where} ({op}) : aucune annonce de données mobiles (SI13, GPRS/EDGE), alors que les "
+                     f"{len(with13)} autres balises de l'opérateur lues en diffusent : station 2G réduite au minimum ?")]
+
+
+UL_MIN_ACCESS = 1.0      # salves d'accès par seconde sur la voie montante, au-delà : téléphones qui s'y présentent
+
+
+def uplink_findings(g, carriers, where, op):
+    """Salves d'accès (téléphones qui s'inscrivent ou demandent un canal) sur la voie montante de la balise,
+    comparées à celle d'une autre balise mesurée de la même façon (g["ul"], gsm_rx.uplink_bursts)."""
+    ul = g.get("ul")
+    if not ul or ul.get("seconds", 0) < 1 or ul["access_per_s"] < UL_MIN_ACCESS:
+        return []
+    refs = [o["ul"]["access_per_s"] for o in carriers if o is not g and (o.get("ul") or {}).get("seconds", 0) >= 1]
+    rate = f"{ul['access_per_s']:.1f}".replace(".", ",")
+    if refs:
+        top = max(refs)
+        if ul["access_per_s"] < 3 * max(top, 0.3):
+            return []
+        cmp_ = f"{top:.1f}".replace(".", ",")
+        return [_finding("fort" if ul["access_per_s"] >= 5 * max(top, 0.3) and ul["access"] >= 10 else "moyen",
+                         "gsm_acces", f"{where} ({op}) : {rate} salves d'accès par seconde sur sa voie montante, contre "
+                         f"{cmp_} sur celle d'une autre balise : des téléphones proches s'y présentent en nombre "
+                         "(inscriptions), ce que fait toute fausse station qui attire les téléphones.")]
+    return [_finding("faible", "gsm_acces", f"{where} ({op}) : {rate} salves d'accès par seconde sur sa voie montante "
+                     "(pas d'autre balise mesurée pour comparer).")]
+
+
+def _gsm_obs(searches):
+    """Balises lues dans des recherches → [(créée, arfcn, f_mhz, opérateur, lac, bsic)]."""
+    out = []
+    for r in searches:
+        for g in (r.get("gsm") or {}).get("carriers", []):
+            c = g.get("cell") or {}
+            if c.get("mcc"):
+                op = c.get("operator") or f"{c['mcc']}-{c.get('mnc')}"
+                out.append((r.get("created", 0), g["arfcn"], g["f_mhz"], op, c.get("lac"), c.get("bsic")))
+    return out
+
+
+def gsm_history_findings(carriers, hist_obs):
+    """Balises comparées aux recherches précédentes (hist_obs : _gsm_obs, plus anciennes d'abord) :
+      - zone (LAC) changée pour un même canal et une même station (BSIC) ; changée plusieurs fois : une
+        station qui change de zone pour forcer les téléphones à se réinscrire, comme un SMS blaster qui
+        « reprend » les téléphones déjà servis ;
+      - canal jusqu'ici à un autre opérateur, ou au milieu de la plage de canaux d'un autre opérateur."""
+    out = []
+    now = _gsm_obs([dict(created=1e18, gsm=dict(carriers=carriers))])
+    for _, arfcn, f, op, lac, bsic in now:
+        where = f"Balise GSM {_mhz(f)} MHz"
+        same = [o for o in hist_obs if o[1] == arfcn and o[3] == op and o[5] == bsic and o[4] is not None]
+        lacs = [o[4] for o in same]
+        if lac is not None and lacs and lac not in lacs[-3:]:
+            changes = sum(1 for a, b in zip(lacs, lacs[1:]) if a != b)
+            if changes >= 1:
+                out.append(_finding("fort", "gsm_lac_cycle", f"{where} ({op}) : zone (LAC) changée encore, "
+                                    f"{changes + 1} changements sur {len(lacs) + 1} lectures de la même station : "
+                                    "une station qui change de zone sans cesse force les téléphones à se réinscrire "
+                                    "(un SMS blaster « reprend » ainsi les téléphones déjà servis)."))
+            else:
+                out.append(_finding("moyen", "gsm_lac_change", f"{where} ({op}) : zone (LAC) différente de celle "
+                                    f"des {len(lacs)} lectures précédentes de la même station (même canal, même BSIC) : "
+                                    "réorganisation du réseau, ou station qui change de zone pour forcer les "
+                                    "téléphones à se réinscrire."))
+        # propriétaire du canal
+        owners = {o[3] for o in hist_obs if o[1] == arfcn}
+        if owners and op not in owners and sum(1 for o in hist_obs if o[1] == arfcn) >= 2:
+            out.append(_finding("fort", "gsm_canal_autre", f"{where} : annonce {op} sur un canal jusqu'ici utilisé "
+                                f"par {', '.join(sorted(owners))} uniquement : un opérateur n'émet que sur ses "
+                                "fréquences."))
+            continue
+        band = lambda x: x > 1500       # noqa: E731
+        obs = [o for o in hist_obs if band(o[2]) == band(f)] + [o for o in now if o[1] != arfcn and band(o[2]) == band(f)]
+        plages = {}
+        for o in obs:
+            plages.setdefault(o[3], set()).add(o[2])
+        mine = plages.get(op, set())
+        for other, fs_ in sorted(plages.items()):
+            if other == op or len(fs_) < 3:
+                continue
+            if min(fs_) < f < max(fs_) and len(mine) >= 2 and not (min(mine) <= f <= max(mine)):
+                out.append(_finding("moyen" if len(fs_) >= 4 else "faible", "gsm_canal_hors_plage",
+                                    f"{where} : annonce {op} au milieu des canaux de {other} ({_mhz(min(fs_))}–"
+                                    f"{_mhz(max(fs_))} MHz), loin des siens ({_mhz(min(mine))}–{_mhz(max(mine))} MHz)."))
+                break
+    return out
+
+
+# ------------------------------------------------------------------ synchronisation des cellules
+
+SYNC_OK_US = 40.0       # même instant de trame à 40 µs près (12 km de trajet) : cellules synchronisées
+SYNC_BAD_US = 100.0     # au-delà de 100 µs : désynchronisées (2 % de chances au hasard sur 10 ms)
+
+
+def _circ(a, b, period):
+    d = (a - b) % period
+    return min(d, period - d)
+
+
+def _frame_pairs(cells_):
+    """Paires de cellules d'un même opérateur vues dans une même capture → [(c1, c2, écart µs)]."""
+    by = {}
+    for c in cells_:
+        op = C.operator_of(c)
+        for m in c.get("frame") or []:
+            by.setdefault((m["fc"], m["t"], op), []).append((c, m["us"]))
+    out = []
+    for (fc, t, op), xs in by.items():
+        for i in range(len(xs)):
+            for j in range(i + 1, len(xs)):
+                if xs[i][0] is not xs[j][0]:
+                    out.append((xs[i][0], xs[j][0], _circ(xs[i][1], xs[j][1], 10000.0)))
+    return out
+
+
+def lte_sync_findings(cur, hist_cells):
+    """4G : instant de trame de chaque cellule comparé à celui des autres cellules du même opérateur dans la
+    même capture. Si l'opérateur synchronise ses cellules (≥ 90 % des paires alignées à 40 µs près, sur la
+    référence et cette recherche), une cellule décalée de plus de 100 µs de toutes les autres n'a pas son
+    horloge de temps (GPS) : station logicielle. → {id(cellule): [signes]}."""
+    pairs = _frame_pairs(cur)
+    ref = _frame_pairs(hist_cells)
+    out = {}
+    for c in cur:
+        mine = [d for a, b, d in pairs if a is c or b is c]
+        if not mine or min(mine) <= SYNC_BAD_US:
+            continue
+        others = [d for a, b, d in pairs if a is not c and b is not c] + [d for _, _, d in ref]
+        ok = sum(1 for d in others if d <= SYNC_OK_US)
+        bad = sum(1 for d in others if d > SYNC_BAD_US)
+        if ok < 3 or ok < 0.9 * (ok + bad):
+            continue
+        caps = {(m["fc"], m["t"]) for m in c.get("frame") or []}
+        out[id(c)] = [_finding("fort" if len(caps) >= 2 else "moyen", "lte_desynchro",
+                               f"Instant de trame décalé de {min(mine) / 1000:.2f} ms ou plus par rapport aux autres "
+                               f"cellules {C.operator_of(c)} de la même capture, alors que l'opérateur synchronise les "
+                               f"siennes ({ok} paires alignées à 40 µs près) : une station sans horloge de temps "
+                               "commune (GPS), typique d'une station logicielle.".replace(".", ",", 1))]
+    return out
+
+
+SSB_SYM_MS = 1 / 28          # symbole OFDM à 30 kHz (n78, SSB du cas C)
+
+
+def _ssb_phase(ssb):
+    """Instant d'un SSB ramené au début de sa demi-trame (cas C : symboles {2, 8} + 14·n), modulo 5 ms."""
+    i = ssb.get("index") or 0
+    sym = 2 + 6 * (i % 2) + 14 * (i // 2)
+    return (ssb["t_ms"] - sym * SSB_SYM_MS) % 5.0
+
+
+def nr_sync_findings(nr_ssb):
+    """5G (bande 3,5 GHz, TDD) : les stations d'une zone doivent émettre au même rythme (sinon elles se
+    brouillent ; synchronisation exigée entre opérateurs en France). Dans une même capture, une cellule dont
+    les SSB tombent à plus de 100 µs du début de demi-trame des autres n'est pas synchronisée."""
+    groups = {}
+    for e in nr_ssb or []:
+        for c in e.get("cells") or []:
+            ph = [_ssb_phase(s) for s in c.get("ssb") or [] if s.get("t_ms") is not None]
+            if ph:
+                ph.sort()
+                groups.setdefault(e.get("capture_fc"), []).append((e, c, ph[len(ph) // 2]))
+    out = []
+    for fc, xs in groups.items():
+        if len(xs) < 2:
+            continue
+        for e, c, ph in xs:
+            d = [_circ(ph, p2, 5.0) * 1000 for e2, c2, p2 in xs if c2 is not c]
+            rest = [(c2, p2) for e2, c2, p2 in xs if c2 is not c]
+            aligned_rest = all(_circ(a[1], b[1], 5.0) * 1000 <= SYNC_OK_US for a in rest for b in rest if a is not b)
+            if min(d) <= SYNC_BAD_US:
+                continue
+            w = f"Cellule 5G à {_mhz(e['ss_ref_mhz'])} MHz (PCI {c['pci']})"
+            gap = f"{min(d) / 1000:.2f}".replace(".", ",")
+            if len(rest) >= 2 and aligned_rest:
+                out.append(_finding("fort" if c.get("mib") else "moyen", "nr_desynchro",
+                                    f"{w} : SSB décalés de {gap} ms ou plus par rapport aux {len(rest)} autres cellules "
+                                    "de la capture, alignées entre elles : en 3,5 GHz (TDD) toutes les stations émettent "
+                                    "au même rythme ; une station logicielle sans GPS ne le peut pas."))
+            else:
+                out.append(_finding("faible", "nr_desynchro",
+                                    f"{w} : SSB décalés de {gap} ms ou plus par rapport à une autre cellule de la "
+                                    "capture (impossible de dire laquelle n'est pas synchronisée)."))
     return out
 
 
@@ -859,7 +1082,7 @@ def jamming_findings(result, hist, gsm_suspect=False):
 
 
 # Profil probable de la fausse antenne. Signes propres à un usage ; les autres valent pour les deux.
-SMS_SIGNS = {"gsm_assignations", "brouillage_4g"}
+SMS_SIGNS = {"gsm_assignations", "brouillage_4g", "gsm_lac_cycle", "gsm_passage"}
 IMSI_SIGNS = {"gsm_paging_imsi", "gsm_t3212", "paging_imsi"}
 WEIGHT = {"fort": 3, "moyen": 2, "faible": 1}
 PROFILE_TEXT = {
@@ -920,6 +1143,7 @@ def analyse(result, history_results):
     history = Reference(h_entries, hist)
     cur = [c for c in result.get("cells", []) if c.get("confirmed") and not c.get("ghost")]
     cells_out = []
+    sync = lte_sync_findings(cur, [h for _, _, h in h_entries])
     for c in result.get("cells", []):
         if c.get("confirmed") and c.get("ghost"):
             cells_out.append(dict(f_mhz=_f(c), pci=c.get("pci"), operator=C.operator_of(c), band=_band(c), verdict="info",
@@ -933,6 +1157,7 @@ def analyse(result, history_results):
         fs = check_cell(c, ref, history, len(hist), others_pg)
         if not any(f["code"] == "tac" for f in fs):     # sans historique de la zone, ou zone déjà vue avant
             fs += tac_alone(c, cur)
+        fs += sync.get(id(c), [])
         if fs:
             cells_out.append(dict(f_mhz=_f(c), pci=c.get("pci"), operator=C.operator_of(c), band=_band(c),
                                   verdict=verdict(fs), findings=fs))
@@ -984,6 +1209,7 @@ def analyse(result, history_results):
                                  f"cellules 4G{chk} (une station GSM tient ±0,05 ppm ; une station logicielle 2G sur SDR, "
                                  "type OpenBTS/Osmocom, dérive bien plus)."))
         glob += gsm_cell_findings(gsm.get("carriers", []))
+        glob += gsm_history_findings(gsm.get("carriers", []), _gsm_obs(checked))
         # identité déjà vue sur un autre canal dans les recherches précédentes (A4 de SnoopSnitch, dans le temps)
         seen = {}
         for r in checked:
@@ -1002,6 +1228,7 @@ def analyse(result, history_results):
                                  + ", ".join(gsm.get("bands", [])) + ")."))
     glob += nr_findings(result.get("nr_ssb") or [])
     glob += nr_clock_findings(result.get("nr_ssb") or [])
+    glob += nr_sync_findings(result.get("nr_ssb") or [])
     glob += nr_history_findings(result, hist)
     glob += jamming_findings(result, hist, any(g["code"].startswith("gsm_") and g["level"] != "info" for g in glob))
     n_flag = {lv: sum(1 for x in cells_out if x["verdict"] == lv) for lv in LEVELS}

@@ -2,7 +2,7 @@
 
 🇫🇷 [Version française](README.md)
 
-HackRF Lab is a local web laboratory for learning and radio analysis, built first for the **HackRF One** (and, optionally, its PortaPack). The **bladeRF 2.0 micro** is also supported, and a standard **RTL-SDR** will be soon (see [Supported radios](#supported-radios-hackrf-one-or-bladerf-20-micro)). It offers real-time display and listening, recording, signal analysis, identification of 2G, 4G and 5G cell towers, measurement of their activity (4G load) and detection of fake cell towers ("IMSI catchers"). Interface in French or English.
+HackRF Lab is a local web laboratory for learning and radio analysis, built first for the **HackRF One** (and, optionally, its PortaPack). The **bladeRF 2.0 micro** is also supported, and a standard **RTL-SDR** will be soon (see [Supported radios](#supported-radios-hackrf-one-or-bladerf-20-micro)). It offers real-time display and listening, recording, signal analysis, identification of 2G, 4G and 5G cell towers, measurement of their activity (4G load) and detection of fake cell towers, with their likely profile: **IMSI catcher** or **SMS blaster**. A periodic watch re-runs the search at regular intervals, and a 2G guard continuously watches for passing GSM beacons. Interface in French or English.
 
 <!-- sommaire -->
 **Contents**
@@ -18,6 +18,7 @@ HackRF Lab is a local web laboratory for learning and radio analysis, built firs
   - [Captures & analysis: analysing a recording](#captures--analysis-analysing-a-recording)
   - [Learn](#learn)
 - [Fake cell towers (IMSI catcher, SMS blaster): what is detected, what is not](#fake-cell-towers-imsi-catcher-sms-blaster-what-is-detected-what-is-not)
+  - [Likely profile: IMSI catcher or SMS blaster](#likely-profile-imsi-catcher-or-sms-blaster)
   - [Detected scenarios](#detected-scenarios)
   - [Scenarios not detected or poorly detected](#scenarios-not-detected-or-poorly-detected)
   - [Measurement methods](#measurement-methods)
@@ -49,7 +50,7 @@ HackRF Lab is a local web laboratory for learning and radio analysis, built firs
 
 ## Supported radios: HackRF One or bladeRF 2.0 micro
 
-The lab was designed for the **HackRF One**: it is the reference radio, on which every feature was developed. The **bladeRF 2.0 micro** (xA4 or xA9) is supported for everything except reference captures. Support for a standard **RTL-SDR** (about 24 MHz – 1.7 GHz) is planned. One radio is used at a time. Choose the radio in the header (📻); the choice is saved in `captures/radio.json`. Without a saved choice, the HackRF is used if it is plugged in, otherwise the bladeRF. The radio cannot be switched during Live, a sweep, a search or the watch.
+The lab was designed for the **HackRF One**: it is the reference radio, on which every feature was developed. The **bladeRF 2.0 micro** (xA4 or xA9) is supported for everything except reference captures. Support for a standard **RTL-SDR** (about 24 MHz – 1.7 GHz) is planned. One radio is used at a time. Choose the radio in the header (📻); the choice is saved in `captures/radio.json`. Without a saved choice, the HackRF is used if it is plugged in, otherwise the bladeRF. The radio cannot be switched during Live, a sweep, a search, the watch or the 2G guard.
 
 | | HackRF One | bladeRF 2.0 micro |
 |---|---|---|
@@ -186,6 +187,8 @@ If the SIB1 remains unreadable, the operator is inferred from the frequency bloc
 
 **Veille (periodic watch).** The **veille** (🛡️ Veille card in the left panel) re-runs the search every 5 minutes to 1 hour. It never uses the radio during a Live session or a sweep: the round is postponed, or interrupted if a Live session starts. Each round is saved in `captures/cells/` (about 0.2 MB); the watch runs as long as the server is running. The log and the 📋 **What changed** card sit below the search results, in a collapsed section whose title summarises the watch (rounds, alerts).
 
+**2G guard.** The **2G guard** (📡 2G guard card in the left panel) monitors GSM beacons continuously, every 10 seconds to 1 minute: 0.25 s of capture per 20 MHz slice of the 900 and 1800 bands, and a beacon search (light computation). It targets **passing** fake stations, such as an SMS blaster in a vehicle, that the periodic watch may miss between two rounds. A **new** beacon (absent from saved searches and from what the guard has already seen for a long time), strong enough (12 dB) and seen twice in a row, is **read in detail**: a few seconds on the beacon (system information, control blocks), then 2 s on its uplink and on a known beacon's uplink, to count phone bursts. The vigie judges it and derives a profile. When the beacon disappears, the guard summarises its **passage** (duration, level rising then falling). An alert is raised as soon as a sign is medium or strong. The guard hands over the radio as soon as the user starts Live, a sweep, a search or an exploration, and during each watch round; it resumes on its own when the radio is free. So that a fake station already present at start-up is not learned as "known", run a search beforehand. Log: `captures/garde/`. The table of beacons seen and the events sit below the results, in the collapsed 📡 **2G guard** section.
+
 **Watch log.** It opens with two charts: the number of cells at each round (with the rounds where the watch found indicators), then each operator's average 4G load (per-cell detail on hover). It records, for each round, the verdict, the indicators and the number of cells that appeared or disappeared (list on hover; a click opens the corresponding search); an alert, together with a browser notification if permitted, is raised on any medium or strong indicator. A row's 🗑 button removes that round from the log, and **Clear the log** removes them all. When “also delete the searches made by these rounds” is ticked, the searches made by the watch are deleted too; never the ones started by hand. The “What changed” summary is computed from those searches.
 
 ![Watch log: cells and watch verdicts at each round, 4G load per operator (anonymised data)](docs/img/veille-journal.webp)
@@ -261,7 +264,7 @@ A fake cell tower presents itself as an operator tower, more powerful than the r
 - **IMSI catcher**: collect the permanent identity (IMSI) of nearby phones, track them, sometimes push them to weakly encrypted 2G to listen in. In 4G, 5G or 2G; it may stay in one place for a long time and tries to go unnoticed.
 - **SMS blaster**: a 2G station (in 2G the phone does not check the network) that draws in every phone in a neighbourhood, sends them an SMS, often phishing, then releases them. Often in a vehicle, so only a few minutes in one place; it often jams 4G to push phones to 2G.
 
- The vigie (watch) in the Cell towers tab works in **receive-only** mode: it analyses what towers broadcast to everyone. Most indicators apply to both. The tables below give, for each scenario, the check that reveals it, the indicator level and the required conditions. Two medium indicators count as a strong one. **No indicator is proof**: a new legitimate tower, maintenance work or a distant cell can also produce them.
+The vigie (watch) in the Cell towers tab works in **receive-only** mode: it analyses what towers broadcast to everyone. Most indicators apply to both. The tables below give, for each scenario, the check that reveals it, the indicator level and the required conditions. Two medium indicators count as a strong one. **No indicator is proof**: a new legitimate tower, maintenance work or a distant cell can also produce them.
 
 "Reference": earlier searches (up to 60); "same search": the other cells received at the same time. Reference-free checks are active from the very first search.
 
@@ -273,8 +276,8 @@ As soon as the vigie finds medium or strong indicators, it gives a likely profil
 
 | Profile | Indicators leading to it |
 |---|---|
-| **SMS blaster** | 2G beacon whose control blocks assign a channel to a phone back to back (registrations, then SMS), especially with no paging; 4G jamming, if a suspicious 2G beacon goes with it |
-| **IMSI catcher** | medium or strong indicator on a 4G or 5G cell (known SMS blasters only transmit in 2G); paging by IMSI; very frequent periodic re-registration (T3212), to see phones again often |
+| **SMS blaster** | 2G beacon whose control blocks assign a channel to a phone back to back (registrations, then SMS), especially with no paging; 4G jamming, if a suspicious 2G beacon goes with it; area (LAC) that keeps changing on the same station; passing beacon whose level rises then falls (moving transmitter) |
+| **IMSI catcher** | medium or strong indicator on a 4G or 5G cell (known SMS blasters only transmit in 2G); paging by IMSI; very frequent periodic re-registration (T3212), to see phones again often; desynchronised 4G or 5G cell |
 | Both | indicators from both rows |
 | Unknown type | only shared indicators (new 2G beacon, isolated area, clock, PLMN…) |
 
@@ -308,7 +311,13 @@ The profile is a lead, not a verdict: only a few indicators tell the two uses ap
 | **Fake 5G station** (SIB1 and frequency) | test PLMN (MCC 001 or 999, the srsRAN / OpenAirInterface defaults); announced operator different from the holder of the frequency block; unknown or foreign PLMN; carrier extending beyond the operator's block; SSB outside the assigned blocks | strong; strong; medium; medium; medium (MIB read) or weak | no reference; SIB1 read, except for "SSB outside the blocks"; the frequency checks rely on the Arcep plan and only apply in France (PLMN 208, or PLMN not read) |
 | **SMS blaster**: back-to-back registrations | share of control blocks (CCCH) assigning a channel to a phone (Immediate Assignment) above 25 %: with no paging and at least 3 times more than on the other beacons; more than the other beacons only; no paging only | strong (medium with no other beacon read); medium; weak | no reference; at least 20 control blocks read |
 | **4G jamming** (to push phones to 2G) | in a band already searched at least twice with the same radio and antenna: at least half of the usual cells missing, or received level up by 10 dB or more | strong if both with a suspicious 2G beacon; medium if both, or missing cells with a suspicious 2G beacon; weak otherwise | reference; "usual" cell: seen in two thirds of the previous searches, at 6 dB or more |
-| **Passing** fake tower (a few minutes; an SMS blaster in a car) | cells appearing then disappearing from one round to the next in the 🛡️ watch log (plus all checks above, every round) | — (log) | watch running while it transmits |
+| **Passing** fake tower (a few minutes; an SMS blaster in a car) | cells appearing then disappearing from one round to the next in the 🛡️ watch log (plus all checks above, every round); in 2G, a new beacon spotted by the 📡 guard within 10 to 60 s, read in detail, and its passage summarised: level up then down by at least 8 dB (and twice the variation of known beacons) within 30 min | — (log); passage: medium if the level rises and falls, weak otherwise | watch or guard running while it transmits; guard: beacon at 12 dB or more, seen twice in a row |
+| Fake 2G station **drawing in phones** | access bursts (≈ 325 µs, counted without decoding anything) on the beacon's uplink, at least 1 per second and 3 times more than on a known beacon's uplink (strong at 5 times and 10 bursts) | medium or strong; weak with no comparison | 2G guard, uplink ticked |
+| **Bare-minimum** fake 2G station | no mobile data announced (SI13, GPRS/EDGE) while every other read beacon of the operator broadcasts it | medium (2 comparison beacons), weak (1) | at least 3 types of system information read |
+| 2G station **changing area** to force re-registrations | area (LAC) different from previous reads of the same station (same channel, same BSIC); changed several times | medium; strong | reference or guard reads |
+| Beacon on **another operator's channels** | channel so far used only by another operator; channel in the middle of another operator's range, far from its own | strong; medium (weak if the other operator has fewer than 4 known channels) | reference (2 reads of the channel); ranges: at least 3 channels of the other operator and 2 of its own |
+| 4G station **without a common time clock** | frame timing more than 100 µs away from every other cell of the same operator in the same capture, when the operator synchronises its cells (≥ 3 pairs aligned within 40 µs, ≥ 90 %) | strong if seen in 2 captures, medium otherwise | at least one other cell of the operator in the same capture; operator synchronised according to the reference and the search |
+| **Desynchronised** 5G station (at 3.5 GHz, TDD, all stations transmit in step) | SSBs more than 100 µs from the half-frame start of the other cells in the same capture, which are aligned with each other; with only one other cell, both are flagged | strong (MIB read) or medium; weak with only one other cell | at least 2 other 5G cells in the capture |
 
 ### Scenarios not detected or poorly detected
 
@@ -324,9 +333,10 @@ The profile is a lead, not a verdict: only a few indicators tell the two uses ap
 | **Bands not searched**: 1500 MHz (B32), 2600 MHz TDD (B38), 2G 850/1900, 5G outside the 3.5 GHz band (700 MHz n28, 2100 MHz n1 shared with 4G, 26 GHz beyond the radios' range), or unticked bands | no capture |
 | Fake 2G station on the **channel of an already known beacon**, with a GPS clock and copied settings (same LAC, neighbours, reselection) | the beacon is not "new", the clock is right and its contents look like the real beacons' (an identity copied onto **another** channel is flagged) |
 | 4G **jamming** with no reference, or weak jamming | needs 2 previous searches of the band with the same radio and antenna; jamming that lets most cells through and raises the level by less than 10 dB is not seen; 5G bands are not examined |
-| **SMS blaster** drawing in **few phones** during the capture, or weak beacon | the GSM capture lasts only 2 s and reads only 40 control blocks; the shared indicators of a fake 2G station remain |
+| **SMS blaster** drawing in **few phones** during the capture, or weak beacon | the search's GSM capture lasts only 2 s and reads only 40 control blocks (the guard's detailed read: 6 s, all blocks); the uplink only sees phones close enough to the receive antenna; the shared indicators of a fake 2G station remain |
 | **Content** of the SMS sent | never read, on principle (dedicated channel addressed to one phone): the vigie only sees the number of channel assignments |
-| Fake tower active **between two watch rounds**, or while the watch and server are stopped | no search while it transmits |
+| Fake tower active **between two watch rounds**, or while the watch and server are stopped | no search while it transmits; in 2G, the guard shrinks this gap to 10–60 s, except during Live, a sweep or a search (it hands over the radio) |
+| Fake 2G station **already present** when the guard starts, with no saved search before | the guard learns beacons seen for a long time (10 passes over more than 30 min) as "known"; a saved search made earlier serves as reference |
 | First searches (no **reference** yet) | the "area never seen", "unknown carrier", "new cell", "new GSM beacon" checks need at least 2 searches; reference-free checks still apply |
 | **Weak** or **distant** fake tower (SNR below 5 dB) | paging and area checks weighted down; the MIB must be readable for any check |
 | Receive antenna unsuited to the band | the cell is not received |
@@ -341,6 +351,8 @@ The profile is a lead, not a verdict: only a few indicators tell the two uses ap
 - **Duplicate PCI**: synchronisation-signal correlation accumulated over 5 ms, search for a second peak outside ±62 µs, confirmed by the SSS.
 - **5G**: the transmitter resets the phase at the start of each OFDM symbol (TS 38.211 § 5.4); seen from the receiver, the phase rotates from one symbol to the next (up to 180°), which is compensated before any measurement. The SIB1 is read again using the SSB timing (frame, half-frame, beam) and the radio clock error. The SIB1 is read from a 0.36 s capture centred on the CORESET#0 (given by the MIB); its repetitions, about every 20 ms, are added up until a valid message is obtained. SIB2 to 5 are searched for in the window the SIB1 assigns to them (period and length), in the SI search space, including when it lies in a CORESET of its own rather than the CORESET#0; a second capture (1.4 s at most) is taken if that window falls after the first one; their reference signals are counted from the carrier's point A, not from the CORESET#0 as for the SIB1 (TS 38.211 § 7.4.1.1.2). 5G load counts the occupied resource blocks in the downlink slots, with a noise floor taken from the uplink slots. 5G paging is only read in the CORESET#0, at the occasions announced in SIB1; the full TDD frame (first and second pattern, period up to 20 ms) classifies the slots, and an occasion that touches an uplink symbol is skipped (TS 38.304). The clock of a 5G cell is the median of the frequencies measured on its SSBs; from one capture to another it varies by ±0.03 to 0.06 ppm on real cells, hence a 0.2 ppm threshold. Above 2.74 GHz the HackRF adds narrow spurs (up to +35 dB) on a 625 kHz grid; falling inside the SSB, they biased this measurement by 0.17 ppm for some capture centres: they are removed before analysis (pure tones, subtracted without touching the rest of the signal). The radio drift is measured again on a 4G cell after the 5G pass, so that 5G measurements are bracketed instead of extrapolated. A measurement on fewer than 3 SSBs stays indicative (≈ in the overview) and is not a watch finding.
 - **GSM beacons**: FCCH tone at +67.7 kHz at the exact multiframe rhythm; their clock is measured burst by burst (precision ±0.02 to 0.07 ppm); GMSK demodulation with an equaliser (MLSE), block decoding (convolutional code, interleaving, Fire code), neighbour frequency lists.
+- **2G uplink** (guard): 2 s on the beacon's uplink channel (45 MHz lower in 900, 95 MHz in 1800), smoothed energy, threshold 8 dB above the median level; a 230–420 µs burst is an access burst (≈ 325 µs), a 450–650 µs one a normal burst. Nothing is demodulated; the known comparison beacon is measured with the same gain.
+- **4G and 5G synchronisation**: each search records the frame timing of every 4G cell (to 1/1.92 µs, modulo 10 ms); only cells in the same capture are compared, which removes the radio's drift. In 5G (TDD), SSBs are brought back to the start of their half-frame (case C: symbols 2 and 8, 1/28 ms per symbol).
 
 ### Known false alarms that are filtered out
 
@@ -380,7 +392,7 @@ The key stays on the local machine: it is neither sent to the Claude assistant n
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once
-.venv/bin/python -m pytest                      # 237 tests, about 3 min, no radio needed
+.venv/bin/python -m pytest                      # 246 tests, about 3 min, no radio needed
 .venv/bin/python -m hackrf_lab.reference enregistrer   # optional: real reference captures (HackRF required)
 ```
 
@@ -390,7 +402,8 @@ The tests (`tests/` folder) use synthetic signals and a test Zigbee key, with no
 - sweep: surveys (hackrf_sweep format, artifacts, bladeRF software sweep), band exploration (transmitters, merged FSK, rhythm, likely type, bursts);
 - decoders: OOK/FSK, packet comparison and voting between repetitions (synthetic X3D frames), Zigbee (channels, frequency offset, inverted spectrum, Thread) and its decryption, ADS-B, LoRa (identification, full decoding, weak bursts);
 - LTE: convolutional and turbo codes, rate matching, cell search, MIB and SIB1 with 1, 2 or 4 antennas, DCI 1A and 1C, 1.4 to 20 MHz carriers, aliases, SIB content, targeted search, load (occupied RBs, synthetic cell with known load);
-- watch (vigie) and periodic watch (veille): synthetic fake cell, offset clock, ghosts, centre spur, srsRAN signature, paging, cloned cell (confirmed on two captures), isolated area, GSM beacons (detection, clock, full decoding of a synthetic beacon, rules, including those taken from SnoopSnitch), priority-based downgrade and incomplete SIB1 (Rayhunter), watch log (including a round whose search was deleted), period summary (new, disappeared, intermittent cells; persistent signs), GSM clock confirmed by the second capture, 5G NSA indicator compared per band, cell loads kept at each round, back-to-back registrations on a 2G beacon, 4G jamming (missing cells, rising level, other antenna excluded), IMSI catcher or SMS blaster profile;
+- watch (vigie) and periodic watch (veille): synthetic fake cell, offset clock, ghosts, centre spur, srsRAN signature, paging, cloned cell (confirmed on two captures), isolated area, GSM beacons (detection, clock, full decoding of a synthetic beacon, rules, including those taken from SnoopSnitch), priority-based downgrade and incomplete SIB1 (Rayhunter), watch log (including a round whose search was deleted), period summary (new, disappeared, intermittent cells; persistent signs), GSM clock confirmed by the second capture, 5G NSA indicator compared per band, cell loads kept at each round, back-to-back registrations on a 2G beacon, 4G jamming (missing cells, rising level, other antenna excluded), IMSI catcher or SMS blaster profile, beacon without SI13, changing area, another operator's channel, desynchronised 4G and 5G cells (frame timing measured on two synthetic cells);
+- 2G guard (simulated radio): new beacon spotted then read in detail, uplink access bursts, judgement (SMS blaster), passage summarised, known beacon never read again;
 - 5G: polar (PBCH, DCI) and LDPC codes, reading synthetic SSBs (PCI, beams, MIB, inter-symbol phase rotation, noise at −3 dB), synthetic SIB1 (24 or 48 RB CORESET#0, 1 or 2 symbols, combined repetitions), synthetic SIB2 and SIB5 read in their window, LDPC with several code blocks, 5G pass of the search up to the operator read, 5G clock (4G drift, median of the 5G cells, cross-check, single-SSB measurement ignored), removal of a receiver spur without touching the SSB, 5G watch rules (contents, clock, reference), synthetic 5G paging (P-RNTI, PCCH message, short messages) and 5G load, TDD frame (patterns 1 and 2, 20 ms period, 15 kHz reference spacing), SIB2 and SIB5 in a CORESET of their own (interleaved, DMRS counted from point A, widened grid);
 - English translation: every French text in the interface and server has a translation (`python tests/i18n_extract.py` lists missing ones), variable parts are kept, the English guide has the same structure as the French one;
 - web API and WebSocket.
@@ -433,7 +446,7 @@ hackrf_lab/
                   2G beacons, 5G pass (SSB, SIB1 to 5); cell clocks
   vigie.py        indicators of a fake cell tower (reference = older searches), IMSI catcher / SMS blaster profile
   gsm.py          GSM (2G) beacons: FCCH detection
-  gsm_rx.py       GSM beacons: GMSK, SCH (BSIC, frame), system information SI1–4, paging, frequency lists
+  gsm_rx.py       GSM beacons: GMSK, SCH (BSIC, frame), system information SI1–4, paging, frequency lists; uplink bursts
   gsm_tx.py       synthetic GSM transmitter, for tests only
   nr.py           5G NR (n78): SSB, PSS/SSS (PCI), beams (DMRS), PBCH and DCI (polar code), MIB
   nr_tables.py    polar and LDPC code tables (TS 38.212)
@@ -443,20 +456,21 @@ hackrf_lab/
   nr_tx.py        synthetic SSB, SIB1, SI and paging transmitter, for tests only
   reference.py    real reference captures: recording, re-reading, comparison (kept out of the repo)
   veille.py       searches re-run at regular intervals, log and alerts of the watch
+  garde.py        2G guard: GSM beacons continuously, detailed read of new ones, passage
   calib.py        clock calibration of each radio from cell towers (tuning correction)
   assistant.py    Claude assistant (tools: activity, analysis, packet comparison)
   static/         interface (HTML, CSS, JS with no external dependency); js/i18n.js translates the display
                   from the js/i18n-en.js catalogue (key = French text); Learn guide: learn.js, learn-en.js
 tests/            pytest tests (no hardware needed)
 captures/         captures (not versioned except the demos); captures/inventories/: surveys;
-                  captures/cells/: cell-tower searches
+                  captures/cells/: cell-tower searches; captures/garde/: 2G guard log
 ```
 
 **REST API** (all responses are JSON unless stated otherwise)
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/api/status` | reception, sweep and cell-tower search state |
+| GET | `/api/status` | state of reception, sweep, cell-tower search, periodic watch and 2G guard |
 | GET | `/api/device` | output of `hackrf_info` or `bladeRF-cli -e info` (if the radio is free) |
 | GET, POST | `/api/radio` | selected radio, plugged-in radios, profiles / switch radio (`kind`: `hackrf` or `bladerf`) |
 | POST | `/api/rx/start`, `/api/rx/set`, `/api/rx/stop` | start, adjust (frequency, sample rate, gains, demodulation), stop reception |
@@ -475,6 +489,7 @@ captures/         captures (not versioned except the demos); captures/inventorie
 | GET | `/api/captures/{id}/overview` | spectrogram (`nfft`, `rows`, `agg=mean\|max`, `t0`, `t1`) and statistics |
 | POST | `/api/captures/{id}/analyze` | analysis of a selection (`mode` = auto, ook, fsk, zigbee, adsb, lora or lte) |
 | POST | `/api/analyze/cancel` | stop the running capture analysis |
+| POST / GET | `/api/garde/start`, `/api/garde/stop`, `/api/garde`, `/api/garde/journal/clear` | 2G guard: start (`interval_s`, `bands` 900/1800, `uplink`, `deep_s`), stop, status (beacons seen) and log, clear the log |
 | POST | `/api/veille/journal/delete` | remove rounds from the watch log (`times`: round times, `null`: all; `searches`: also delete their searches) |
 | POST | `/api/captures/{id}/packets` | packet comparison (`profile` or custom parameters) |
 | GET | `/api/packets/profiles` | available protocol profiles |
@@ -482,6 +497,6 @@ captures/         captures (not versioned except the demos); captures/inventorie
 | GET | `/api/captures/{id}/export`, `/raw` | export as .cs8 or PortaPack (.zip), raw IQ file |
 | POST | `/api/import` | import an IQ file (+ PortaPack .TXT) |
 | GET / POST | `/api/assistant/status`, `/api/assistant`, `/api/assistant/reset` | Claude assistant (streamed SSE response) |
-| WebSocket | `/ws` | real-time stream (binary: 1 = spectrum, 2 = audio, 3 = sweep; JSON: status, markers, auto gain) |
+| WebSocket | `/ws` | real-time stream (binary: 1 = spectrum, 2 = audio, 3 = sweep; JSON: status, markers, auto gain, cell-tower search, watch, 2G guard and alerts) |
 
 **Local configuration files** (never versioned): `.env` (`ANTHROPIC_API_KEY`, `ZIGBEE_NETWORK_KEY`, `HACKRF_LAB_MODEL`, `HACKRF_LAB_EFFORT`) and `zigbee_devices.json` (Zigbee device names). Templates provided: `.env.example`, `zigbee_devices.example.json`.

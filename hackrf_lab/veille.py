@@ -281,8 +281,9 @@ class Veille:
     """busy() → raison (texte) si le HackRF est pris par l'utilisateur, sinon None.
     load_all() → toutes les recherches enregistrées (pour la référence de la vigie)."""
 
-    def __init__(self, hub, survey: C.CellSurvey, busy, load_all, outdir: Path, history_window=60):
+    def __init__(self, hub, survey: C.CellSurvey, busy, load_all, outdir: Path, history_window=60, before_round=None):
         self.hub, self.survey, self.busy, self.load_all = hub, survey, busy, load_all
+        self.before_round = before_round    # avant chaque tour : la garde 2G cède la radio
         self.path = Path(outdir) / "veille.jsonl"
         self.window = history_window
         self.thread = None
@@ -398,6 +399,8 @@ class Veille:
                 continue
             self.state["message"] = "recherche en cours"
             self._emit()
+            if self.before_round:
+                self.before_round()
             try:
                 self.survey.start(p["bands"], note=f"veille (tour {self.state['rounds'] + 1})", antenna=p["antenna"],
                                   rf_filter=p["rf_filter"], si=p["si"], targeted=p["targeted"])
