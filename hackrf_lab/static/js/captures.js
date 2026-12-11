@@ -600,9 +600,9 @@ const Caps = {
     for (const c of cs) {
       const ids = c.identities.map((i) => `<b>${i.mcc}-${i.mnc}</b>${country(i.mcc) ? ` <span class="hint">${country(i.mcc)}</span>` : ""}`).join("<br>");
       const cc = c.identities.map((i) => i.colour_code).join("<br>");
-      const slots = Object.entries(c.timeslots).map(([k, n]) => `<span class="tag">${k} ×${n}</span>`).join("");
+      const slots = Object.entries(c.timeslots).map(([k, n]) => `<span class="tag">créneau ${k} : ${n}</span>`).join(" · ");
       const sh = c.identities[0] ? c.identities[0].sharing : "";
-      t += `<tr><td>${fmtHz(c.f_hz, 4)}</td><td>${ids}</td><td>${cc}</td><td>${c.n_sync}${c.n_bad ? ` <span class="hint">(${c.n_bad})</span>` : ""}</td>
+      t += `<tr><td>${fmtHz(c.f_hz, 4)}</td><td>${ids}</td><td>${cc}</td><td>${c.n_sync}${c.capped ? ` <span class="hint" title="Le décodeur s'arrête après ${c.n_sync} messages par porteuse pour aller vite : le relais en a émis davantage">(limite atteinte)</span>` : ""}${c.n_bad ? ` <span class="hint">(${c.n_bad})</span>` : ""}</td>
         <td>${slots}</td><td>${frNum(c.quality, 2)}</td><td>${c.cfo_hz > 0 ? "+" : ""}${c.cfo_hz} Hz</td><td>${sh}</td></tr>`;
     }
     $("#an-packets").innerHTML = t + `</tbody></table><p class="hint" style="font-size:12px">⚠️ Le numéro de réseau d'un réseau local

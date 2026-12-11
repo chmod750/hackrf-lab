@@ -36,6 +36,7 @@ def test_deux_relais_synthetiques():
     by = {c["identities"][0]["mnc"]: c for c in r["carriers"]}
     assert abs(by[77]["f_hz"] - (fc + 150e3)) < 3e3 and by[77]["identities"][0]["colour_code"] == 9
     assert by[12]["n_bad"] == 0 and by[12]["timeslots"] == {4: by[12]["n_sync"]}
+    assert not by[12]["capped"] and tetra.read_carrier(x, fs, fc, by[12]["f_hz"], max_sync=3)["capped"]
 
 
 def test_selection_etroite_une_porteuse():
