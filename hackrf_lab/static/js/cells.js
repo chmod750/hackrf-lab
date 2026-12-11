@@ -57,7 +57,7 @@ const Cells = {
     if (!ant) box.innerHTML = "📡 Indique le montage branché (en haut à droite) : l'outil le note avec la recherche et te prévient s'il ne convient pas.";
     else if (!bad.length) box.innerHTML = `📡 <span class="ok">${Antennas.setupLabel(ant, Antennas.fmFilter())} : adapté à toutes les bandes cochées.</span>`;
     else box.innerHTML = `⚠️ Avec l'<b>${Antennas.label(ant)}</b>, ${bad.join(", ")} ${bad.length > 1 ? "seront mal reçues" : "sera mal reçue"}.
-      Pour une recherche complète, l'<b>antenne 2,4 GHz</b> est la meilleure, sans filtre FM : elle trouve le plus de cellules (17, contre 15 et 16 avec l'ANT500 et le dipôle), vaut l'ANT500 sous 1 GHz et la dépasse au-dessus ; le filtre a coûté des cellules à chaque antenne (mesuré le 06/12).`;
+      Pour une recherche complète, l'<b>antenne 4G LTE</b> est la meilleure, sans filtre FM : elle trouve le plus de cellules (17, contre 15 et 16 avec l'ANT500 et le dipôle), vaut l'ANT500 sous 1 GHz et la dépasse au-dessus ; le filtre a coûté des cellules à chaque antenne (mesuré le 06/12).`;
     return bad;
   },
   async start() {

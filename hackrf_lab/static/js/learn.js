@@ -85,7 +85,7 @@ Au-delà de quelques dixièmes de %, le convertisseur écrête et crée de <b>fa
   <li><b>Sous 30 MHz</b>, le HackRF est peu sensible et produit des parasites : ne te fie pas aux pics de cette zone.</li>
   <li><b>Pic DC :</b> le trait au centre exact du spectre. Règle-toi toujours un peu à côté du signal (les préréglages le font).</li>
   <li><b>Saturation :</b> des traits horizontaux sur toute la largeur du spectrogramme ne sont pas un signal large, mais un gain trop fort.</li>
-  <li><b>Antennes :</b> une antenne est accordée sur une plage de fréquences (environ un quart de la longueur d'onde : 75 cm à 100 MHz, 3 cm à 2,4 GHz). Mesuré ici : l'antenne 2,4 GHz perd environ 15 dB par rapport à l'ANT500 sur la FM et l'aviation, mais gagne 6 à 10 dB à 2,4 GHz et au moins 4 dB à 868 MHz. Compare tes antennes avec l'inventaire, mêmes gains, même endroit.</li>
+  <li><b>Antennes :</b> une antenne est accordée sur une plage de fréquences (environ un quart de la longueur d'onde : 75 cm à 100 MHz, 3 cm à 2,4 GHz). Mesuré ici : l'antenne 4G LTE perd environ 15 dB par rapport à l'ANT500 sur la FM et l'aviation, mais gagne 6 à 10 dB à 2,4 GHz et au moins 4 dB à 868 MHz. Compare tes antennes avec l'inventaire, mêmes gains, même endroit.</li>
 </ul>
 
 <h2>8. Atelier : décortiquer un protocole (exemple Delta Dore X3D)</h2>
@@ -128,7 +128,7 @@ d'un coup d'œil quelle part de la trame est comprise : 100 % « norme » pour u
   <li><b>Diversité d'émission</b> : avec 2 ou 4 antennes, la station envoie chaque paire de symboles deux fois, sous deux formes (code d'Alamouti en fréquence, SFBC). Le récepteur recombine les deux d'après le canal de chaque antenne, estimé sur ses signaux de référence (CRS).</li>
   <li><b>Bonus</b> : les stations sont calées à 0,05 ppm sur un raster de 100 kHz. L'écart mesuré donne donc l'<b>erreur d'horloge de ton HackRF</b>.</li>
 </ol>
-<p><b>Antenne</b> (mesuré le 02/12, ANT500 contre antenne 2,4 GHz, filtre FM branché) : sous 1 GHz, les deux se valent (±1 dB) ; à 1800–2100 MHz, l'antenne 2,4 GHz gagne 2 à 4 dB ; à 2600 MHz, l'ANT500 perd 9,5 dB et 2 cellules sur 3. Pour une recherche complète : antenne 2,4 GHz, avec ou sans le filtre FM. Indique le montage branché en haut à droite : l'outil te prévient s'il ne convient pas, et « Comparer avec » départage deux montages. Si deux secteurs du même site arrivent à niveau égal, leurs SIB1 se superposent : déplace l'antenne de quelques mètres. ⚠️ Le TAC et l'ECI situent précisément les antennes sur les cartes publiques : ne les publie pas.</p>
+<p><b>Antenne</b> (mesuré le 02/12, ANT500 contre antenne 4G LTE, filtre FM branché) : sous 1 GHz, les deux se valent (±1 dB) ; à 1800–2100 MHz, l'antenne 4G LTE gagne 2 à 4 dB ; à 2600 MHz, l'ANT500 perd 9,5 dB et 2 cellules sur 3. Pour une recherche complète : antenne 4G LTE, avec ou sans le filtre FM. Indique le montage branché en haut à droite : l'outil te prévient s'il ne convient pas, et « Comparer avec » départage deux montages. Si deux secteurs du même site arrivent à niveau égal, leurs SIB1 se superposent : déplace l'antenne de quelques mètres. ⚠️ Le TAC et l'ECI situent précisément les antennes sur les cartes publiques : ne les publie pas.</p>
 
 <h2>12. Le cadre légal (France)</h2>
 <div class="callout">

@@ -72,7 +72,7 @@ The lab was designed for the **HackRF One**: it is the reference radio, on which
 - Reference captures (`reference.py`) stay on the HackRF.
 - Real test (bands B20 and B8, same antenna): same confirmed 4G cells as with the HackRF, with their SIB1; the SNR varies by ±3 dB from one capture to the next (received signal), and raising the gain above 40 dB only causes clipping.
 
-**Which radio to choose** (from cross tests: both radios plugged in, one 2.4 GHz antenna each, alternating searches on five 4G bands)
+**Which radio to choose** (from cross tests: both radios plugged in, one 4G LTE antenna each, alternating searches on five 4G bands)
 - **bladeRF** for cell towers, the vigil and the watch: its clock is accurate (+0.2 ppm, versus −2.5 to −3 ppm for the HackRF) and drifts little as it warms up, which helps the vigil judge the cells' clocks (a base station's tolerance: 0.05 ppm). Also for a weak signal next to a strong one (12 bits: about 24 dB more dynamic range, in theory), to see 40 MHz at once in Live, and for clean surveys (no artefacts, versus 17 spurious transmitters with the HackRF over 1–6000 MHz).
 - **HackRF** below 70 MHz (shortwave, low VHF), to sweep fast (1–6000 MHz survey in 8 s, versus 26 s), in the field with the PortaPack, for reference captures, and for files half the size (.cs8).
 - **No measured difference** in sensitivity or search time: same cells found (11 to 13 confirmed, 8 to 11 with SIB1), about 84 s each, mean SNR within 1 dB. Cell-by-cell differences (up to ±6 dB, both ways, repeatable on each radio) follow the antenna positions, not the radio.

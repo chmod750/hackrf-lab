@@ -87,7 +87,7 @@ Beyond a few tenths of a %, the converter clips and creates <b>false signals</b>
   <li><b>Below 30 MHz</b>, the HackRF is not very sensitive and produces spurs: do not trust peaks in that range.</li>
   <li><b>DC spike:</b> the line at the exact centre of the spectrum. Always tune slightly beside the signal (the presets do it).</li>
   <li><b>Clipping:</b> horizontal lines across the whole width of the spectrogram are not a wide signal, but too much gain.</li>
-  <li><b>Antennas:</b> an antenna is tuned to a range of frequencies (about a quarter of the wavelength: 75 cm at 100 MHz, 3 cm at 2.4 GHz). Measured here: the 2.4 GHz antenna loses about 15 dB compared with the ANT500 on FM and aviation, but gains 6 to 10 dB at 2.4 GHz and at least 4 dB at 868 MHz. Compare your antennas with the survey, same gains, same place.</li>
+  <li><b>Antennas:</b> an antenna is tuned to a range of frequencies (about a quarter of the wavelength: 75 cm at 100 MHz, 3 cm at 2.4 GHz). Measured here: the 4G LTE antenna loses about 15 dB compared with the ANT500 on FM and aviation, but gains 6 to 10 dB at 2.4 GHz and at least 4 dB at 868 MHz. Compare your antennas with the survey, same gains, same place.</li>
 </ul>
 
 <h2>8. Workshop: taking a protocol apart (example: Delta Dore X3D)</h2>
@@ -130,7 +130,7 @@ at a glance how much of the frame is understood: 100 % “standard” for an ADS
   <li><b>Transmit diversity</b>: with 2 or 4 antennas, the station sends each pair of symbols twice, in two forms (Alamouti code across frequency, SFBC). The receiver recombines them using each antenna's channel, estimated from its reference signals (CRS).</li>
   <li><b>Bonus</b>: stations are locked to 0.05 ppm on a 100 kHz raster. The measured offset therefore gives <b>your HackRF's clock error</b>.</li>
 </ol>
-<p><b>Antenna</b> (measured on 2 Dec, ANT500 versus 2.4 GHz antenna, FM filter fitted): below 1 GHz the two are equal (±1 dB); at 1800–2100 MHz the 2.4 GHz antenna gains 2 to 4 dB; at 2600 MHz the ANT500 loses 9.5 dB and 2 cells out of 3. For a full search: 2.4 GHz antenna, with or without the FM filter. Set the fitted setup at the top right: the tool warns you if it is not suitable, and “Compare with” settles between two setups. If two sectors of the same site arrive at equal level, their SIB1s overlap: move the antenna a few metres. ⚠️ The TAC and ECI pinpoint the towers on public maps: do not publish them.</p>
+<p><b>Antenna</b> (measured on 2 Dec, ANT500 versus 4G LTE antenna, FM filter fitted): below 1 GHz the two are equal (±1 dB); at 1800–2100 MHz the 4G LTE antenna gains 2 to 4 dB; at 2600 MHz the ANT500 loses 9.5 dB and 2 cells out of 3. For a full search: 4G LTE antenna, with or without the FM filter. Set the fitted setup at the top right: the tool warns you if it is not suitable, and “Compare with” settles between two setups. If two sectors of the same site arrive at equal level, their SIB1s overlap: move the antenna a few metres. ⚠️ The TAC and ECI pinpoint the towers on public maps: do not publish them.</p>
 
 <h2>12. The legal framework (France)</h2>
 <div class="callout">
