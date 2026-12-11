@@ -95,6 +95,8 @@ const Live = {
     WS.on("rx_error", (m) => toast("⚠️ Réception arrêtée : " + m.error, true));
 
     // clic : choisir le signal à écouter ; double-clic : recentrer
+    // écoute reprise du serveur sans geste dans la page : le navigateur ne joue le son qu'après un clic
+    document.addEventListener("pointerdown", () => { if (this.p.demod && this.running) AudioOut.ensure(); });
     this.spec.cv.addEventListener("click", (e) => this.clickTune(this.spec, e));
     this.wfPlot.cv.addEventListener("click", (e) => this.clickTune(this.wfPlot, e));
     const dbl = (plot) => (e) => { const f = plot.pxX(plot._pos(e).px); this.p.demod_offset = 0; this.setFreq(Math.round(f / 1e3) * 1e3); };
@@ -211,8 +213,32 @@ const Live = {
     $("#lv-min").value = this.dbMin; $("#lv-max").value = this.dbMax;
     $("#lv-range-v").textContent = `${this.dbMin} … ${this.dbMax}`;
   },
+  // Réglages de la réception en cours, donnés par le serveur : la page les reprend quand le Live a été lancé ou
+  // modifié ailleurs (autre onglet, appel direct à l'API, exploration). Sans cela, l'axe des fréquences restait sur
+  // l'ancien réglage (clic à côté) et chaque action renvoyait l'ancien réglage, réaccordant la radio ailleurs.
+  adopt(sp) {
+    if (Date.now() - (this.lastPush || 0) < 1500) return;   // l'utilisateur vient d'agir : son réglage est en route
+    const keys = ["freq", "sr", "lna", "vga", "gain", "amp", "bias", "nfft", "demod", "demod_offset", "squelch"];
+    const norm = (k, v) => (k === "demod" ? v || "" : v ?? null);
+    const diff = keys.filter((k) => k in sp && norm(k, sp[k]) !== norm(k, this.p[k]));
+    if (!diff.length) return;
+    for (const k of diff) this.p[k] = norm(k, sp[k]);
+    const sr = $("#lv-sr");
+    if (![...sr.options].some((o) => +o.value === this.p.sr)) sr.add(new Option(fmtHz(this.p.sr), this.p.sr));
+    sr.value = this.p.sr;
+    for (const k of ["lna", "vga", "gain"]) { $("#lv-" + k).value = this.p[k]; $(`#lv-${k}-v`).textContent = this.p[k] + " dB"; }
+    $("#lv-amp").checked = !!this.p.amp; $("#lv-bias").checked = !!this.p.bias; $("#lv-bias-warn").hidden = !this.p.bias;
+    $("#lv-nfft").value = this.p.nfft;
+    $("#lv-sq-on").checked = this.p.squelch != null;
+    if (this.p.squelch != null) { $("#lv-sq").value = this.p.squelch; $("#lv-sq-v").textContent = this.p.squelch + " dBFS"; }
+    if (this.p.demod) AudioOut.ensure();
+    $$("#lv-demod button").forEach((b) => b.classList.toggle("on", b.dataset.m === this.p.demod));
+    this.showFreq(); this.setX(); this.updRes(); this.hold = null;
+    this.spec.requestRender(); this.wfPlot.requestRender();
+  },
   onStatus(m) {
     if (m.mode !== undefined && m.params) {
+      if (m.mode === "rx") this.adopt(m.params);
       this.running = m.mode === "rx";
       setPill(m.mode || (Sweep.running ? "sweep" : (typeof Cells !== "undefined" && Cells.running) ? "cells" : null));
       $("#lv-start").disabled = this.running; $("#lv-stop").disabled = !this.running;
@@ -272,12 +298,13 @@ const Live = {
     return p;
   },
   async start() {
+    this.lastPush = Date.now();
     await api("/api/rx/start", { method: "POST", body: this.payload() });
     this.autoDone = false; this.wf.reset();
     Sweep.markStopped();
   },
   async stop() { await api("/api/rx/stop", { method: "POST" }); this.onStatus({ mode: null, params: this.p }); },
-  push() { if (this.running) api("/api/rx/set", { method: "POST", body: this.payload() }).catch(() => {}); },
+  push() { this.lastPush = Date.now(); if (this.running) api("/api/rx/set", { method: "POST", body: this.payload() }).catch(() => {}); },
   pushSoon: null,
   async autogain() {
     await api("/api/rx/autogain", { method: "POST", body: { seconds: 10 } });
@@ -315,4 +342,4 @@ const Live = {
     this.setFreq(freq);
   },
 };
-Live.pushSoon = debounce(() => Live.push(), 120);
+Live.pushSoon = ((f) => () => { Live.lastPush = Date.now(); f(); })(debounce(() => Live.push(), 120));
