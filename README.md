@@ -98,9 +98,9 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 
 ## Guide de l'interface
 
-> Captures d'écran du 05/12/2026 :
+> Captures d'écran du 11/12/2026 :
 > - **réception réelle** : onglets Live et Balayage (bande Wi-Fi de 2,4 GHz) et inventaire (sans la liste des émetteurs, qui situerait le lieu) ;
-> - **données anonymisées** : onglet Antennes relais, tiré de vraies recherches dont les identifiants (PCI, TAC, ECI, NCI) sont remplacés, avec des balises 2G synthétiques et une station de test ajoutée pour illustrer la vigie ; de vrais identifiants localiseraient le lieu de réception ;
+> - **données anonymisées** : onglet Antennes relais, tiré de vraies recherches dont les identifiants (PCI, TAC, ECI, NCI) sont remplacés, avec des balises 2G synthétiques et une station de test ajoutée pour illustrer la vigie ; les tours de veille sont rejoués à partir de ces recherches ; de vrais identifiants localiseraient le lieu de réception ;
 > - **signaux synthétiques** : onglet Captures, avec les démonstrations fournies avec le projet et des trames LoRaWAN, ADS-B (messages de référence), Delta Dore X3D et 4G (réseau de test 001-01) générées par les modulateurs des tests.
 
 **Langue.** Le menu **FR / EN** en haut à droite passe toute l'interface en anglais : libellés, messages du serveur (vigie, détail des trames, analyses), guide Apprendre et réponses de l'assistant. Au premier lancement, la langue suit celle du navigateur ; le choix est ensuite gardé dans le navigateur. Les noms et notes saisis (captures, repères, inventaires) ne sont pas traduits.

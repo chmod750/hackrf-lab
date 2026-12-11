@@ -161,13 +161,23 @@ class Plot {
     c.strokeStyle = "#1f2833"; c.fillStyle = "#7d8a9b"; c.lineWidth = 1;
     // pas encore de données (plage par défaut 0–1) : grille sans graduations, qui n'auraient pas de sens
     const blank = this.x0 === 0 && this.x1 === 1 && this.y0 === 0 && this.y1 === 1;
-    const xt = niceTicks(this.x0, this.x1, Math.max(2, Math.floor(a.w / 90)));
-    const xf = this.xfmt === "freq" ? freqTickFmt(xt) : this.xfmt;
+    // graduations : moins nombreuses si leurs libellés ne tiennent pas (unité écrite sur chaque libellé)
+    let nx = Math.max(2, Math.floor(a.w / 90)), xt, xf;
+    for (;;) {
+      xt = niceTicks(this.x0, this.x1, nx);
+      xf = this.xfmt === "freq" ? freqTickFmt(xt) : this.xfmt;
+      const wmax = Math.max(...xt.map((v) => c.measureText(xf(v, xt.step)).width));
+      if (nx <= 2 || (wmax + 12) * xt.length <= a.w) break;
+      nx--;
+    }
     c.textAlign = "center"; c.textBaseline = "top";
     for (const v of xt) {
       const x = Math.round(this.xPx(v)) + 0.5;
       c.beginPath(); c.moveTo(x, a.y); c.lineTo(x, a.y + a.h); c.stroke();
-      if (!blank) c.fillText(xf(v, xt.step), x, a.y + a.h + 4);
+      if (blank) continue;
+      // libellé gardé dans le cadre : le dernier (ou le premier) s'aligne sur le bord au lieu d'être coupé
+      const t = xf(v, xt.step), hw = c.measureText(t).width / 2, W = w;
+      c.fillText(t, Math.min(Math.max(x, hw + 1), W - hw - 1), a.y + a.h + 4);
     }
     if (this.yticks) {
       const yt = niceTicks(Math.min(this.y0, this.y1), Math.max(this.y0, this.y1), Math.max(2, Math.floor(a.h / 40)));

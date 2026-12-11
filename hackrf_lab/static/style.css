@@ -21,15 +21,15 @@ body {
   display: flex; flex-direction: column;
 }
 header {
-  display: flex; align-items: center; gap: 18px; padding: 8px 16px;
+  display: flex; align-items: center; gap: 12px; padding: 8px 16px;
   border-bottom: 1px solid var(--line); background: var(--panel);
 }
-header h1 { font-size: 16px; margin: 0; letter-spacing: .5px; }
+header h1 { font-size: 16px; margin: 0; letter-spacing: .5px; white-space: nowrap; flex-shrink: 0; }
 header h1 span { color: var(--accent); }
 nav { display: flex; gap: 4px; flex-wrap: wrap; }
 nav button {
   background: none; border: 1px solid transparent; color: var(--muted);
-  padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 14px;
+  padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 14px; white-space: nowrap;
 }
 nav button:hover { color: var(--text); }
 nav button.active { color: var(--text); background: var(--panel2); border-color: var(--line); }
@@ -247,7 +247,7 @@ tr.cl-unconf td { opacity: .55; }
 .cl-detail td { background: var(--panel2); font-size: 12px; }
 /* antenne branchée (en-tête) */
 #antbox { display: flex; align-items: center; gap: 6px; margin-left: auto; font-size: 12px; color: var(--muted); }
-#antbox label { margin: 0; font-size: 12px; }
+#antbox label { margin: 0; font-size: 12px; white-space: nowrap; }
 #antbox select { width: auto; padding: 2px 4px; font-size: 12px; }
 #antbox + #devpill { margin-left: 8px; }
 #lv-ant-hint .ok, #cl-ant-hint .ok, #an-ant-hint .ok { color: var(--accent); }
