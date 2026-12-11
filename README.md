@@ -60,7 +60,7 @@ Le laboratoire a été conçu pour le **HackRF One** : c'est la radio de référ
 | Gain | LNA, VGA, ampli +11 dB | un seul gain, −15 à 60 dB (réparti par la puce AD9361) |
 | Balayage | `hackrf_sweep` (6 GHz en moins d'une seconde) | balayage logiciel : pas de 20 MHz accordés par le FPGA (≈ 6 ms), environ 2,5 GHz par seconde |
 | Recherche d'antennes relais | `hackrf_transfer` à chaque capture | radio ouverte pendant toute la recherche (captures sans relance d'un programme) |
-| Horloge | ±10 ppm à 25 °C (mesurée : −2,3 ppm) | oscillateur compensé, ±1 ppm (mesuré : +0,15 ppm) |
+| Horloge | ±10 ppm à 25 °C (mesurée : −2,3 à −3 ppm) | oscillateur compensé, ±1 ppm (mesuré : +0,15 ppm) |
 
 **Branchement du bladeRF** : l'antenne va sur **RX1**, le seul port utilisé (Live, balayage, recherche, veille LoRa ; l'alimentation d'antenne part aussi sur RX1). RX2, TX1 et TX2 ne servent pas : le labo n'émet jamais, et les laisser sans antenne ne pose aucun problème.
 
@@ -73,7 +73,7 @@ Le laboratoire a été conçu pour le **HackRF One** : c'est la radio de référ
 - Essai réel (bandes B20 et B8, même antenne) : mêmes cellules 4G confirmées qu'au HackRF, avec leur SIB1 ; le RSB varie de ±3 dB d'une capture à l'autre (signal reçu), et monter le gain au-delà de 40 dB ne fait que saturer.
 
 **Quelle radio choisir** (d'après des essais croisés : les deux radios branchées, une antenne 4G LTE chacune, recherches alternées sur cinq bandes 4G)
-- **bladeRF** pour les antennes relais, la vigie et la veille : son horloge est juste (+0,2 ppm, contre −2,5 à −3 ppm pour le HackRF) et dérive peu en chauffant, ce qui aide la vigie à juger l'horloge des cellules (tolérance d'une station : 0,05 ppm). Aussi pour un signal faible à côté d'un fort (12 bits : environ 24 dB de dynamique en plus, en théorie), pour voir 40 MHz d'un coup en Live, et pour des inventaires propres (aucun artefact, contre 17 émetteurs parasites au HackRF sur 1–6000 MHz).
+- **bladeRF** pour les antennes relais, la vigie et la veille : son horloge est juste (+0,2 ppm, contre −2,3 à −3 ppm pour le HackRF) et dérive peu en chauffant, ce qui aide la vigie à juger l'horloge des cellules (tolérance d'une station : 0,05 ppm). Aussi pour un signal faible à côté d'un fort (12 bits : environ 24 dB de dynamique en plus, en théorie), pour voir 40 MHz d'un coup en Live, et pour des inventaires propres (aucun artefact, contre 17 émetteurs parasites au HackRF sur 1–6000 MHz).
 - **HackRF** sous 70 MHz (ondes courtes, VHF basse), pour balayer vite (inventaire 1–6000 MHz en 8 s, contre 26 s), sur le terrain avec le PortaPack, pour les captures de référence, et pour des fichiers deux fois plus petits (.cs8).
 - **Pas de différence mesurée** en sensibilité ni en durée de recherche : mêmes cellules trouvées (11 à 13 confirmées, 8 à 11 avec SIB1), environ 84 s chacune, RSB moyen à 1 dB près. Les écarts cellule par cellule (jusqu'à ±6 dB, dans les deux sens, reproductibles sur chaque radio) suivent la position des antennes, pas la radio.
 
@@ -225,7 +225,7 @@ En mode **LTE / 4G**, une capture d'antenne relais est lue jusqu'au SIB1 (opéra
 
 ![Mode LTE / 4G sur une capture : cellule de test 001-01 lue jusqu'au SIB1](docs/img/analyse-lte.webp)
 
-**4. Détail champ par champ.** Pour les trames LoRa / LoRaWAN, Zigbee, ADS-B et Delta Dore, le bouton 🔍 affiche le décodage détaillé : une bande d'octets colorée selon le niveau de certitude (**norme**, **déduit**, **hypothèse**, **inconnu**, **chiffré**), suivie d'un tableau (position, octets bruts, champ, valeur, explication). Le survol de la bande surligne la ligne correspondante.
+**4. Détail champ par champ.** Pour les trames LoRa / LoRaWAN, Zigbee, ADS-B et Delta Dore, le bouton 🔍 affiche le décodage détaillé : une bande d'octets colorée selon le niveau de certitude (**norme**, **déduit**, **hypothèse**, **inconnu**, **chiffré**), suivie d'un tableau (position, octets bruts, champ, valeur, explication). Le survol de la bande surligne la ligne correspondante. En Delta Dore X3D, la commande de la télécommande est lue (**monter**, **stop**, **descendre**) ; les octets qui la suivent changent à chaque appui et signent la trame : on peut la lire, pas la refaire. La commande envoyée par la box Tydom reste illisible.
 
 ![Trame LoRaWAN (synthétique) détaillée champ par champ](docs/img/lora-detail.webp)
 
@@ -392,7 +392,7 @@ La clé reste sur la machine locale : elle n'est ni transmise à l'assistant Cla
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # une seule fois
-.venv/bin/python -m pytest                      # 250 tests, environ 2 min 30, sans radio
+.venv/bin/python -m pytest                      # 251 tests, environ 2 min 30, sans radio
 .venv/bin/python -m hackrf_lab.reference enregistrer   # facultatif : captures réelles de référence (HackRF requis)
 ```
 

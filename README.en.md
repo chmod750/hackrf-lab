@@ -60,7 +60,7 @@ The lab was designed for the **HackRF One**: it is the reference radio, on which
 | Gain | LNA, VGA, +11 dB amp | a single gain, −15 to 60 dB (split by the AD9361 chip) |
 | Sweep | `hackrf_sweep` (6 GHz in under a second) | software sweep: 20 MHz steps tuned by the FPGA (≈ 6 ms), about 2.5 GHz per second |
 | Cell tower search | `hackrf_transfer` for each capture | radio kept open for the whole search (no program restart per capture) |
-| Clock | ±10 ppm at 25 °C (measured: −2.3 ppm) | compensated oscillator, ±1 ppm (measured: +0.15 ppm) |
+| Clock | ±10 ppm at 25 °C (measured: −2.3 to −3 ppm) | compensated oscillator, ±1 ppm (measured: +0.15 ppm) |
 
 **Connecting the bladeRF**: the antenna goes on **RX1**, the only port used (Live, sweep, search, LoRa watch; antenna power is also sent on RX1). RX2, TX1 and TX2 are not used: the lab never transmits, and leaving them without an antenna is harmless.
 
@@ -73,7 +73,7 @@ The lab was designed for the **HackRF One**: it is the reference radio, on which
 - Real test (bands B20 and B8, same antenna): same confirmed 4G cells as with the HackRF, with their SIB1; the SNR varies by ±3 dB from one capture to the next (received signal), and raising the gain above 40 dB only causes clipping.
 
 **Which radio to choose** (from cross tests: both radios plugged in, one 4G LTE antenna each, alternating searches on five 4G bands)
-- **bladeRF** for cell towers, the vigil and the watch: its clock is accurate (+0.2 ppm, versus −2.5 to −3 ppm for the HackRF) and drifts little as it warms up, which helps the vigil judge the cells' clocks (a base station's tolerance: 0.05 ppm). Also for a weak signal next to a strong one (12 bits: about 24 dB more dynamic range, in theory), to see 40 MHz at once in Live, and for clean surveys (no artefacts, versus 17 spurious transmitters with the HackRF over 1–6000 MHz).
+- **bladeRF** for cell towers, the vigil and the watch: its clock is accurate (+0.2 ppm, versus −2.3 to −3 ppm for the HackRF) and drifts little as it warms up, which helps the vigil judge the cells' clocks (a base station's tolerance: 0.05 ppm). Also for a weak signal next to a strong one (12 bits: about 24 dB more dynamic range, in theory), to see 40 MHz at once in Live, and for clean surveys (no artefacts, versus 17 spurious transmitters with the HackRF over 1–6000 MHz).
 - **HackRF** below 70 MHz (shortwave, low VHF), to sweep fast (1–6000 MHz survey in 8 s, versus 26 s), in the field with the PortaPack, for reference captures, and for files half the size (.cs8).
 - **No measured difference** in sensitivity or search time: same cells found (11 to 13 confirmed, 8 to 11 with SIB1), about 84 s each, mean SNR within 1 dB. Cell-by-cell differences (up to ±6 dB, both ways, repeatable on each radio) follow the antenna positions, not the radio.
 
@@ -225,7 +225,7 @@ In **LTE / 4G** mode, a cell-tower capture is read up to SIB1 (operator, area, i
 
 ![LTE / 4G mode on a capture: test cell 001-01 read up to SIB1](docs/img/analyse-lte.webp)
 
-**4. Field-by-field detail.** For LoRa / LoRaWAN, Zigbee, ADS-B and Delta Dore frames, the 🔍 button displays the detailed decoding: a byte strip coloured by certainty level (**standard**, **inferred**, **hypothesis**, **unknown**, **encrypted**), followed by a table (position, raw bytes, field, value, explanation). Hovering over the strip highlights the corresponding row.
+**4. Field-by-field detail.** For LoRa / LoRaWAN, Zigbee, ADS-B and Delta Dore frames, the 🔍 button displays the detailed decoding: a byte strip coloured by certainty level (**standard**, **inferred**, **hypothesis**, **unknown**, **encrypted**), followed by a table (position, raw bytes, field, value, explanation). Hovering over the strip highlights the corresponding row. For Delta Dore X3D, the remote's command is read (**up**, **stop**, **down**); the bytes that follow it change at every press and sign the frame: it can be read, not rebuilt. The command sent by the Tydom box remains unreadable.
 
 ![LoRaWAN frame (synthetic) detailed field by field](docs/img/lora-detail.webp)
 
@@ -392,7 +392,7 @@ The key stays on the local machine: it is neither sent to the Claude assistant n
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once
-.venv/bin/python -m pytest                      # 250 tests, about 2.5 min, no radio needed
+.venv/bin/python -m pytest                      # 251 tests, about 2.5 min, no radio needed
 .venv/bin/python -m hackrf_lab.reference enregistrer   # optional: real reference captures (HackRF required)
 ```
 
