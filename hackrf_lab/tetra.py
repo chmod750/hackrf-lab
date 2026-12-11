@@ -3,7 +3,9 @@
 Un relais TETRA émet en continu sur sa porteuse principale (π/4-DQPSK, 18 000 symboles/s, canaux de 25 kHz,
 4 créneaux de 255 symboles par trame). Ses salves de synchronisation portent, en clair pour tous les terminaux,
 le message SYNC : indicatif de pays (MCC), numéro de réseau (MNC), code de couleur, numéros de créneau, de trame
-et de multitrame. Les communications elles-mêmes ne sont jamais lues.
+et de multitrame. Chaque salve descendante porte aussi l'AACH (30 bits, code de Reed-Muller (30,14)) : l'usage du
+créneau (contrôle, trafic, libre), lu ici pour suivre l'occupation du relais. Les communications elles-mêmes, et
+les messages de signalisation (dont les SDS), ne sont jamais lus.
 
 Chaîne de réception du bloc SB1 (120 bits) : désembrouillage (code de couleur nul pour le BSCH), désentrelacement
 (K = 120, a = 11), dépoinçonnage du rendement 2/3, Viterbi du code mère 1/4 (longueur de contrainte 5),
@@ -32,6 +34,16 @@ PUNCT_23 = (1, 2, 5)
 SYNC_FIELDS = [("system_code", 4), ("colour_code", 6), ("timeslot", 2), ("frame", 5), ("multiframe", 6),
                ("sharing_mode", 2), ("ts_reserved", 3), ("u_plane_dtx", 1), ("frame18_ext", 1), ("reserved", 1),
                ("mcc", 10), ("mnc", 14), ("neigh_bcast", 2), ("cell_load", 2), ("late_entry", 1)]
+NTS = np.array([1, 1, 0, 1, 0, 0, 0, 0, 1, 1, 1, 0, 1, 0, 0, 1, 1, 1, 0, 1, 0, 0], np.uint8)   # séquence normale 1
+PTS = np.array([0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0], np.uint8)   # séquence normale 2
+# Reed-Muller (30,14), § 8.2.3.2 : 14 bits d'information puis 16 de parité (matrice P de la norme)
+RM_P = np.array([[1, 0, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0], [0, 0, 1, 0, 1, 1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0],
+                 [1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0], [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0],
+                 [1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 0], [0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0],
+                 [0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 1, 0, 1, 1, 1, 0], [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1],
+                 [1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1], [0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1],
+                 [0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1], [0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1],
+                 [0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 1, 1], [0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1]], np.uint8)
 SHARING = {0: "porteuse continue", 1: "porteuse partagée", 2: "créneaux MCCH partagés", 3: "porteuse partagée en commun"}
 LOAD = {0: "non indiquée", 1: "faible", 2: "moyenne", 3: "forte"}
 
@@ -194,6 +206,114 @@ def viterbi(mother, n):
     return bits
 
 
+# ---------------------------------------------------------------- AACH (usage du créneau)
+def rm_encode(info14):
+    u = np.asarray(info14, np.uint8)
+    return np.concatenate([u, (u @ RM_P) % 2]).astype(np.uint8)
+
+
+def _rm_table():
+    u = ((np.arange(1 << 14)[:, None] >> np.arange(13, -1, -1)) & 1).astype(np.uint8)
+    cw = np.concatenate([u, (u @ RM_P) % 2], 1).astype(np.uint32)
+    return (cw << np.arange(29, -1, -1, dtype=np.uint32)).sum(1).astype(np.uint32)
+
+
+_RM_WORDS = None
+_RM_CACHE = {}
+
+
+def rm_decode(bits30):
+    """Mot le plus proche (distance minimale du code : 8) → (14 bits, erreurs corrigées), ou (None, d) au-delà de 3."""
+    global _RM_WORDS
+    if _RM_WORDS is None:
+        _RM_WORDS = _rm_table()
+    w = int(sum(int(b) << (29 - i) for i, b in enumerate(bits30)))
+    if w not in _RM_CACHE:
+        d = np.bitwise_count(_RM_WORDS ^ np.uint32(w))
+        k = int(np.argmin(d))
+        _RM_CACHE[w] = (k, int(d[k]))
+    k, d = _RM_CACHE[w]
+    return ((np.array([(k >> (13 - i)) & 1 for i in range(14)], np.uint8), d) if d <= 3 else (None, d))
+
+
+def aach_info(usage, marker=40):
+    """Usage d'un créneau (trames 1 à 17) → 14 bits ACCESS-ASSIGN (pour l'émetteur synthétique)."""
+    f = lambda v: [(v >> (5 - i)) & 1 for i in range(6)]
+    h, f1, f2 = {"control": ((0, 0), 2, 2), "free": ((1, 1), 0, 0), "traffic": ((1, 0), marker, 2),
+                 "assigned": ((1, 0), 1, 2)}[usage]
+    return np.array(list(h) + f(f1) + f(f2), np.uint8)
+
+
+def aach_usage(info):
+    """ACCESS-ASSIGN, trames 1 à 17 : en-tête 00 = contrôle commun ; sinon le champ 1 est le marqueur d'usage
+    descendant (0 libre, 1 contrôle assigné, 2 contrôle commun, 3 réservé, 4 à 63 trafic)."""
+    if info[0] == 0 and info[1] == 0:
+        return "control"
+    m = int("".join(map(str, info[2:8])), 2)
+    return {0: "free", 1: "assigned", 2: "control", 3: "reserved"}.get(m, "traffic")
+
+
+_N_PH = None
+
+
+def slot_usage(dphi, h, sync, scr_init, max_changes=20):
+    """Parcourt tous les créneaux à partir d'une salve de synchronisation lue (y à l'indice h) :
+    séquence d'apprentissage recalée à ±2 symboles, AACH désembrouillé et décodé.
+    → dict(slots : {créneau : {usage : nombre}}, changes, n_read, n_bad)."""
+    global _N_PH
+    if _N_PH is None:
+        _N_PH = [(np.exp(1j * phases_from(b)), off, kind) for b, off, kind in
+                 ((Y, 107, "y"), (NTS, 122, "n"), (PTS, 122, "p"))]
+    e = np.exp(1j * dphi)
+    h = int(h)
+    slot0 = h - 107
+    k = -(slot0 // 255)
+    pos = slot0 + k * 255
+    counts, last, pend, changes, n_read, n_bad = {}, {}, {}, [], 0, 0
+    while pos + 255 < len(dphi):
+        tn = int((sync["timeslot"] + k) % 4 + 1)
+        fr = (sync["frame"] - 1 + (sync["timeslot"] + k) // 4) % 18 + 1
+        best = (0.0, None, 0)
+        for d in (-2, -1, 0, 1, 2):
+            for ph, off, kind in _N_PH:
+                i = pos + d + off
+                if 0 <= i and i + len(ph) <= len(e):
+                    v = abs(np.vdot(ph, e[i:i + len(ph)])) / len(ph)
+                    if v > best[0]:
+                        best = (v, kind, d)
+        v, kind, d = best
+        if v > 0.75 and fr != 18:              # trame 18 : l'AACH a un autre sens
+            pos += d
+            if kind == "y":
+                bb = bits_from(dphi[pos + 126: pos + 141])
+            else:
+                bb = np.concatenate([bits_from(dphi[pos + 115: pos + 122]), bits_from(dphi[pos + 133: pos + 141])])
+            info, _ = rm_decode(scramble(bb, scr_init))
+            if info is None:
+                n_bad += 1
+            else:
+                n_read += 1
+                u = aach_usage(info)
+                c = counts.setdefault(tn, {})
+                c[u] = c.get(u, 0) + 1
+                # un changement n'est retenu que s'il se confirme au passage suivant sur ce créneau
+                if tn not in last:
+                    last[tn] = u
+                elif u == last[tn]:
+                    pend.pop(tn, None)
+                elif pend.get(tn, (None,))[0] == u:
+                    if len(changes) < max_changes:
+                        changes.append(dict(t_s=pend[tn][1], slot=tn, before=last[tn], after=u))
+                    last[tn] = u
+                    pend.pop(tn)
+                else:
+                    pend[tn] = (u, round((pos + 107) / SYM, 2))
+        k += 1
+        pos += 255
+    return dict(slots={t: dict(sorted(c.items(), key=lambda kv: -kv[1])) for t, c in sorted(counts.items())},
+                changes=changes, n_read=n_read, n_bad=n_bad)
+
+
 # ---------------------------------------------------------------- message SYNC
 def sync_fields(bits):
     out, a = {}, 0
@@ -229,10 +349,16 @@ def decode_sb1(sb1):
     return t2[:60], crc_ok(t2[:76])
 
 
-def sync_burst_bits(sync60, rng):
+def sync_burst_bits(sync60, rng, bb=None):
     """Salve de synchronisation continue descendante (510 bits) : q, ha, f, SB1, y, BB, BKN2, hb, q."""
     r = lambda n: rng.integers(0, 2, n).astype(np.uint8)
-    return np.concatenate([r(12), r(2), F_BITS, encode_sb1(sync60), Y, r(30), r(216), r(2), r(10)])
+    return np.concatenate([r(12), r(2), F_BITS, encode_sb1(sync60), Y, r(30) if bb is None else bb, r(216), r(2), r(10)])
+
+
+def normal_burst_bits(bb, rng):
+    """Salve normale continue descendante (510 bits) : q, ha, BKN1, BB1 (14), séquence normale 1, BB2 (16), BKN2, hb, q."""
+    r = lambda n: rng.integers(0, 2, n).astype(np.uint8)
+    return np.concatenate([r(12), r(2), r(216), bb[:14], NTS, bb[14:], r(216), r(2), r(10)])
 
 
 # ---------------------------------------------------------------- recherche et lecture
@@ -243,7 +369,7 @@ def read_carrier(x, fs, fc, f, max_sync=60):
     """Messages SYNC d'une porteuse. → dict(f_hz, quality, cfo_hz, n_sync, n_bad, identities, timeslots, last)."""
     dphi, q, cfo = demod(channel(x, fs, fc, f))
     c = np.abs(np.correlate(np.exp(1j * dphi), _Y_PH, mode="valid")) / len(_Y_PH)
-    ids, slots, ok, bad, last = {}, {}, 0, 0, None
+    ids, slots, ok, bad, last, first = {}, {}, 0, 0, None, None
     for h in np.flatnonzero(c > 0.75):
         if h < 60 or c[h - 1] >= c[h] or (h + 1 < len(c) and c[h + 1] > c[h]):
             continue
@@ -253,6 +379,8 @@ def read_carrier(x, fs, fc, f, max_sync=60):
             continue
         ok += 1
         s = sync_fields(b)
+        if first is None:
+            first = (h, s)
         k = (s["mcc"], s["mnc"], s["colour_code"])
         ids.setdefault(k, dict(mcc=s["mcc"], mnc=s["mnc"], colour_code=s["colour_code"], system_code=s["system_code"],
                                sharing=SHARING.get(s["sharing_mode"]), cell_load=LOAD.get(s["cell_load"]),
@@ -261,8 +389,13 @@ def read_carrier(x, fs, fc, f, max_sync=60):
         last = dict(t_s=round(h / SYM, 3), frame=s["frame"], multiframe=s["multiframe"], timeslot=s["timeslot"] + 1)
         if ok >= max_sync:
             break
+    usage = None
+    if first:
+        h, s = first
+        usage = slot_usage(dphi, h, s, scramble_init(s["mcc"], s["mnc"], s["colour_code"]))
     return dict(f_hz=round(f), quality=round(q, 2), cfo_hz=round(cfo), n_sync=ok, n_bad=bad, capped=ok >= max_sync,
-                identities=sorted(ids.values(), key=lambda d: -d["count"]), timeslots=dict(sorted(slots.items())), last=last)
+                identities=sorted(ids.values(), key=lambda d: -d["count"]), timeslots=dict(sorted(slots.items())), last=last,
+                usage=usage)
 
 
 def find_carriers(x, fs, fc, f_lo=None, f_hi=None, min_db=6.0, max_n=16):
@@ -321,20 +454,24 @@ def modulate(bits, fs, f_off=0.0, phase0=0.0):
     return y * np.exp(2j * np.pi * f_off / fs * np.arange(len(y))).astype(np.complex64)
 
 
-def synth_downlink(fs, seconds, f_off=0.0, mcc=1, mnc=1, colour=1, seed=0):
-    """Porteuse principale synthétique : créneaux de données aléatoires, une salve de synchronisation
-    tous les 4 créneaux, compteurs de créneau / trame / multitrame cohérents."""
+def synth_downlink(fs, seconds, f_off=0.0, mcc=1, mnc=1, colour=1, seed=0, usage=None):
+    """Porteuse principale synthétique : salves normales (créneaux 1 à 3) et de synchronisation (créneau 4),
+    AACH codé selon usage = {créneau : "control" | "traffic" | "free" | "assigned"} (par défaut : 1 contrôle,
+    les autres libres), compteurs de créneau / trame / multitrame cohérents."""
     rng = np.random.default_rng(seed)
+    usage = usage or {1: "control"}
+    init = scramble_init(mcc, mnc, colour)
     n_slots = int(seconds * SYM / 255) + 1
     bits, fn, mn = [], 1, 1
     for k in range(n_slots):
         tn = k % 4
+        bb = scramble(rm_encode(aach_info(usage.get(tn + 1, "free"))), init)
         if tn == 3:
             s = sync_bits(system_code=1, colour_code=colour, timeslot=tn, frame=fn, multiframe=mn, mcc=mcc, mnc=mnc,
                           late_entry=1)
-            bits.append(sync_burst_bits(s, rng))
+            bits.append(sync_burst_bits(s, rng, bb))
             fn = fn % 18 + 1
             mn = mn % 60 + 1 if fn == 1 else mn
         else:
-            bits.append(rng.integers(0, 2, 510).astype(np.uint8))
+            bits.append(normal_burst_bits(bb, rng))
     return modulate(np.concatenate(bits), fs, f_off)

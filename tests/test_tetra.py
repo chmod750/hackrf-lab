@@ -60,3 +60,25 @@ def test_analyse_auto_et_assistant(store, make_capture):
     out = assistant._compact_analysis(r)
     assert out["mode"] == "tetra" and out["relais"][0]["pays_mcc"] == [1]
     assert "4321" not in str(out)          # le numéro de réseau situerait l'utilisateur
+
+
+def test_aach_reed_muller():
+    for usage in ("control", "free", "traffic", "assigned"):
+        info = tetra.aach_info(usage)
+        cw = tetra.rm_encode(info)
+        cw[[0, 11, 25]] ^= 1                      # 3 erreurs : corrigées (distance minimale 8)
+        dec, d = tetra.rm_decode(cw)
+        assert d == 3 and (dec == info).all() and tetra.aach_usage(dec) == usage
+
+
+def test_usage_des_creneaux_et_changement():
+    fs = 250e3
+    n = 71.5 * 255 / tetra.SYM                   # 72 créneaux = 18 trames : la seconde moitié reste alignée
+    a = tetra.synth_downlink(fs, n, mcc=1, mnc=3, colour=2, seed=6, usage={1: "control", 2: "traffic", 3: "assigned"})
+    b = tetra.synth_downlink(fs, n, mcc=1, mnc=3, colour=2, seed=7, usage={1: "control", 2: "free", 3: "assigned"})
+    c = tetra.scan(np.concatenate([a, a, b, b]), fs, 428e6)["carriers"][0]
+    u = c["usage"]
+    assert set(u["slots"][1]) == {"control"} and set(u["slots"][3]) == {"assigned"} and set(u["slots"][4]) == {"free"}
+    assert set(u["slots"][2]) == {"traffic", "free"} and u["n_bad"] == 0
+    assert [(x["slot"], x["before"], x["after"]) for x in u["changes"]] == [(2, "traffic", "free")]
+    assert abs(u["changes"][0]["t_s"] - 2 * 72 * 255 / tetra.SYM) < 0.1

@@ -592,18 +592,28 @@ const Caps = {
     h += `<p class="hint" style="font-size:13px">💡 Chaque relais diffuse en clair, pour tous les terminaux, son <b>identité de réseau</b> :
       indicatif de pays (MCC), numéro de réseau (MNC) et code de couleur (qui distingue les relais voisins d'un même réseau).
       Elle est lue dans ses salves de synchronisation (π/4-DQPSK, 18 000 symboles/s) ; les communications ne sont jamais lues.
-      Un créneau qui ne porte que des salves de synchronisation est libre : un relais sans trafic en montre plusieurs.</p>`;
+      Chaque salve porte aussi l'<b>AACH</b>, qui dit à quoi sert son créneau : <b>contrôle</b> (signalisation, où passent aussi
+      les messages courts), <b>trafic</b> (une communication en cours) ou <b>libre</b>. On voit donc l'occupation du relais
+      sans rien lire de ce qui s'y dit.</p>`;
     $("#an-summary").innerHTML = h;
     let t = `<table><thead><tr><th>Fréquence</th><th>Réseau (MCC-MNC)</th><th title="Distingue les relais voisins d'un même réseau">Code de couleur</th>
-      <th title="Salves de synchronisation lues avec un CRC correct (rejetées)">SYNC lus</th><th title="Créneaux (1 à 4) où une salve de synchronisation a été vue, et combien">Créneaux</th>
+      <th title="Salves de synchronisation lues avec un CRC correct (rejetées)">SYNC lus</th><th title="Usage de chaque créneau (1 à 4) lu dans l'AACH de chaque salve : contrôle (signalisation, messages courts), trafic (communication en cours), libre. Le pourcentage apparaît quand l'usage a changé pendant la capture.">Usage des créneaux</th>
       <th title="Netteté de la modulation π/4-DQPSK (1 = parfaite)">Qualité</th><th title="Écart de fréquence mesuré, erreur d'horloge de la radio comprise">Écart</th><th>Porteuse</th></tr></thead><tbody>`;
     for (const c of cs) {
       const ids = c.identities.map((i) => `<b>${i.mcc}-${i.mnc}</b>${country(i.mcc) ? ` <span class="hint">${country(i.mcc)}</span>` : ""}`).join("<br>");
       const cc = c.identities.map((i) => i.colour_code).join("<br>");
-      const slots = Object.entries(c.timeslots).map(([k, n]) => `<span class="tag">créneau ${k} : ${n}</span>`).join(" · ");
+      const U = { control: "contrôle", assigned: "contrôle assigné", traffic: "trafic", free: "libre", reserved: "réservé" };
+      const us = c.usage ? c.usage.slots : {};
+      const slots = Object.keys(us).length ? Object.entries(us).map(([k, m]) => {
+        const tot = Object.values(m).reduce((a, b) => a + b, 0), e = Object.entries(m);
+        const txt = e.length === 1 ? U[e[0][0]] : e.map(([u, n]) => `${U[u]} ${Math.round(100 * n / tot)} %`).join(", ");
+        return `<span class="tag" title="${c.timeslots[k] || 0} salve(s) de synchronisation sur ce créneau">créneau ${k} : ${txt}</span>`;
+      }).join(" · ") : Object.entries(c.timeslots).map(([k, n]) => `<span class="tag">créneau ${k} : ${n}</span>`).join(" · ");
+      const chg = c.usage && c.usage.changes.length ? `<div class="hint" style="font-size:12px">${c.usage.changes.map((x) =>
+        `à ${frNum(x.t_s, 2)} s, créneau ${x.slot} : ${U[x.before]} → ${U[x.after]}`).join(" · ")}</div>` : "";
       const sh = c.identities[0] ? c.identities[0].sharing : "";
       t += `<tr><td>${fmtHz(c.f_hz, 4)}</td><td>${ids}</td><td>${cc}</td><td>${c.n_sync}${c.capped ? ` <span class="hint" title="Le décodeur s'arrête après ${c.n_sync} messages par porteuse pour aller vite : le relais en a émis davantage">(limite atteinte)</span>` : ""}${c.n_bad ? ` <span class="hint">(${c.n_bad})</span>` : ""}</td>
-        <td>${slots}</td><td>${frNum(c.quality, 2)}</td><td>${c.cfo_hz > 0 ? "+" : ""}${c.cfo_hz} Hz</td><td>${sh}</td></tr>`;
+        <td>${slots}${chg}</td><td>${frNum(c.quality, 2)}</td><td>${c.cfo_hz > 0 ? "+" : ""}${c.cfo_hz} Hz</td><td>${sh}</td></tr>`;
     }
     $("#an-packets").innerHTML = t + `</tbody></table><p class="hint" style="font-size:12px">⚠️ Le numéro de réseau d'un réseau local
       (ville, transports) situe le lieu de réception : ne le publie pas. L'assistant ne le reçoit pas.</p>`;

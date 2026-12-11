@@ -225,7 +225,7 @@ En mode **LTE / 4G**, une capture d'antenne relais est lue jusqu'au SIB1 (opéra
 
 ![Mode LTE / 4G sur une capture : cellule de test 001-01 lue jusqu'au SIB1](docs/img/analyse-lte.webp)
 
-En mode **TETRA**, chaque relais de radio professionnelle numérique (en général entre 380 et 470 MHz) est identifié par son bloc de synchronisation, diffusé en clair : indicatif de pays, numéro de réseau, code de couleur (qui distingue les relais voisins d'un même réseau) et créneaux libres. Le décodeur démodule la π/4-DQPSK à 18 000 symboles/s, puis désembrouille, désentrelace et passe le code convolutif (Viterbi) avant de vérifier le CRC. Les communications ne sont jamais lues, et l'assistant ne reçoit que le pays : le numéro d'un réseau local (ville, transports) situerait le lieu de réception.
+En mode **TETRA**, chaque relais de radio professionnelle numérique (en général entre 380 et 470 MHz) est identifié par son bloc de synchronisation, diffusé en clair : indicatif de pays, numéro de réseau, code de couleur (qui distingue les relais voisins d'un même réseau). L'**usage de chaque créneau** (contrôle, trafic, libre) est lu dans l'AACH de chaque salve (code de Reed-Muller (30,14)), avec ses changements au cours de la capture : on voit si le relais est au repos, porte une communication ou ne fait que de la signalisation. Le décodeur démodule la π/4-DQPSK à 18 000 symboles/s, puis désembrouille, désentrelace et passe le code convolutif (Viterbi) avant de vérifier le CRC. Les communications ne sont jamais lues, et l'assistant ne reçoit que le pays : le numéro d'un réseau local (ville, transports) situerait le lieu de réception.
 
 **4. Détail champ par champ.** Pour les trames LoRa / LoRaWAN, Zigbee, ADS-B et Delta Dore, le bouton 🔍 affiche le décodage détaillé : une bande d'octets colorée selon le niveau de certitude (**norme**, **déduit**, **hypothèse**, **inconnu**, **chiffré**), suivie d'un tableau (position, octets bruts, champ, valeur, explication). Le survol de la bande surligne la ligne correspondante. En Delta Dore X3D, la commande de la télécommande est lue (**monter**, **stop**, **descendre**) ; les octets qui la suivent changent à chaque appui et signent la trame : on peut la lire, pas la refaire. La commande envoyée par la box Tydom reste illisible.
 
@@ -394,7 +394,7 @@ La clé reste sur la machine locale : elle n'est ni transmise à l'assistant Cla
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # une seule fois
-.venv/bin/python -m pytest                      # 257 tests, environ 2 min 30, sans radio
+.venv/bin/python -m pytest                      # 259 tests, environ 2 min 30, sans radio
 .venv/bin/python -m hackrf_lab.reference enregistrer   # facultatif : captures réelles de référence (HackRF requis)
 ```
 
