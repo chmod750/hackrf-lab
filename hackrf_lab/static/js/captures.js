@@ -305,7 +305,7 @@ const Caps = {
       toast("ADS-B : décodage limité aux 400 premiers millions d'échantillons : sélectionne une plage pour décoder la suite.", true);
     else if (r.decode.runs_truncated)
       toast(`Signal très haché (${r.decode.runs_total.toLocaleString(I18N.locale)} passages au-dessus/au-dessous du seuil : du bruit ou du Wi-Fi plutôt qu'un code) : impulsions examinées jusqu'à ${frNum(r.decode.runs_end_ms, 1)} ms seulement. Sélectionne une salve précise.`, true);
-    else if (r.truncated && !["adsb", "lora", "lte"].includes(r.mode))
+    else if (r.truncated && !["adsb", "lora", "lte", "tetra"].includes(r.mode))
       toast(`Analyse limitée à ${fmtDur(r.max_analyze_s)} (de ${fmtDur(r.t0)} à ${fmtDur(r.t1)}) au lieu de ${fmtDur(r.t1_requested)} : sélectionne une plage plus courte pour analyser la suite.`, true);
     const ms0 = r.t0 * 1000, ms1 = r.t1 * 1000;
     for (const pl of [this.env, this.fq]) { pl.x0 = ms0; pl.x1 = ms1; }
@@ -418,7 +418,7 @@ const Caps = {
     }).join("")}<div class="dx-legend hint">Certitude : ${legend} · survole un morceau de la bande pour voir son champ.</div></div>`;
   },
   autoNote(r) {
-    const names = { ook: "OOK / ASK", fsk: "FSK", zigbee: "Zigbee", adsb: "ADS-B / Mode S", lora: "LoRa", lte: "LTE / 4G" };
+    const names = { ook: "OOK / ASK", fsk: "FSK", zigbee: "Zigbee", adsb: "ADS-B / Mode S", lora: "LoRa", lte: "LTE / 4G", tetra: "TETRA" };
     // chaque morceau traduit à part (L) : assemblés, ils ne correspondent plus à aucune entrée du catalogue
     const tried = r.auto.steps.map((s) => s.mode === "zone"
       ? L(`zone active la plus forte : ${fmtHz(s.f_hz)}, largeur ${fmtHz(s.bw_hz, 1)}`)
@@ -435,6 +435,7 @@ const Caps = {
     if (this.res.mode === "adsb") return this.renderAdsb();
     if (this.res.mode === "lora") return this.renderLora();
     if (this.res.mode === "lte") return this.renderLte();
+    if (this.res.mode === "tetra") return this.renderTetra();
     const r = this.res, d = r.decode;
     const us = (cl) => cl.map((c) => `<span class="tag">${c.us} µs ×${c.count}</span>`).join("") || "—";
     let guess = "";
@@ -457,7 +458,7 @@ const Caps = {
       <p class="hint" style="font-size:13px">💡 ${guess}</p>`;
   },
   renderPackets() {
-    if (["zigbee", "adsb", "lora", "lte"].includes(this.res.mode)) return;
+    if (["zigbee", "adsb", "lora", "lte", "tetra"].includes(this.res.mode)) return;
     const d = this.res.decode, box = $("#an-packets");
     if (!d.packets || !d.packets.length) { box.innerHTML = '<div class="hint">Aucun paquet.</div>'; return; }
     const esc = (s) => s.replace(/[<>&]/g, "");
@@ -573,6 +574,39 @@ const Caps = {
     const box = $("#an-packets");
     box.innerHTML = Cells.table(cells) + Cells.help();
     Cells.bind(box);
+  },
+  renderTetra() {
+    const d = this.res.decode.tetra, cs = d.carriers || [];
+    const country = (mcc) => ({ 208: "France", 1: "réseau de test" })[mcc] || "";
+    let h = `<h3>TETRA (radio professionnelle numérique)</h3>
+      <span class="pill">${d.candidates} porteuse(s) examinée(s)</span>
+      <span class="pill"><b>${cs.length} relais identifié(s)</b></span>
+      <span class="pill">${d.networks.length} réseau(x)</span>
+      ${d.truncated ? '<span class="pill">3 premières secondes seulement</span>' : ""}`;
+    if (!cs.length) {
+      h += `<p class="hint" style="font-size:13px">💡 Aucun relais identifié. Il faut une capture d'une porteuse principale de relais TETRA
+        (émission permanente de 25 kHz, en général entre 380 et 470 MHz), échantillonnée à 50 kHz au moins, reçue à 10 dB au moins
+        au-dessus du bruit. Les terminaux (émissions brèves) et les porteuses de trafic ne portent pas de salve de synchronisation.</p>`;
+      $("#an-summary").innerHTML = h; $("#an-packets").innerHTML = ""; return;
+    }
+    h += `<p class="hint" style="font-size:13px">💡 Chaque relais diffuse en clair, pour tous les terminaux, son <b>identité de réseau</b> :
+      indicatif de pays (MCC), numéro de réseau (MNC) et code de couleur (qui distingue les relais voisins d'un même réseau).
+      Elle est lue dans ses salves de synchronisation (π/4-DQPSK, 18 000 symboles/s) ; les communications ne sont jamais lues.
+      Un créneau qui ne porte que des salves de synchronisation est libre : un relais sans trafic en montre plusieurs.</p>`;
+    $("#an-summary").innerHTML = h;
+    let t = `<table><thead><tr><th>Fréquence</th><th>Réseau (MCC-MNC)</th><th title="Distingue les relais voisins d'un même réseau">Code de couleur</th>
+      <th title="Salves de synchronisation lues avec un CRC correct (rejetées)">SYNC lus</th><th title="Créneaux (1 à 4) où une salve de synchronisation a été vue, et combien">Créneaux</th>
+      <th title="Netteté de la modulation π/4-DQPSK (1 = parfaite)">Qualité</th><th title="Écart de fréquence mesuré, erreur d'horloge de la radio comprise">Écart</th><th>Porteuse</th></tr></thead><tbody>`;
+    for (const c of cs) {
+      const ids = c.identities.map((i) => `<b>${i.mcc}-${i.mnc}</b>${country(i.mcc) ? ` <span class="hint">${country(i.mcc)}</span>` : ""}`).join("<br>");
+      const cc = c.identities.map((i) => i.colour_code).join("<br>");
+      const slots = Object.entries(c.timeslots).map(([k, n]) => `<span class="tag">${k} ×${n}</span>`).join("");
+      const sh = c.identities[0] ? c.identities[0].sharing : "";
+      t += `<tr><td>${fmtHz(c.f_hz, 4)}</td><td>${ids}</td><td>${cc}</td><td>${c.n_sync}${c.n_bad ? ` <span class="hint">(${c.n_bad})</span>` : ""}</td>
+        <td>${slots}</td><td>${frNum(c.quality, 2)}</td><td>${c.cfo_hz > 0 ? "+" : ""}${c.cfo_hz} Hz</td><td>${sh}</td></tr>`;
+    }
+    $("#an-packets").innerHTML = t + `</tbody></table><p class="hint" style="font-size:12px">⚠️ Le numéro de réseau d'un réseau local
+      (ville, transports) situe le lieu de réception : ne le publie pas. L'assistant ne le reçoit pas.</p>`;
   },
   renderAdsb() {
     const esc = (v) => String(v ?? "").replace(/[<>&]/g, "");

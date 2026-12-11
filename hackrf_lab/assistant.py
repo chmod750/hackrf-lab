@@ -72,7 +72,7 @@ TOOLS = [
                 "t1": {"type": "number", "description": "Fin (s)."},
                 "freq_centre_hz": {"type": "number", "description": "Fréquence absolue du centre du canal (Hz)."},
                 "largeur_hz": {"type": "number", "description": "Largeur du canal à extraire (Hz)."},
-                "mode": {"type": "string", "enum": ["auto", "ook", "fsk", "zigbee", "adsb", "lora", "lte"], "description": "auto : essaie ADS-B, Zigbee, LoRa puis LTE si la bande le permet, garde le premier qui trouve quelque chose, sinon choisit OOK ou FSK d'après la fréquence instantanée (le résultat indique le mode retenu et les essais). lora : détecte et décode les salves LoRa dans la sélection (SF, largeur, IQ inversée, mot de synchro : 0x34 LoRaWAN, 0x2B Meshtastic, 0x12 MeshCore/privé ; en-tête, données, en-tête MAC LoRaWAN). zigbee : décodeur IEEE 802.15.4 O-QPSK 2,4 GHz (capture ≥ 8 MHz) ; se cale sur le canal Zigbee le plus proche de freq_centre_hz. adsb : décodeur ADS-B / Mode S à 1090 MHz (capture ≥ 2 MHz contenant 1090 MHz ; freq_centre_hz et largeur_hz ignorés) : avions, indicatifs, altitudes, vitesses. lte : cellules 4G des bandes descendantes (capture ≥ 2 MHz ; bande, largeur, antennes, qualité, opérateur lu dans le SIB1 ; les identifiants qui situeraient l'antenne ne sont pas transmis)."},
+                "mode": {"type": "string", "enum": ["auto", "ook", "fsk", "zigbee", "adsb", "lora", "lte", "tetra"], "description": "auto : essaie ADS-B, Zigbee, LoRa, TETRA puis LTE si la bande le permet, garde le premier qui trouve quelque chose, sinon choisit OOK ou FSK d'après la fréquence instantanée (le résultat indique le mode retenu et les essais). lora : détecte et décode les salves LoRa dans la sélection (SF, largeur, IQ inversée, mot de synchro : 0x34 LoRaWAN, 0x2B Meshtastic, 0x12 MeshCore/privé ; en-tête, données, en-tête MAC LoRaWAN). zigbee : décodeur IEEE 802.15.4 O-QPSK 2,4 GHz (capture ≥ 8 MHz) ; se cale sur le canal Zigbee le plus proche de freq_centre_hz. adsb : décodeur ADS-B / Mode S à 1090 MHz (capture ≥ 2 MHz contenant 1090 MHz ; freq_centre_hz et largeur_hz ignorés) : avions, indicatifs, altitudes, vitesses. lte : cellules 4G des bandes descendantes (capture ≥ 2 MHz ; bande, largeur, antennes, qualité, opérateur lu dans le SIB1 ; les identifiants qui situeraient l'antenne ne sont pas transmis). tetra : relais TETRA (380–470 MHz, capture ≥ 50 kHz) : identité de réseau lue dans les salves de synchronisation (pays seulement : le numéro de réseau et le code de couleur, qui situeraient le lieu, ne sont pas transmis), salves lues, créneaux, qualité de la modulation."},
                 "seuil": {"type": "number", "description": "Seuil d'amplitude manuel (OOK). Facultatif : auto par défaut."},
                 "anti_rebond_us": {"type": "number", "description": "Fusionne les plages plus courtes (µs). Défaut 0."},
             },
@@ -175,6 +175,15 @@ def _compact_analysis(r):
                                                statut=m["status"]) for m in c.get("si") or []]))
         return dict(plage_s=out["plage_s"], mode="lte", candidats=d["lte"]["candidates"], cellules=cells,
                     erreur_horloge_hackrf_ppm=d["lte"].get("ppm"))
+    if d.get("tetra"):
+        # numéro de réseau (MNC) et code de couleur volontairement omis : un réseau local situerait l'utilisateur
+        te = d["tetra"]
+        relais = [dict(freq_mhz=round(c["f_hz"] / 1e6, 2), pays_mcc=sorted({i["mcc"] for i in c["identities"]}),
+                       sync_lus=c["n_sync"], sync_rejetes=c["n_bad"], creneaux=c["timeslots"], qualite=c["quality"],
+                       ecart_hz=c["cfo_hz"], porteuse=(c["identities"][0]["sharing"] if c["identities"] else None))
+                  for c in te["carriers"]]
+        return dict(plage_s=out["plage_s"], mode="tetra", porteuses_examinees=te["candidates"], relais=relais,
+                    nombre_de_reseaux=len(te["networks"]))
     if d.get("zigbee"):
         out = dict(plage_s=out["plage_s"], mode="zigbee", canaux=[])
         for c in d["zigbee"]:
@@ -207,7 +216,7 @@ def run_tool(store, meta, name, inp):
         if abs(fcen - meta["fc"]) > meta["sr"] / 2:
             raise ValueError("freq_centre_hz en dehors de la bande capturée")
         mode = inp.get("mode", "ook")
-        if mode not in ("auto", "ook", "fsk", "zigbee", "adsb", "lora", "lte"):
+        if mode not in ("auto", "ook", "fsk", "zigbee", "adsb", "lora", "lte", "tetra"):
             raise ValueError("mode doit être 'auto', 'ook', 'fsk', 'zigbee', 'adsb', 'lora' ou 'lte'")
         r = analysis.analyze(store, meta, t0, t1, fcen - meta["fc"], bw, mode,
                              _num(inp, "seuil"), _num(inp, "anti_rebond_us", 0, 0, 1e6) or 0)
@@ -406,6 +415,8 @@ def _summary(name, res):
         return f"{res['salves']} salve(s) LoRa, {res['entetes_ok']} en-tête(s) valide(s)"
     if res.get("mode") == "lte":
         return f"{sum(1 for c in res['cellules'] if c['confirmee'])} cellule(s) 4G confirmée(s)"
+    if res.get("mode") == "tetra":
+        return f"{len(res['relais'])} relais TETRA identifié(s), {res['nombre_de_reseaux']} réseau(x)"
     if res.get("mode") == "zigbee":
         return ", ".join(f"canal {c['canal']} : {len(c['trames'])} trame(s), {c['fcs_ok']} FCS OK" for c in res["canaux"]) or "aucun canal"
     if "groupes" in res:

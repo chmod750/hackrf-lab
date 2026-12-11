@@ -1,0 +1,340 @@
+"""TETRA (EN 300 392-2) en réception : identité des relais lue dans leur bloc de synchronisation.
+
+Un relais TETRA émet en continu sur sa porteuse principale (π/4-DQPSK, 18 000 symboles/s, canaux de 25 kHz,
+4 créneaux de 255 symboles par trame). Ses salves de synchronisation portent, en clair pour tous les terminaux,
+le message SYNC : indicatif de pays (MCC), numéro de réseau (MNC), code de couleur, numéros de créneau, de trame
+et de multitrame. Les communications elles-mêmes ne sont jamais lues.
+
+Chaîne de réception du bloc SB1 (120 bits) : désembrouillage (code de couleur nul pour le BSCH), désentrelacement
+(K = 120, a = 11), dépoinçonnage du rendement 2/3, Viterbi du code mère 1/4 (longueur de contrainte 5),
+CRC-16 CCITT. Un émetteur synthétique (pour les tests) fait le chemin inverse.
+"""
+from fractions import Fraction
+
+import numpy as np
+from scipy.signal import resample_poly
+
+SYM = 18000
+SPS = 8                                  # échantillons par symbole après rééchantillonnage (144 kHz)
+FS = SYM * SPS
+CH_BW = 25e3
+BANDS = [(380e6, 400e6), (410e6, 430e6), (450e6, 470e6)]   # bandes TETRA usuelles en Europe
+
+# séquence d'apprentissage de synchronisation y (38 bits) et correction de fréquence f (80 bits)
+Y = np.array([1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1],
+             np.uint8)
+F_BITS = np.array([1] * 8 + [0] * 64 + [1] * 8, np.uint8)
+# π/4-DQPSK : paire de bits → saut de phase
+DPHI = {(0, 0): np.pi / 4, (0, 1): 3 * np.pi / 4, (1, 1): -3 * np.pi / 4, (1, 0): -np.pi / 4}
+_K2BITS = [(0, 0), (0, 1), (1, 1), (1, 0)]       # +π/4, +3π/4, −3π/4, −π/4
+G = (0b10011, 0b11101, 0b10111, 0b11011)          # 1+D+D⁴, 1+D²+D³+D⁴, 1+D+D²+D⁴, 1+D+D³+D⁴
+PUNCT_23 = (1, 2, 5)
+SYNC_FIELDS = [("system_code", 4), ("colour_code", 6), ("timeslot", 2), ("frame", 5), ("multiframe", 6),
+               ("sharing_mode", 2), ("ts_reserved", 3), ("u_plane_dtx", 1), ("frame18_ext", 1), ("reserved", 1),
+               ("mcc", 10), ("mnc", 14), ("neigh_bcast", 2), ("cell_load", 2), ("late_entry", 1)]
+SHARING = {0: "porteuse continue", 1: "porteuse partagée", 2: "créneaux MCCH partagés", 3: "porteuse partagée en commun"}
+LOAD = {0: "non indiquée", 1: "faible", 2: "moyenne", 3: "forte"}
+
+
+# ---------------------------------------------------------------- couche physique
+def rrc(sps=SPS, beta=0.35, span=8):
+    t = np.arange(-span * sps, span * sps + 1) / sps
+    h = np.empty_like(t)
+    for i, x in enumerate(t):
+        if abs(x) < 1e-9:
+            h[i] = 1 - beta + 4 * beta / np.pi
+        elif abs(abs(x) - 1 / (4 * beta)) < 1e-9:
+            h[i] = beta / np.sqrt(2) * ((1 + 2 / np.pi) * np.sin(np.pi / (4 * beta)) + (1 - 2 / np.pi) * np.cos(np.pi / (4 * beta)))
+        else:
+            h[i] = (np.sin(np.pi * x * (1 - beta)) + 4 * beta * x * np.cos(np.pi * x * (1 + beta))) / (np.pi * x * (1 - (4 * beta * x) ** 2))
+    return (h / np.sqrt(np.sum(h ** 2))).astype(np.float32)
+
+
+_RRC = rrc()
+
+
+def _ratio(fs):
+    r = Fraction(FS / fs).limit_denominator(2000)
+    return r.numerator, r.denominator
+
+
+def channel(x, fs, fc, f):
+    """Canal centré sur f (Hz absolus) → échantillons à 144 kHz filtrés en racine de cosinus surélevé."""
+    n = np.arange(len(x))
+    y = x * np.exp(-2j * np.pi * (f - fc) / fs * n).astype(np.complex64)
+    up, down = _ratio(fs)
+    y = resample_poly(y, up, down)
+    return np.convolve(y, _RRC, mode="same").astype(np.complex64)
+
+
+def demod(z):
+    """Meilleure phase d'échantillonnage et écart de fréquence (d⁴ = −1 pour une π/4-DQPSK)
+    → (sauts de phase par symbole, qualité 0–1, écart en Hz)."""
+    best = None
+    for ph in range(SPS):
+        s = z[ph::SPS]
+        d = s[1:] * np.conj(s[:-1])
+        m = np.mean((d / (np.abs(d) + 1e-12)) ** 4)
+        if best is None or abs(m) > best[0]:
+            best = (abs(m), ph, m)
+    q, ph, m = best
+    rot = np.angle(-m) / 4
+    s = z[ph::SPS]
+    d = s[1:] * np.conj(s[:-1]) * np.exp(-1j * rot)
+    return np.angle(d), float(q), float(rot * SYM / (2 * np.pi))
+
+
+def bits_from(dphi):
+    k = np.round((np.asarray(dphi) - np.pi / 4) / (np.pi / 2)).astype(int) % 4
+    return np.array([_K2BITS[i] for i in k], np.uint8).reshape(-1)
+
+
+def phases_from(bits):
+    b = np.asarray(bits, np.uint8)
+    return np.array([DPHI[(int(b[2 * i]), int(b[2 * i + 1]))] for i in range(len(b) // 2)])
+
+
+# ---------------------------------------------------------------- codage du canal
+def scramble(bits, init):
+    """Embrouillage (§ 8.2.5) : LFSR de 32 bits ; ou exclusif, donc identique dans les deux sens."""
+    lf = init
+    out = np.array(bits, np.uint8).copy()
+    for i in range(len(out)):
+        b = ((lf >> 0) ^ (lf >> 6) ^ (lf >> 9) ^ (lf >> 10) ^ (lf >> 16) ^ (lf >> 20) ^ (lf >> 21) ^ (lf >> 22)
+             ^ (lf >> 24) ^ (lf >> 25) ^ (lf >> 27) ^ (lf >> 28) ^ (lf >> 30) ^ (lf >> 31)) & 1
+        lf = (lf >> 1) | (b << 31)
+        out[i] ^= b
+    return out
+
+
+def scramble_init(mcc=0, mnc=0, colour=0):
+    return ((((colour & 0x3F) | ((mnc & 0x3FFF) << 6) | ((mcc & 0x3FF) << 20)) << 2) | 3) & 0xFFFFFFFF
+
+
+def interleave(bits, K, a):
+    out = np.zeros(K, np.asarray(bits).dtype)
+    for i in range(1, K + 1):
+        out[(a * i) % K] = bits[i - 1]
+    return out
+
+
+def deinterleave(bits, K, a):
+    return np.array([bits[(a * i) % K] for i in range(1, K + 1)])
+
+
+def crc16(bits):
+    r = 0xFFFF
+    for b in bits:
+        top = ((r >> 15) & 1) ^ int(b)
+        r = (r << 1) & 0xFFFF
+        if top:
+            r ^= 0x1021
+    return r
+
+
+def crc_ok(bits):
+    return crc16(bits) == 0x1D0F
+
+
+def _out_table():
+    t = np.zeros((16, 2, 4), np.float32)
+    for s in range(16):
+        for b in range(2):
+            reg = (s << 1) | b
+            for g in range(4):
+                t[s, b, g] = 1 - 2 * (bin(reg & G[g]).count("1") & 1)
+    return t
+
+
+_OUT = _out_table()
+_NEXT = np.array([[((s << 1) | b) & 0xF for b in range(2)] for s in range(16)])
+
+
+def conv_encode(bits):
+    reg, out = 0, []
+    for b in bits:
+        reg = ((reg << 1) | int(b)) & 0x1F
+        out += [bin(reg & g).count("1") & 1 for g in G]
+    return np.array(out, np.uint8)
+
+
+def puncture_23(mother):
+    n = len(mother) // 4
+    return np.array([mother[8 * ((i - 1) // 3) + PUNCT_23[(i - 1) % 3] - 1] for i in range(1, n * 3 // 2 + 1)], np.uint8)
+
+
+def depuncture_23(soft, n_type2):
+    m = np.zeros(4 * n_type2, np.float32)       # 0 = bit effacé
+    for i in range(1, len(soft) + 1):
+        m[8 * ((i - 1) // 3) + PUNCT_23[(i - 1) % 3] - 1] = soft[i - 1]
+    return m
+
+
+def viterbi(mother, n):
+    """Code mère 1/4, entrées souples ±1 (0 = effacé) ; la trame finit à l'état 0 (4 bits de queue)."""
+    metric = np.full(16, -1e9, np.float32)
+    metric[0] = 0
+    hist = np.zeros((n, 16), np.int8)
+    for t in range(n):
+        r = mother[4 * t: 4 * t + 4]
+        branch = metric[:, None] + _OUT @ r                       # (état, bit)
+        new = np.full(16, -1e9, np.float32)
+        prev = np.zeros(16, np.int8)
+        for b in range(2):
+            ns = _NEXT[:, b]
+            for s in range(16):
+                if branch[s, b] > new[ns[s]]:
+                    new[ns[s]] = branch[s, b]
+                    prev[ns[s]] = s
+        metric, hist[t] = new, prev
+    s, bits = 0, np.zeros(n, np.uint8)
+    for t in range(n - 1, -1, -1):
+        bits[t] = s & 1
+        s = int(hist[t, s])
+    return bits
+
+
+# ---------------------------------------------------------------- message SYNC
+def sync_fields(bits):
+    out, a = {}, 0
+    for k, n in SYNC_FIELDS:
+        v = 0
+        for b in bits[a:a + n]:
+            v = (v << 1) | int(b)
+        out[k] = v
+        a += n
+    return out
+
+
+def sync_bits(**f):
+    bits = []
+    for k, n in SYNC_FIELDS:
+        v = int(f.get(k, 0))
+        bits += [(v >> (n - 1 - i)) & 1 for i in range(n)]
+    return np.array(bits, np.uint8)
+
+
+def encode_sb1(sync60):
+    """SYNC (60 bits) → 120 bits émis dans SB1."""
+    c = crc16(sync60) ^ 0xFFFF
+    t2 = np.concatenate([sync60, [(c >> (15 - i)) & 1 for i in range(16)], np.zeros(4, np.uint8)]).astype(np.uint8)
+    t3 = puncture_23(conv_encode(t2))
+    return scramble(interleave(t3, 120, 11), scramble_init())
+
+
+def decode_sb1(sb1):
+    """120 bits reçus → (SYNC 60 bits, CRC correct)."""
+    t3 = deinterleave(scramble(sb1, scramble_init()), 120, 11)
+    t2 = viterbi(depuncture_23(1 - 2 * t3.astype(np.float32), 80), 80)
+    return t2[:60], crc_ok(t2[:76])
+
+
+def sync_burst_bits(sync60, rng):
+    """Salve de synchronisation continue descendante (510 bits) : q, ha, f, SB1, y, BB, BKN2, hb, q."""
+    r = lambda n: rng.integers(0, 2, n).astype(np.uint8)
+    return np.concatenate([r(12), r(2), F_BITS, encode_sb1(sync60), Y, r(30), r(216), r(2), r(10)])
+
+
+# ---------------------------------------------------------------- recherche et lecture
+_Y_PH = np.exp(1j * phases_from(Y))
+
+
+def read_carrier(x, fs, fc, f, max_sync=60):
+    """Messages SYNC d'une porteuse. → dict(f_hz, quality, cfo_hz, n_sync, n_bad, identities, timeslots, last)."""
+    dphi, q, cfo = demod(channel(x, fs, fc, f))
+    c = np.abs(np.correlate(np.exp(1j * dphi), _Y_PH, mode="valid")) / len(_Y_PH)
+    ids, slots, ok, bad, last = {}, {}, 0, 0, None
+    for h in np.flatnonzero(c > 0.75):
+        if h < 60 or c[h - 1] >= c[h] or (h + 1 < len(c) and c[h + 1] > c[h]):
+            continue
+        b, good = decode_sb1(bits_from(dphi[h - 60:h]))
+        if not good:
+            bad += 1
+            continue
+        ok += 1
+        s = sync_fields(b)
+        k = (s["mcc"], s["mnc"], s["colour_code"])
+        ids.setdefault(k, dict(mcc=s["mcc"], mnc=s["mnc"], colour_code=s["colour_code"], system_code=s["system_code"],
+                               sharing=SHARING.get(s["sharing_mode"]), cell_load=LOAD.get(s["cell_load"]),
+                               late_entry=bool(s["late_entry"]), count=0))["count"] += 1
+        slots[s["timeslot"] + 1] = slots.get(s["timeslot"] + 1, 0) + 1
+        last = dict(t_s=round(h / SYM, 3), frame=s["frame"], multiframe=s["multiframe"], timeslot=s["timeslot"] + 1)
+        if ok >= max_sync:
+            break
+    return dict(f_hz=round(f), quality=round(q, 2), cfo_hz=round(cfo), n_sync=ok, n_bad=bad,
+                identities=sorted(ids.values(), key=lambda d: -d["count"]), timeslots=dict(sorted(slots.items())), last=last)
+
+
+def find_carriers(x, fs, fc, f_lo=None, f_hi=None, min_db=6.0, max_n=16):
+    """Porteuses d'au moins 6 dB (spectre lissé sur 25 kHz), à 20 kHz l'une de l'autre au moins."""
+    n = 1 << 14
+    while n > 256 and fs / n < 500:
+        n //= 2
+    seg = x[: len(x) // n * n][: 64 * n].reshape(-1, n) * np.hanning(n).astype(np.float32)
+    p = np.mean(np.abs(np.fft.fftshift(np.fft.fft(seg, axis=1), axes=1)) ** 2, axis=0)
+    fr = fc + np.fft.fftshift(np.fft.fftfreq(n, 1 / fs))
+    pd = 10 * np.log10(p + 1e-20)
+    k = max(1, int(CH_BW / (fs / n)))
+    sm = np.convolve(pd - np.median(pd), np.ones(k) / k, mode="same")
+    lo = max(f_lo or -np.inf, fc - fs / 2 + CH_BW)
+    hi = min(f_hi or np.inf, fc + fs / 2 - CH_BW)
+    c = n // 2
+    sm[c - max(1, n // 512): c + max(1, n // 512) + 1] = -99     # pic central de la radio
+    out = []
+    for i in np.argsort(sm)[::-1]:
+        if sm[i] < min_db or len(out) >= max_n:
+            break
+        if not (lo <= fr[i] <= hi) or any(abs(fr[i] - o) < 20e3 for o, _ in out):
+            continue
+        w = slice(max(0, i - k // 2), i + k // 2 + 1)
+        out.append((float(np.sum(fr[w] * p[w]) / np.sum(p[w])), round(float(sm[i]), 1)))
+    return out
+
+
+def scan(x, fs, fc, f_lo=None, f_hi=None):
+    """Toutes les porteuses de la bande (ou de [f_lo, f_hi]) → dict(candidates, carriers : celles qui ont un SYNC lu)."""
+    if fs < 50e3:
+        raise ValueError("TETRA : il faut une capture échantillonnée à 50 kHz ou plus (canaux de 25 kHz).")
+    if f_lo is not None and f_hi is not None and f_hi - f_lo < 2 * CH_BW:   # sélection étroite : une seule porteuse
+        cand = find_carriers(x, fs, fc, f_lo - 5e3, f_hi + 5e3, min_db=3.0, max_n=1) or [((f_lo + f_hi) / 2, None)]
+    else:
+        cand = find_carriers(x, fs, fc, f_lo, f_hi)
+    carriers = []
+    for f, lvl in cand:
+        r = read_carrier(x, fs, fc, f)
+        r["level_db"] = lvl
+        if r["n_sync"]:
+            carriers.append(r)
+    carriers.sort(key=lambda r: r["f_hz"])
+    return dict(candidates=len(cand), carriers=carriers, n=len(carriers),
+                networks=sorted({(i["mcc"], i["mnc"]) for r in carriers for i in r["identities"]}))
+
+
+# ---------------------------------------------------------------- émetteur synthétique (tests)
+def modulate(bits, fs, f_off=0.0, phase0=0.0):
+    ph = phase0 + np.concatenate([[0.0], np.cumsum(phases_from(bits))])
+    up = np.zeros(len(ph) * SPS, np.complex64)
+    up[::SPS] = np.exp(1j * ph)
+    y = np.convolve(up, _RRC, mode="same") * np.sqrt(SPS)
+    down, upr = _ratio(fs)                   # 144 kHz → fs
+    y = resample_poly(y, upr, down).astype(np.complex64)
+    return y * np.exp(2j * np.pi * f_off / fs * np.arange(len(y))).astype(np.complex64)
+
+
+def synth_downlink(fs, seconds, f_off=0.0, mcc=1, mnc=1, colour=1, seed=0):
+    """Porteuse principale synthétique : créneaux de données aléatoires, une salve de synchronisation
+    tous les 4 créneaux, compteurs de créneau / trame / multitrame cohérents."""
+    rng = np.random.default_rng(seed)
+    n_slots = int(seconds * SYM / 255) + 1
+    bits, fn, mn = [], 1, 1
+    for k in range(n_slots):
+        tn = k % 4
+        if tn == 3:
+            s = sync_bits(system_code=1, colour_code=colour, timeslot=tn, frame=fn, multiframe=mn, mcc=mcc, mnc=mnc,
+                          late_entry=1)
+            bits.append(sync_burst_bits(s, rng))
+            fn = fn % 18 + 1
+            mn = mn % 60 + 1 if fn == 1 else mn
+        else:
+            bits.append(rng.integers(0, 2, 510).astype(np.uint8))
+    return modulate(np.concatenate(bits), fs, f_off)

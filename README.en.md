@@ -209,7 +209,7 @@ If the SIB1 remains unreadable, the operator is inferred from the frequency bloc
 
 **2. Spectrogram.** Frequency is on the horizontal axis and time flows downwards. The header shows the name (editable), the capture details and indicators (level, noise, peak, saturation), the Antenna and Filter fields, and the notes. A **rectangle drawn** with the mouse around a signal defines the selection (dotted frame), which allows **🔍 Zoom to selection**, returning to the **full view** or **✂ Keep this portion** (creates a new cropped capture without modifying the original). **FFT size**, **Mean / Peak** and **Contrast** control the display. The lower spectrum shows the mean (blue) and the maximum (yellow), with the selected band highlighted.
 
-**3. Analysis.** In the **Selection** card, the **Auto** mode followed by **⚙ Analyse** successively tries ADS-B, Zigbee, LoRa and LTE when the band allows it, then chooses OOK or FSK from the instantaneous frequency. A long analysis can be interrupted with **⏹ Stop**, and starting a new analysis stops the previous one. On a very choppy signal (noise, Wi-Fi), the pulse search stops after the first 300,000 transitions and says so. A mode can also be forced, the threshold adjusted, and the demodulated selection **played** (🔊) or **exported** (.cs8, in 8 bits even for a bladeRF capture, or PortaPack).
+**3. Analysis.** In the **Selection** card, the **Auto** mode followed by **⚙ Analyse** successively tries ADS-B, Zigbee, LoRa, TETRA and LTE when the band allows it, then chooses OOK or FSK from the instantaneous frequency. A long analysis can be interrupted with **⏹ Stop**, and starting a new analysis stops the previous one. On a very choppy signal (noise, Wi-Fi), the pulse search stops after the first 300,000 transitions and says so. A mode can also be forced, the threshold adjusted, and the demodulated selection **played** (🔊) or **exported** (.cs8, in 8 bits even for a bladeRF capture, or PortaPack).
 
 ![OOK analysis of a remote-control burst: summary, envelope, instantaneous frequency](docs/img/analyse-ook.webp)
 
@@ -224,6 +224,8 @@ The results include:
 In **LTE / 4G** mode, a cell-tower capture is read up to SIB1 (operator, area, identity), with the same decoder as the Cell towers tab and the clock correction of the radio that recorded it.
 
 ![LTE / 4G mode on a capture: test cell 001-01 read up to SIB1](docs/img/analyse-lte.webp)
+
+In **TETRA** mode, each digital professional radio base station (usually between 380 and 470 MHz) is identified from its synchronisation block, broadcast in the clear: country code, network code, colour code (which tells neighbouring base stations of the same network apart) and idle timeslots. The decoder demodulates the π/4-DQPSK at 18,000 symbols/s, then descrambles, deinterleaves and runs the convolutional code (Viterbi) before checking the CRC. Communications are never read, and the assistant only receives the country: the code of a local network (city, public transport) would reveal where the reception takes place.
 
 **4. Field-by-field detail.** For LoRa / LoRaWAN, Zigbee, ADS-B and Delta Dore frames, the 🔍 button displays the detailed decoding: a byte strip coloured by certainty level (**standard**, **inferred**, **hypothesis**, **unknown**, **encrypted**), followed by a table (position, raw bytes, field, value, explanation). Hovering over the strip highlights the corresponding row. For Delta Dore X3D, the remote's command is read (**up**, **stop**, **down**); the bytes that follow it change at every press and sign the frame: it can be read, not rebuilt. The command sent by the Tydom box remains unreadable.
 
@@ -392,7 +394,7 @@ The key stays on the local machine: it is neither sent to the Claude assistant n
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once
-.venv/bin/python -m pytest                      # 251 tests, about 2.5 min, no radio needed
+.venv/bin/python -m pytest                      # 257 tests, about 2.5 min, no radio needed
 .venv/bin/python -m hackrf_lab.reference enregistrer   # optional: real reference captures (HackRF required)
 ```
 

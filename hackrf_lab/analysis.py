@@ -8,12 +8,13 @@ import zipfile
 import numpy as np
 from scipy import fft as sfft
 
-from . import adsb, calib, dissect, lora, lorawan, lte, lte_rrc, zigbee, zigbee_sec
+from . import adsb, calib, dissect, lora, lorawan, lte, lte_rrc, tetra, zigbee, zigbee_sec
 from .dsp import Channel, Demodulator, psd_db
 
 MAX_ANALYZE = 40_000_000  # échantillons d'entrée max pour une analyse détaillée
 MAX_LORA = 400_000_000  # LoRa : lu par blocs de 8 s (recouvrement 2 s)
 MAX_LTE_S = 1.5  # LTE : 0,3 s pour les cellules (MIB, SIB1), jusqu'à 1,5 s pour les autres SIB
+MAX_TETRA_S = 3.0  # TETRA : 3 s suffisent (plusieurs salves de synchronisation par seconde)
 MAX_ADSB = 400_000_000  # ADS-B : on décode beaucoup plus long (≈ 100 s à 4 MHz) ; seuls les graphiques sont limités
 CHUNK = 2_000_000
 MAX_RUNS = 300_000  # plages haut/bas examinées au plus par decode_pulses (au-delà : du bruit, pas un code)
@@ -561,6 +562,24 @@ def _run_lte(store, meta, s0, s1, f_off, bw):
     return res, f_off, bw
 
 
+def tetra_overlaps(f_lo, f_hi):
+    return any(f_hi >= a and f_lo <= b for a, b in tetra.BANDS)
+
+
+def _run_tetra(store, meta, s0, s1, f_off, bw):
+    sr, fc = meta["sr"], meta["fc"]
+    n = min(s1 - s0, int(MAX_TETRA_S * sr))
+    x = store.read(meta, s0, n)
+    f_lo, f_hi = (fc + f_off - bw / 2, fc + f_off + bw / 2) if bw else (None, None)
+    res = tetra.scan(x, sr, fc, f_lo, f_hi)
+    res["truncated"] = n < s1 - s0
+    if res["carriers"]:
+        f_off, bw = res["carriers"][0]["f_hz"] - fc, tetra.CH_BW
+    elif not bw:
+        bw = min(sr, tetra.CH_BW)
+    return res, f_off, bw
+
+
 def _adsb_check(meta):
     fc, sr = meta["fc"], meta["sr"]
     if sr < 2e6:
@@ -642,7 +661,7 @@ def _zone_band(store, meta, g, below_db=25):
 
 
 def auto_choose(store, meta, s0, s1, t0, t1, f_off, bw):
-    """Mode « auto » : essaie les décodeurs spécialisés que la bande permet (ADS-B, Zigbee, LoRa),
+    """Mode « auto » : essaie les décodeurs spécialisés que la bande permet (ADS-B, Zigbee, LoRa, TETRA, LTE),
     garde le premier qui trouve quelque chose ; sinon se cale sur la zone active la plus forte (OOK/FSK
     décidé plus tard sur la fréquence instantanée). → (mode, f_off, bw, s1, résultat, étapes)."""
     f_lo, f_hi = _band(meta, f_off, bw)
@@ -671,6 +690,11 @@ def auto_choose(store, meta, s0, s1, t0, t1, f_off, bw):
         steps.append(dict(mode="lora", found=lo["n"], what="salves"))
         if lo["n"]:
             return "lora", fo, b, s1, lo, steps
+    if meta["sr"] >= 50e3 and tetra_overlaps(f_lo, f_hi):
+        te, fo, b = _run_tetra(store, meta, s0, s1, f_off, bw)
+        steps.append(dict(mode="tetra", found=te["n"], what="relais identifiés"))
+        if te["n"]:
+            return "tetra", fo, b, s1, te, steps
     if meta["sr"] >= 1.92e6 and lte_overlaps(f_lo, f_hi):
         lt, fo, b = _run_lte(store, meta, s0, s1, f_off, bw)
         steps.append(dict(mode="lte", found=lt["n_confirmed"], what="cellules"))
@@ -690,7 +714,7 @@ def analyze(store, meta, t0, t1, f_off=0.0, bw=None, mode="ook", threshold=None,
     store = _Guarded(store, cancel or threading.Event())
     s0, s1 = _range(meta, t0, t1)
     s1_req = s1  # pour signaler une analyse tronquée (limite MAX_ANALYZE)
-    zb = ab = lo = lt = None
+    zb = ab = lo = lt = te = None
     auto = None
     if mode == "auto":
         m, f_off, bw, s1, res, steps = auto_choose(store, meta, s0, s1, t0, t1, f_off, bw)
@@ -704,6 +728,8 @@ def analyze(store, meta, t0, t1, f_off=0.0, bw=None, mode="ook", threshold=None,
             zb = res
         elif m == "lte":
             lt = res
+        elif m == "tetra":
+            te = res
         else:
             auto["pending"] = True
     elif mode == "lora":
@@ -714,6 +740,8 @@ def analyze(store, meta, t0, t1, f_off=0.0, bw=None, mode="ook", threshold=None,
         zb, s1, f_off, bw = _run_zigbee(store, meta, s0, s1, f_off, bw)
     elif mode == "lte":
         lt, f_off, bw = _run_lte(store, meta, s0, s1, f_off, bw)
+    elif mode == "tetra":
+        te, f_off, bw = _run_tetra(store, meta, s0, s1, f_off, bw)
     y, rate, s1 = extract(store, meta, s0, s1, f_off, bw)
     if len(y) < 16:
         raise ValueError("Sélection trop courte")
@@ -749,6 +777,8 @@ def analyze(store, meta, t0, t1, f_off=0.0, bw=None, mode="ook", threshold=None,
         dec = dict(pulses=0, packets=[], n_packets=0, high_clusters=[], low_clusters=[], unit_us=None, zigbee=zb)
     elif mode == "lte":
         dec = dict(pulses=0, packets=[], n_packets=0, high_clusters=[], low_clusters=[], unit_us=None, lte=lt)
+    elif mode == "tetra":
+        dec = dict(pulses=0, packets=[], n_packets=0, high_clusters=[], low_clusters=[], unit_us=None, tetra=te)
     elif mode == "fsk":
         fa = finst[active] if active.any() else finst
         lo_f, hi_f = np.percentile(fa, 5), np.percentile(fa, 95)

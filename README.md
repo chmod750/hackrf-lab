@@ -209,7 +209,7 @@ Si le SIB1 reste illisible, l'opérateur est déduit du bloc de fréquences que 
 
 **2. Spectrogramme.** La fréquence est en abscisse et le temps s'écoule vers le bas. L'en-tête présente le nom (modifiable), les caractéristiques et des indicateurs (niveau, bruit, pic, saturation), les champs Antenne et Filtre, ainsi que les notes. Un **rectangle tracé** à la souris autour d'un signal définit la sélection (cadre pointillé), qui permet de **🔍 Zoomer sur la sélection**, de revenir à la **Vue complète** ou de **✂ Garder cette portion** (création d'une nouvelle capture découpée, sans modification de l'original). **Taille FFT**, **Moyenne / Crête** et **Contraste** règlent l'affichage. Le spectre inférieur présente la moyenne (bleu) et le maximum (jaune), la bande sélectionnée étant surlignée.
 
-**3. Analyse.** Dans la carte **Sélection**, le mode **Auto** suivi de **⚙ Analyser** essaie successivement ADS-B, Zigbee, LoRa et LTE lorsque la bande s'y prête, puis choisit OOK ou FSK d'après la fréquence instantanée. Une analyse longue s'interrompt avec **⏹ Arrêter**, et lancer une nouvelle analyse arrête la précédente. Sur un signal très haché (bruit, Wi-Fi), la recherche d'impulsions s'arrête aux 300 000 premières transitions et l'indique. Il est également possible d'imposer un mode, de régler le seuil, d'**écouter** la sélection démodulée (🔊) ou de l'**exporter** (.cs8, en 8 bits même pour une capture du bladeRF, ou PortaPack).
+**3. Analyse.** Dans la carte **Sélection**, le mode **Auto** suivi de **⚙ Analyser** essaie successivement ADS-B, Zigbee, LoRa, TETRA et LTE lorsque la bande s'y prête, puis choisit OOK ou FSK d'après la fréquence instantanée. Une analyse longue s'interrompt avec **⏹ Arrêter**, et lancer une nouvelle analyse arrête la précédente. Sur un signal très haché (bruit, Wi-Fi), la recherche d'impulsions s'arrête aux 300 000 premières transitions et l'indique. Il est également possible d'imposer un mode, de régler le seuil, d'**écouter** la sélection démodulée (🔊) ou de l'**exporter** (.cs8, en 8 bits même pour une capture du bladeRF, ou PortaPack).
 
 ![Analyse OOK d'une salve de télécommande : résumé, enveloppe, fréquence instantanée](docs/img/analyse-ook.webp)
 
@@ -224,6 +224,8 @@ Les résultats comprennent :
 En mode **LTE / 4G**, une capture d'antenne relais est lue jusqu'au SIB1 (opérateur, zone, identité), avec le même décodeur que l'onglet Antennes relais et la correction d'horloge de la radio qui l'a enregistrée.
 
 ![Mode LTE / 4G sur une capture : cellule de test 001-01 lue jusqu'au SIB1](docs/img/analyse-lte.webp)
+
+En mode **TETRA**, chaque relais de radio professionnelle numérique (en général entre 380 et 470 MHz) est identifié par son bloc de synchronisation, diffusé en clair : indicatif de pays, numéro de réseau, code de couleur (qui distingue les relais voisins d'un même réseau) et créneaux libres. Le décodeur démodule la π/4-DQPSK à 18 000 symboles/s, puis désembrouille, désentrelace et passe le code convolutif (Viterbi) avant de vérifier le CRC. Les communications ne sont jamais lues, et l'assistant ne reçoit que le pays : le numéro d'un réseau local (ville, transports) situerait le lieu de réception.
 
 **4. Détail champ par champ.** Pour les trames LoRa / LoRaWAN, Zigbee, ADS-B et Delta Dore, le bouton 🔍 affiche le décodage détaillé : une bande d'octets colorée selon le niveau de certitude (**norme**, **déduit**, **hypothèse**, **inconnu**, **chiffré**), suivie d'un tableau (position, octets bruts, champ, valeur, explication). Le survol de la bande surligne la ligne correspondante. En Delta Dore X3D, la commande de la télécommande est lue (**monter**, **stop**, **descendre**) ; les octets qui la suivent changent à chaque appui et signent la trame : on peut la lire, pas la refaire. La commande envoyée par la box Tydom reste illisible.
 
@@ -392,7 +394,7 @@ La clé reste sur la machine locale : elle n'est ni transmise à l'assistant Cla
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # une seule fois
-.venv/bin/python -m pytest                      # 251 tests, environ 2 min 30, sans radio
+.venv/bin/python -m pytest                      # 257 tests, environ 2 min 30, sans radio
 .venv/bin/python -m hackrf_lab.reference enregistrer   # facultatif : captures réelles de référence (HackRF requis)
 ```
 
