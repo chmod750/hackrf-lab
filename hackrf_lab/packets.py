@@ -19,7 +19,7 @@ PROFILES = {
         label="Delta Dore X3D (868,95 MHz)", freq_hz=868.95e6, bw_hz=250e3, baud=40000, mode="fsk",
         sync_hex="02D32CFD", sync_bits=32, max_err=3, length=48,
         group=[(4, 6), (7, 9)],  # type (octets 4-5) + identifiant court (octets 7-8, communs à toutes les trames d'un émetteur)
-        crc=dict(poly=0x1021, init=0x0DD4, start=0, length_by_type={"bef0": 34, "bef1": 34}),
+        crc=dict(check="x3d"),  # longueurs et CRC par type : dissect.X3D_LEN / x3d_crc_ok
         counter=dict(byte=6, xor=0xF0, shift=1),
     ),
 }
@@ -245,7 +245,12 @@ def compare(store, meta, t0=None, t1=None, profile=None, freq_hz=None, bw_hz=Non
             d = f["data"]
             row = dict(t=f["t"], hex=d.hex(" "), sync_err=f["sync_err"], level_db=f["level_db"],
                        corrected=f.get("corrected", False))
-            if crc:
+            if crc and crc.get("check") == "x3d":
+                ok = dissect.x3d_crc_ok(d)
+                if ok is not None:
+                    row["crc_ok"] = ok
+                    row["length"] = dissect.X3D_LEN[d[4:6].hex()]
+            elif crc:
                 L = crc.get("length_by_type", {}).get(d[4:6].hex())
                 if L and len(d) >= L + 2:
                     row["crc_ok"] = crc16(d[crc.get("start", 0) : L], crc["init"], crc["poly"]) == (d[L] << 8 | d[L + 1])

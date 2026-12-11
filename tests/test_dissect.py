@@ -112,7 +112,8 @@ def test_delta_dore_commande_reelle():
     assert bl[0]["nbits"] == 37 * 8   # le bruit après la trame est retiré
     assert field(bl, "Compteur")["value"] == str((0x10 ^ 0xF0) >> 1)
     assert "✓" in field(bl, "CRC-16")["value"]
-    assert field(bl, "Commande (probable)")["raw"] == "fa 59"
+    assert field(bl, "Commande")["value"] == "19 = descendre" and field(bl, "Commande")["cert"] == "déduit"
+    assert field(bl, "Octets 32-33")["cert"] == "inconnu"
     bad = bytearray(X3D)
     bad[20] ^= 1
     assert "✗" in field(dissect.x3d(bytes(bad)), "CRC-16")["value"]
@@ -124,3 +125,27 @@ def test_delta_dore_erreurs_de_synchro_et_type_voisin():
     check_cover(bl)
     assert "2 bit(s) faux" in field(bl, "Synchro")["value"]
     assert "proche de d7 78" in field(bl, "Type de trame")["value"]
+
+
+# Trames réelles de la Tydom (11/12) : commande B2 F1 (42 octets) et interrogation AE F1 (44 octets)
+X3D_B2F1 = bytes.fromhex("02d32cfdb2f132b177a0af19aeb7a7394eae2330534368376d70bb91ed77c68bfa58a63019955b3cbbfaae5fd0a92bb5")
+X3D_AEF1 = bytes.fromhex("02d32cfdaef146b177a0af19aeb7a7395c8823645d4368376d5ebb61ed17c68bfa58a630199593f6926e74cf2c55ab4f")
+
+
+def test_delta_dore_commande_tydom_et_dernier_bit():
+    bl = dissect.x3d(X3D_B2F1)
+    check_cover(bl)
+    assert bl[0]["nbits"] == 42 * 8
+    assert "Tydom" in field(bl, "Type de trame")["value"]
+    assert "✓" in field(bl, "CRC-16")["value"]
+    assert dissect.x3d_crc_ok(X3D_AEF1)
+    # le dernier bit de la trame (mal reçu à la coupure) est ignoré, pas les autres
+    for frame, L in ((X3D_B2F1, 42), (X3D_AEF1, 44)):
+        d = bytearray(frame[:L])
+        d[-1] ^= 1
+        assert dissect.x3d_crc_ok(bytes(d))
+        d[-1] ^= 2
+        assert not dissect.x3d_crc_ok(bytes(d))
+    d = bytearray(X3D[:37])
+    d[35] ^= 1                          # en 37 octets, le CRC n'est pas en fin de trame : tous ses bits comptent
+    assert not dissect.x3d_crc_ok(bytes(d))

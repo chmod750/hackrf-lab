@@ -569,18 +569,39 @@ def _hamming(a, b):
 
 
 X3D_SYNC = bytes.fromhex("02d32cfd")
-X3D_TYPES = {"bef1": "commande de la télécommande", "bef0": "commande de la Tydom (application)",
-             "aef0": "interrogation de la Tydom", "aef1": "interrogation de la Tydom",
-             "df78": "réponse du récepteur du volet (après une commande)", "d778": "réponse du récepteur (après une interrogation)"}
-# (position du CRC, constante) : crc16(octets avant le CRC, init 0) XOR CRC lu = constante, pour chaque longueur
-X3D_CRC = {37: (34, 0x83A6), 44: (42, 0x2245)}
+# Types vus (octets 4-5). Le type ne dit pas qui émet : le 11/12, la télécommande a envoyé BE F0, qu'elle
+# n'envoyait pas avant (BE F1). L'émetteur se reconnaît à son identifiant (octets 7-14).
+X3D_TYPES = {"bef1": "commande (37 octets)", "bef0": "commande (37 octets)",
+             "b2f1": "commande de la Tydom (42 octets)",
+             "aef0": "interrogation de la Tydom (44 octets)", "aef1": "interrogation de la Tydom (44 octets)",
+             "df78": "réponse du récepteur du volet (après une commande)",
+             "d978": "réponse du récepteur du volet (après une commande)",
+             "d778": "réponse du récepteur (après une interrogation)"}
+X3D_LEN = {"bef0": 37, "bef1": 37, "b2f1": 42, "aef0": 44, "aef1": 44}
+# (position du CRC, constante) : crc16(octets avant le CRC, init 0) XOR CRC lu = constante, pour chaque longueur.
+# Quand le CRC termine la trame (42 et 44 octets), son dernier bit est mal reçu à la coupure de l'émission
+# (0x2244 au lieu de 0x2245 sur 185 interrogations sur 205 le 11/12) : on l'ignore.
+X3D_CRC = {37: (34, 0x83A6), 42: (40, 0xD637), 44: (42, 0x2245)}
+# Octet 16 des commandes de 37 octets (télécommande, 11/12 : 19 appuis dont l'ordre était connu, 0 exception)
+X3D_COMMANDS = {0x1F: "monter", 0x15: "stop", 0x19: "descendre"}
+
+
+def x3d_crc_ok(data):
+    """CRC d'une trame X3D de type connu : True / False, None si le type ou la longueur ne le permet pas."""
+    d = bytes(data)
+    L = X3D_LEN.get(d[4:6].hex()) if len(d) >= 6 else None
+    if not L or len(d) < L:
+        return None
+    pos, const = X3D_CRC[L]
+    mask = 0xFFFE if pos + 2 == L else 0xFFFF   # CRC en fin de trame : son dernier bit est ignoré
+    return ((crc16(d[:pos], 0) ^ (d[pos] << 8 | d[pos + 1]) ^ const) & mask) == 0
 
 
 def x3d(data):
     """Champs connus d'une trame Delta Dore X3D (nos observations)."""
     d = bytes(data)
     t = d[4:6].hex() if len(d) >= 6 else ""
-    L = 37 if t in ("bef0", "bef1") else 44 if t in ("aef0", "aef1") else None
+    L = X3D_LEN.get(t)
     if L and len(d) > L:
         d = d[:L]   # la suite est du bruit démodulé après la fin de la trame
     nerr = _hamming(d[:4], X3D_SYNC)
@@ -595,36 +616,44 @@ def x3d(data):
                     f" : proche de {near[:2]} {near[2:]} ({X3D_TYPES[near]}), erreur de réception probable" if near else ""),
                     "distingue émetteurs et rôles (vu sur des dizaines de trames)", "déduit" if t in X3D_TYPES else "hypothèse"))
     if L is None:
-        if t in ("df78", "d778") or (len(d) >= 6 and near in ("df78", "d778")):
+        if t in ("df78", "d978", "d778") or (len(d) >= 6 and near in ("df78", "d978", "d778")):
             fs.append(F(48, (len(d) - 6) * 8, "contenu de la réponse", "", "signal faible ici, erreurs de bits fréquentes : "
                         "octets 7-8 (2c 5d) répétés, octets 9 et 12 variables", "inconnu"))
         return [block("Delta Dore X3D", d, fs)]
     if len(d) > 6:
         fs.append(F(48, 8, "Compteur", (d[6] ^ 0xF0) >> 1, "(octet XOR 0xF0) ÷ 2 : +1 à chaque appui ou action, "
-                    "un seul compteur par émetteur, continu sur 28 appuis", "déduit"))
+                    "un seul compteur par émetteur, sur 7 bits (repasse de 127 à 0)", "déduit"))
     if len(d) >= 15:
         fs.append(F(56, 64, "Identifiant de l'émetteur", d[7:15].hex(" "), "identique dans toutes les trames d'un même émetteur "
-                    "(octets 7-8 servent au regroupement)", "déduit"))
+                    "(octets 7-8 servent au regroupement) : c'est lui, et non le type, qui dit qui émet", "déduit"))
     rep = 22 if L == 37 else 20
     if L == 37 and len(d) >= 22:
-        fs.append(F(120, 56, "Champ d'aspect aléatoire", d[15:22].hex(" "),
-                    "change à chaque appui, sans lien visible avec le compteur : authentification ou anti-rejeu ?", "hypothèse"))
+        fs.append(F(120, 8, "Octet 15", f"{d[15]:02x}", "le même à chaque appui d'un même émetteur", "hypothèse"))
+        cmd = X3D_COMMANDS.get(d[16])
+        fs.append(F(128, 8, "Commande", f"{d[16]:02x}" + (f" = {cmd}" if cmd else " : valeur inconnue"),
+                    "1f monter, 15 stop, 19 descendre : vu sur 19 appuis de la télécommande dont l'ordre était connu ; "
+                    "lisible, mais la trame est signée par les octets suivants", "déduit" if cmd else "hypothèse"))
+        fs.append(F(136, 40, "Champ d'aspect aléatoire", d[17:22].hex(" "),
+                    "change à chaque appui, même pour un bouton identique : authentification ou anti-rejeu probable "
+                    "(une trame copiée puis réémise serait sans doute refusée)", "hypothèse"))
     if len(d) > rep:
         fs.append(F(rep * 8, 8, "Compteur de répétition", f"{d[rep]:02x}", "décroît d'une copie à l'autre d'un même envoi "
                     "(60, 6E, 6C, 6A, 68 pour les 5 copies d'une commande)", "déduit"))
     if L == 37 and len(d) >= 34:
         fs.append(F(31 * 8, 8, "Octet 31", f"{d[31]:02x}", "a9 sur la télécommande, 8b sur la Tydom : lié à l'émetteur ?", "hypothèse"))
-        fs.append(F(32 * 8, 16, "Commande (probable)", d[32:34].hex(" "),
-                    "seuls octets de cette zone qui changent avec l'action (fa 59 télécommande ; 32 93, 30 92, fa 58 Tydom) ; "
-                    "sens à confirmer avec des repères", "hypothèse"))
+        fs.append(F(32 * 8, 16, "Octets 32-33", d[32:34].hex(" "),
+                    "changent sans lien avec la commande (fa 58 ou fa 59 pour un même bouton de la télécommande)", "inconnu"))
     if L == 44 and len(d) >= 42:
         fs.append(F(41 * 8, 8, "Octet 41", f"{d[41]:02x}", "alterne entre les copies d'un même envoi", "hypothèse"))
     pos, const = X3D_CRC[L]
     if len(d) >= pos + 2:
-        ok = (crc16(d[:pos], 0) ^ (d[pos] << 8 | d[pos + 1])) == const
+        ok = x3d_crc_ok(d)
+        suite = ("vérifié sur toutes les trames intactes" if pos + 2 < L else
+                 "vérifié sur toutes les trames intactes, dernier bit ignoré (mal reçu à la coupure de l'émission)" if L != 42 else
+                 "vu sur 4 copies sur 5 de chaque envoi, la 1re s'en écarte (non expliqué) ; dernier bit ignoré")
         fs.append(F(pos * 8, 16, "CRC-16", d[pos:pos + 2].hex(" ") + (" ✓ correct" if ok else " ✗ faux"),
-                    "CRC-16 polynôme 0x1021 sur les octets 0 à " + str(pos - 1) + f", valeur initiale propre au protocole "
-                    f"(vérifié sur toutes les trames intactes)", "déduit"))
+                    f"CRC-16 polynôme 0x1021 sur les octets 0 à {pos - 1}, valeur initiale propre au protocole ; {suite}",
+                    "déduit" if L != 42 else "hypothèse"))
     if L == 37 and len(d) >= 37:
         fs.append(F(36 * 8, 8, "Fin de trame", f"{d[36]:02x}", "toujours 18", "déduit"))
     return [block(f"Delta Dore X3D ({L} octets)", d, fs)]
