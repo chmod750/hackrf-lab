@@ -67,7 +67,7 @@
       <div class="hint warn" id="lv-bias-warn" hidden>⚠ Envoie 3,3 V sur l'antenne : seulement pour un LNA ou une antenne active !</div>
       <label class="check"><input id="lv-ppm" type="checkbox"> Corriger l'horloge de la radio <b id="lv-ppm-v"></b></label>
       <div class="hint" id="lv-ppm-hint"></div>
-      <button id="lv-autogain" style="width:100%;margin-top:8px" disabled title="Pendant 10 s, déclenche ton signal (télécommande…) : le gain baisse s'il sature, puis remonte s'il reste faible">🎚 Gain auto (10 s)</button>
+      <button id="lv-autogain" style="width:100%;margin-top:8px" disabled title="Pendant 10 s, déclenche ton signal (télécommande…) : le gain baisse s'il sature, puis remonte s'il reste faible">🎚️ Gain auto (10 s)</button>
       <div class="hint" id="lv-ag-info"></div>
       <div class="row" style="margin-top:10px">
         <button id="lv-start" class="primary">▶ Démarrer</button>
@@ -464,7 +464,7 @@
           <div class="plot" id="an-iq"><canvas></canvas><div class="title">Constellation I/Q</div></div>
           <div class="plot" id="an-cspec"><canvas></canvas><div class="title">Spectre du canal extrait</div><div class="readout"></div></div>
         </div>
-        <div class="card"><h3>Paquets décodés</h3><div id="an-packets"></div></div>
+        <div class="card"><h3 id="an-packets-title">Paquets décodés</h3><div id="an-packets"></div></div>
       </div>
     </div>
   </div>

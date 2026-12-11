@@ -2,7 +2,7 @@
 
 🇫🇷 [Version française](README.md)
 
-HackRF Lab is a local web laboratory for learning and radio analysis, built first for the **HackRF One** (and, optionally, its PortaPack). The **bladeRF 2.0 micro** is also supported, and a standard **RTL-SDR** will be soon (see [Supported radios](#supported-radios-hackrf-one-or-bladerf-20-micro)). It offers real-time display and listening, recording, signal analysis, identification of 2G, 4G and 5G cell towers, measurement of their activity (4G load) and detection of fake cell towers, with their likely profile: **IMSI catcher** or **SMS blaster**. A periodic watch re-runs the search at regular intervals, and a 2G guard continuously watches for passing GSM beacons. Interface in French or English.
+HackRF Lab is a local web laboratory for learning and radio analysis, built first for the **HackRF One** (and, optionally, its PortaPack). The **bladeRF 2.0 micro** is also supported, and a standard **RTL-SDR** will be soon (see [Supported radios](#supported-radios-hackrf-one-or-bladerf-20-micro)). It offers real-time display and listening, recording, signal analysis, identification of 2G, 4G and 5G cell towers, measurement of their activity (4G load) and detection of fake cell towers, with their likely profile: **IMSI catcher** or **SMS blaster**. In recordings, the lab decodes remote controls (OOK/FSK), Zigbee, ADS-B, LoRa, 4G and **TETRA** professional radio base stations, among others. A periodic watch re-runs the search at regular intervals, and a 2G guard continuously watches for passing GSM beacons. Interface in French or English.
 
 <!-- sommaire -->
 **Contents**
@@ -113,7 +113,7 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
 1. **Frequency.** A **preset** (FM, aviation, ISM 433, ISM 868, LoRa, ADS-B, Zigbee…) sets the frequency, bandwidth and demodulation, and displays a recommendation. The frequency can also be typed in MHz (confirm with **Enter**), adjusted with the ±100 kHz / ±1 MHz buttons, or with the mouse wheel over the spectrum (Shift+wheel: ±1 MHz).
 2. **Sample rate**: the visible bandwidth (2 to 20 MHz; up to 40 MHz with the bladeRF). The wider it is, the larger the recordings.
-3. **Gains**: with the HackRF, recommended starting values are LNA 16 and VGA 20, with the amplifier off; with the bladeRF, a single gain (start at 30 dB). **🎚 Auto gain (10 s)** adjusts the gain while the signal is transmitted: it decreases on saturation (or when the peak exceeds −3 dBFS) and increases at the end if the signal remains weak.
+3. **Gains**: with the HackRF, recommended starting values are LNA 16 and VGA 20, with the amplifier off; with the bladeRF, a single gain (start at 30 dB). **🎚️ Auto gain (10 s)** adjusts the gain while the signal is transmitted: it decreases on saturation (or when the peak exceeds −3 dBFS) and increases at the end if the signal remains weak.
 4. **▶ Start**. The **spectrum** (top) shows power per frequency, with the smoothed spectrum in green. The **waterfall** (below) keeps the history, with time flowing downwards. An FM station appears as a wide continuous band, a remote control as a short trace.
 5. **Indicators**: **ADC clipping** must stay at 0 % (otherwise reduce the gain); **Lost blocks** must stay at 0 (otherwise the computer cannot keep up: reduce the sample rate). **Channel level** and **Peak** give the power of the signal being listened to.
 6. **Listening**: **WFM** (FM radio), **NFM** (walkie-talkies, amateur radio) or **AM** (aviation) demodulation. A **click** on the spectrum selects the signal (the blue area shows the demodulated channel); a **double-click** re-centres the radio on it. The **squelch** mutes the audio below a threshold.
@@ -225,7 +225,13 @@ In **LTE / 4G** mode, a cell-tower capture is read up to SIB1 (operator, area, i
 
 ![LTE / 4G mode on a capture: test cell 001-01 read up to SIB1](docs/img/analyse-lte.webp)
 
-In **TETRA** mode, each digital professional radio base station (usually between 380 and 470 MHz) is identified from its synchronisation block, broadcast in the clear: country code, network code, colour code (which tells neighbouring base stations of the same network apart). The **use of each timeslot** (control, traffic, idle) is read from the AACH of every burst (Reed-Muller (30,14) code), with its changes during the capture: you see whether the base station is idle, carries a communication or only signalling. The control channel's **SYSINFO broadcast messages** are also read (like the SIBs in 4G): cell parameters, **advertised services** and **air interface security** (clear or encrypted), field by field. PDUs addressed to a terminal (point-to-point signalling, short messages) are only counted by type: their content and recipient are never read. The decoder demodulates the π/4-DQPSK at 18,000 symbols/s, then descrambles, deinterleaves and runs the convolutional code (Viterbi) before checking the CRC. Communications are never read, and the assistant only receives the country: the code of a local network (city, public transport) would reveal where the reception takes place.
+In **TETRA** mode, digital professional radio base stations (usually between 380 and 470 MHz) are read from what they broadcast in the clear to all terminals:
+- **identity**, in the synchronisation block: country code, network code, colour code (which tells neighbouring base stations of the same network apart);
+- **use of each timeslot** (control, traffic, idle), from the AACH of every burst (Reed-Muller (30,14) code), with its changes during the capture: you see whether the base station is idle, carries a communication or only signalling;
+- the control channel's **SYSINFO broadcast messages** (like the SIBs in 4G): **air interface security** (clear or encrypted), **advertised services** (voice, data), location area and main carrier;
+- **what is never read**: communications, and PDUs addressed to a terminal (point-to-point signalling, short messages), which are only counted by type, without opening their content or recipient.
+
+The decoder demodulates the π/4-DQPSK at 18,000 symbols/s, then descrambles, deinterleaves and runs the convolutional code (Viterbi) before checking the CRC. The assistant receives the country, timeslot use, services and security, but not the network code, colour code or location area: for a local network (city, public transport), they would reveal where the reception takes place.
 
 **4. Field-by-field detail.** For LoRa / LoRaWAN, Zigbee, ADS-B and Delta Dore frames, the 🔍 button displays the detailed decoding: a byte strip coloured by certainty level (**standard**, **inferred**, **hypothesis**, **unknown**, **encrypted**), followed by a table (position, raw bytes, field, value, explanation). Hovering over the strip highlights the corresponding row. For Delta Dore X3D, the remote's command is read (**up**, **stop**, **down**); the bytes that follow it change at every press and sign the frame: it can be read, not rebuilt. The command sent by the Tydom box remains unreadable.
 
@@ -394,7 +400,7 @@ The key stays on the local machine: it is neither sent to the Claude assistant n
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once
-.venv/bin/python -m pytest                      # 262 tests, about 2.5 min, no radio needed
+.venv/bin/python -m pytest                      # 262 tests, about 3 min, no radio needed
 .venv/bin/python -m hackrf_lab.reference enregistrer   # optional: real reference captures (HackRF required)
 ```
 
@@ -405,6 +411,7 @@ The tests (`tests/` folder) use synthetic signals and a test Zigbee key, with no
 - decoders: OOK/FSK, packet comparison and voting between repetitions (synthetic X3D frames), Zigbee (channels, frequency offset, inverted spectrum, Thread) and its decryption, ADS-B, LoRa (identification, full decoding, weak bursts);
 - LTE: convolutional and turbo codes, rate matching, cell search, MIB and SIB1 with 1, 2 or 4 antennas, DCI 1A and 1C, 1.4 to 20 MHz carriers, aliases, sub-band extraction identical to direct indexing, SIB content, targeted search, load (occupied RBs, synthetic cell with known load);
 - watch (vigie) and periodic watch (veille): synthetic fake cell, offset clock, ghosts, centre spur, srsRAN signature, paging, cloned cell (confirmed on two captures), isolated area, GSM beacons (detection, clock, full decoding of a synthetic beacon, rules, including those taken from SnoopSnitch), priority-based downgrade and incomplete SIB1 (Rayhunter), watch log (including a round whose search was deleted), period summary (new, disappeared, intermittent cells; persistent signs), GSM clock confirmed by the second capture, 5G NSA indicator compared per band, cell loads kept at each round, back-to-back registrations on a 2G beacon, 4G jamming (missing cells, rising level, other antenna excluded), IMSI catcher or SMS blaster profile, beacon without SI13, changing area, another operator's channel, desynchronised 4G and 5G cells (frame timing measured on two synthetic cells);
+- TETRA: synthetic base stations (identity of two base stations, narrow selection on one carrier), Viterbi and CRC, AACH (Reed-Muller), timeslot use and its changes, SYSINFO, PDU type without opening them, assistant without network code or location area;
 - 2G guard (simulated radio): new beacon spotted then read in detail, uplink access bursts, judgement (SMS blaster), passage summarised, known beacon never read again;
 - 5G: polar (PBCH, DCI) and LDPC codes, reading synthetic SSBs (PCI, beams, MIB, inter-symbol phase rotation, noise at −3 dB), synthetic SIB1 (24 or 48 RB CORESET#0, 1 or 2 symbols, combined repetitions), synthetic SIB2 and SIB5 read in their window, LDPC with several code blocks, 5G pass of the search up to the operator read, 5G clock (4G drift, median of the 5G cells, cross-check, single-SSB measurement ignored), removal of a receiver spur without touching the SSB, 5G watch rules (contents, clock, reference), synthetic 5G paging (P-RNTI, PCCH message, short messages) and 5G load, TDD frame (patterns 1 and 2, 20 ms period, 15 kHz reference spacing), SIB2 and SIB5 in a CORESET of their own (interleaved, DMRS counted from point A, widened grid);
 - English translation: every French text in the interface and server has a translation (`python tests/i18n_extract.py` lists missing ones), variable parts are kept, the English guide has the same structure as the French one;
@@ -428,7 +435,7 @@ hackrf_lab/
                   shared hackrf_transfer command (search, 2G guard, LoRa watch)
   dsp.py          stateful signal-processing blocks (frequency shift, filters, decimation, demodulators)
   captures.py     capture storage (IQ file + .json), cs8/cu8/cs16/cf32 formats, cropping
-  analysis.py     spectrogram, statistics, activity detection, Auto/OOK/FSK/Zigbee/ADS-B/LoRa analysis, WAV, export
+  analysis.py     spectrogram, statistics, activity detection, Auto/OOK/FSK/Zigbee/ADS-B/LoRa/LTE/TETRA analysis, WAV, export
   dissect.py      field-by-field frame detail (LoRaWAN, Zigbee, ADS-B, Delta Dore X3D) with certainty level
   packets.py      packet comparison: fixed-rate NRZ, sync, voting between repetitions, CRC, groups
   zigbee.py       IEEE 802.15.4 decoder (O-QPSK 2.4 GHz), MAC / network headers, Thread
@@ -450,6 +457,8 @@ hackrf_lab/
   vigie/          indicators of a fake cell tower (reference = older searches): commun.py (levels, rules,
                   reference), lte.py, nr.py, gsm.py (signs per generation), profil.py (IMSI catcher / SMS blaster),
                   analyse.py (a whole search)
+  tetra.py        TETRA: π/4-DQPSK, synchronisation bursts (identity), AACH (timeslot use), SYSINFO,
+                  control channel PDU types (never opened); synthetic transmitter for tests
   gsm.py          GSM (2G) beacons: FCCH detection
   gsm_rx.py       GSM beacons: GMSK, SCH (BSIC, frame), system information SI1–4, paging, frequency lists; uplink bursts
   gsm_tx.py       synthetic GSM transmitter, for tests only
@@ -492,7 +501,7 @@ captures/         captures (not versioned except the demos); captures/inventorie
 | PATCH / DELETE | `/api/captures/{id}` | edit (name, notes, antenna, filter, markers…) / delete |
 | POST | `/api/captures/{id}/crop` | new capture limited to `[t0, t1]` |
 | GET | `/api/captures/{id}/overview` | spectrogram (`nfft`, `rows`, `agg=mean\|max`, `t0`, `t1`) and statistics |
-| POST | `/api/captures/{id}/analyze` | analysis of a selection (`mode` = auto, ook, fsk, zigbee, adsb, lora or lte) |
+| POST | `/api/captures/{id}/analyze` | analysis of a selection (`mode` = auto, ook, fsk, zigbee, adsb, lora, lte or tetra) |
 | POST | `/api/analyze/cancel` | stop the running capture analysis |
 | POST / GET | `/api/garde/start`, `/api/garde/stop`, `/api/garde`, `/api/garde/journal/clear` | 2G guard: start (`interval_s`, `bands` 900/1800, `uplink`, `deep_s`), stop, status (beacons seen) and log, clear the log |
 | POST | `/api/veille/journal/delete` | remove rounds from the watch log (`times`: round times, `null`: all; `searches`: also delete their searches) |

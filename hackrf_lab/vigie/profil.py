@@ -7,8 +7,8 @@ SMS_SIGNS = {"gsm_assignations", "brouillage_4g", "gsm_lac_cycle", "gsm_passage"
 IMSI_SIGNS = {"gsm_paging_imsi", "gsm_t3212", "paging_imsi"}
 WEIGHT = {"fort": 3, "moyen": 2, "faible": 1}
 PROFILE_TEXT = {
-    "imsi_catcher": "IMSI catcher probable : fausse antenne qui relève l'identité des téléphones proches (et peut les suivre).",
-    "sms_blaster": "SMS blaster probable : fausse station 2G qui envoie un SMS (souvent d'hameçonnage) à tous les "
+    "imsi_catcher": "Fausse antenne qui relève l'identité des téléphones proches (et peut les suivre).",
+    "sms_blaster": "Fausse station 2G qui envoie un SMS (souvent d'hameçonnage) à tous les "
                    "téléphones proches.",
     "les_deux": "Fausse antenne avec des signes des deux usages (IMSI catcher et SMS blaster).",
     "indetermine": "Fausse antenne possible ; aucun signe ne dit si elle relève des identités (IMSI catcher) ou envoie "

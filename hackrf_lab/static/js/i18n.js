@@ -86,7 +86,7 @@ const I18N = (() => {
   function core(s, depth = 0) {
     if (!s || depth > 5) return s;
     const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(s);
-    const body = m[2].replace(/\s+/g, " ");
+    const body = m[2].replace(/[^\S\u202f]+/g, " ");   // espace fine gardée : milliers (fmtInt)
     if (!body || !/[A-Za-zÀ-ÿ]/.test(body)) return s;
     let r = exact.get(body);
     if (r == null) {
@@ -183,7 +183,7 @@ const I18N = (() => {
       // virgule décimale → point ; pas d'espace avant « ; » ni « : » en anglais
       // pas d'espace avant « ; » ni « : » en anglais (aussi en début de nœud : « <b>X</b> : y ») ;
       // virgule décimale → point
-      r = r.replace(/(\S|^) ([;:])(?=\s|$)/g, "$1$2").replace(/(\d),(\d)/g, "$1.$2");
+      r = r.replace(/(\S|^) ([;:])(?=\s|$)/g, "$1$2").replace(/(\d),(\d)/g, "$1.$2").replace(/(\d)[\u202f\u00a0](?=\d{3}(?!\d))/g, "$1,");
       cache.set(s, r);
       outs.add(r);
     }

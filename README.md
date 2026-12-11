@@ -2,7 +2,7 @@
 
 🇬🇧 [English version](README.en.md)
 
-HackRF Lab est un laboratoire web local destiné à l'apprentissage et à l'analyse radio, conçu d'abord pour le **HackRF One** (et, en option, son PortaPack). Le **bladeRF 2.0 micro** est aussi pris en charge, et un **RTL-SDR** classique le sera bientôt (voir [Radios prises en charge](#radios-prises-en-charge--hackrf-one-ou-bladerf-20-micro)). Au programme : visualisation et écoute en temps réel, enregistrement, analyse de signaux, identification des antennes relais 2G, 4G et 5G, mesure de leur activité (charge 4G) et détection de fausses antennes relais, avec leur profil probable : **IMSI catcher** ou **SMS blaster**. Une veille relance la recherche à intervalle régulier, et une garde 2G surveille en continu les balises GSM de passage. Interface en français ou en anglais.
+HackRF Lab est un laboratoire web local destiné à l'apprentissage et à l'analyse radio, conçu d'abord pour le **HackRF One** (et, en option, son PortaPack). Le **bladeRF 2.0 micro** est aussi pris en charge, et un **RTL-SDR** classique le sera bientôt (voir [Radios prises en charge](#radios-prises-en-charge--hackrf-one-ou-bladerf-20-micro)). Au programme : visualisation et écoute en temps réel, enregistrement, analyse de signaux, identification des antennes relais 2G, 4G et 5G, mesure de leur activité (charge 4G) et détection de fausses antennes relais, avec leur profil probable : **IMSI catcher** ou **SMS blaster**. Dans les enregistrements, le laboratoire décode notamment télécommandes (OOK/FSK), Zigbee, ADS-B, LoRa, 4G et relais de radio professionnelle **TETRA**. Une veille relance la recherche à intervalle régulier, et une garde 2G surveille en continu les balises GSM de passage. Interface en français ou en anglais.
 
 <!-- sommaire -->
 **Sommaire**
@@ -225,7 +225,13 @@ En mode **LTE / 4G**, une capture d'antenne relais est lue jusqu'au SIB1 (opéra
 
 ![Mode LTE / 4G sur une capture : cellule de test 001-01 lue jusqu'au SIB1](docs/img/analyse-lte.webp)
 
-En mode **TETRA**, chaque relais de radio professionnelle numérique (en général entre 380 et 470 MHz) est identifié par son bloc de synchronisation, diffusé en clair : indicatif de pays, numéro de réseau, code de couleur (qui distingue les relais voisins d'un même réseau). L'**usage de chaque créneau** (contrôle, trafic, libre) est lu dans l'AACH de chaque salve (code de Reed-Muller (30,14)), avec ses changements au cours de la capture : on voit si le relais est au repos, porte une communication ou ne fait que de la signalisation. On lit aussi les **messages de diffusion SYSINFO** du canal de contrôle (comme les SIB en 4G) : paramètres de cellule, **services annoncés** et **sécurité de l'interface radio** (en clair ou chiffrée), champ par champ. Les PDU adressées à un terminal (signalisation point à point, messages courts) ne sont que comptées par type : leur contenu et leur destinataire ne sont jamais lus. Le décodeur démodule la π/4-DQPSK à 18 000 symboles/s, puis désembrouille, désentrelace et passe le code convolutif (Viterbi) avant de vérifier le CRC. Les communications ne sont jamais lues, et l'assistant ne reçoit que le pays : le numéro d'un réseau local (ville, transports) situerait le lieu de réception.
+En mode **TETRA**, les relais de radio professionnelle numérique (en général entre 380 et 470 MHz) sont lus dans ce qu'ils diffusent en clair à tous les terminaux :
+- **identité**, dans le bloc de synchronisation : indicatif de pays, numéro de réseau, code de couleur (qui distingue les relais voisins d'un même réseau) ;
+- **usage de chaque créneau** (contrôle, trafic, libre), dans l'AACH de chaque salve (code de Reed-Muller (30,14)), avec ses changements au cours de la capture : on voit si le relais est au repos, porte une communication ou ne fait que de la signalisation ;
+- **messages de diffusion SYSINFO** du canal de contrôle (comme les SIB en 4G) : **sécurité de l'interface radio** (en clair ou chiffrée), **services annoncés** (voix, données), zone de localisation et porteuse principale ;
+- **ce qui n'est jamais lu** : les communications, et les PDU adressées à un terminal (signalisation point à point, messages courts), seulement comptées par type, sans en ouvrir le contenu ni le destinataire.
+
+Le décodeur démodule la π/4-DQPSK à 18 000 symboles/s, puis désembrouille, désentrelace et passe le code convolutif (Viterbi) avant de vérifier le CRC. L'assistant reçoit le pays, l'usage des créneaux, les services et la sécurité, mais ni le numéro de réseau, ni le code de couleur, ni la zone de localisation : pour un réseau local (ville, transports), ils situeraient le lieu de réception.
 
 **4. Détail champ par champ.** Pour les trames LoRa / LoRaWAN, Zigbee, ADS-B et Delta Dore, le bouton 🔍 affiche le décodage détaillé : une bande d'octets colorée selon le niveau de certitude (**norme**, **déduit**, **hypothèse**, **inconnu**, **chiffré**), suivie d'un tableau (position, octets bruts, champ, valeur, explication). Le survol de la bande surligne la ligne correspondante. En Delta Dore X3D, la commande de la télécommande est lue (**monter**, **stop**, **descendre**) ; les octets qui la suivent changent à chaque appui et signent la trame : on peut la lire, pas la refaire. La commande envoyée par la box Tydom reste illisible.
 
@@ -394,7 +400,7 @@ La clé reste sur la machine locale : elle n'est ni transmise à l'assistant Cla
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # une seule fois
-.venv/bin/python -m pytest                      # 262 tests, environ 2 min 30, sans radio
+.venv/bin/python -m pytest                      # 262 tests, environ 3 min, sans radio
 .venv/bin/python -m hackrf_lab.reference enregistrer   # facultatif : captures réelles de référence (HackRF requis)
 ```
 
@@ -405,6 +411,7 @@ Les tests (dossier `tests/`) utilisent des signaux synthétiques et une clé Zig
 - décodeurs : OOK/FSK, comparaison de paquets et vote entre répétitions (trames X3D synthétiques), Zigbee (canaux, écart de fréquence, spectre inversé, Thread) et son déchiffrement, ADS-B, LoRa (identification, décodage complet, salves faibles) ;
 - LTE : codes convolutif et turbo, adaptation de débit, recherche de cellules, MIB et SIB1 avec 1, 2 ou 4 antennes, DCI 1A et 1C, porteuses de 1,4 à 20 MHz, repliements, extraction d'une sous-bande identique à l'indexation directe, contenu des SIB, recherche ciblée, charge (RB occupés, cellule synthétique à charge connue) ;
 - vigie et veille : fausse cellule synthétique, horloge décalée, fantômes, raie centrale, signature srsRAN, paging, copie de cellule (confirmée sur deux captures), zone isolée, balises GSM (détection, horloge, décodage complet d'une balise synthétique, règles, dont celles reprises de SnoopSnitch), rétrogradation par priorité et SIB1 incomplet (Rayhunter), journal de la veille (y compris un tour dont la recherche a été supprimée), résumé d'une période (cellules nouvelles, disparues, intermittentes ; signes persistants), horloge GSM confirmée par la 2e capture, indicateur 5G NSA comparé par bande, charge des cellules gardée à chaque tour, inscriptions à la chaîne sur une balise 2G, brouillage de la 4G (cellules absentes, niveau en hausse, autre antenne écartée), profil IMSI catcher ou SMS blaster, balise sans SI13, zone qui change, canal d'un autre opérateur, cellules 4G et 5G désynchronisées (instant de trame mesuré sur deux cellules synthétiques) ;
+- TETRA : relais synthétiques (identité de deux relais, sélection étroite sur une porteuse), Viterbi et CRC, AACH (Reed-Muller), usage des créneaux et ses changements, SYSINFO, type des PDU sans les ouvrir, assistant sans numéro de réseau ni zone de localisation ;
 - garde 2G (radio simulée) : balise nouvelle repérée puis lue en détail, salves d'accès de la voie montante, jugement (SMS blaster), passage résumé, balise connue jamais relue ;
 - 5G : codes polaire (PBCH, DCI) et LDPC, lecture des SSB synthétiques (PCI, faisceaux, MIB, rotation de phase entre symboles, bruit à −3 dB), SIB1 synthétique (CORESET#0 de 24 ou 48 RB, 1 ou 2 symboles, répétitions combinées), SIB2 et SIB5 synthétiques lus dans leur fenêtre, LDPC en plusieurs blocs de code, passe 5G de la recherche jusqu'à l'opérateur lu, horloge 5G (dérive 4G, médiane des cellules 5G, contre-vérification, mesure sur un seul SSB ignorée), retrait d'une raie du récepteur sans toucher au SSB, règles de vigie 5G (contenu, horloge, référence), paging 5G (P-RNTI, message PCCH, messages courts) et charge 5G synthétiques, trame TDD (motifs 1 et 2, période de 20 ms, espacement de référence 15 kHz), SIB2 et SIB5 dans un CORESET propre (entrelacé, DMRS repérés depuis le point A, grille élargie) ;
 - traduction anglaise : chaque texte français de l'interface et du serveur a sa traduction (`python tests/i18n_extract.py` liste les manquants), parties variables conservées, guide anglais de même structure que le français ;
@@ -428,7 +435,7 @@ hackrf_lab/
                   commande hackrf_transfer commune (recherche, garde 2G, veille LoRa)
   dsp.py          briques de traitement du signal avec état (translation, filtres, décimation, démodulateurs)
   captures.py     stockage des captures (fichier IQ + .json), formats cs8/cu8/cs16/cf32, découpage
-  analysis.py     spectrogramme, statistiques, détection d'activité, analyse Auto/OOK/FSK/Zigbee/ADS-B/LoRa, WAV, export
+  analysis.py     spectrogramme, statistiques, détection d'activité, analyse Auto/OOK/FSK/Zigbee/ADS-B/LoRa/LTE/TETRA, WAV, export
   dissect.py      détail champ par champ des trames (LoRaWAN, Zigbee, ADS-B, Delta Dore X3D) avec niveau de certitude
   packets.py      comparaison de paquets : NRZ à débit fixe, synchro, vote entre répétitions, CRC, groupes
   zigbee.py       décodeur IEEE 802.15.4 (O-QPSK 2,4 GHz), en-têtes MAC / réseau, Thread
@@ -450,6 +457,8 @@ hackrf_lab/
   vigie/          indices de fausse antenne relais (référence = recherches plus anciennes) : commun.py (niveaux, règles,
                   référence), lte.py, nr.py, gsm.py (signes par génération), profil.py (IMSI catcher / SMS blaster),
                   analyse.py (une recherche entière)
+  tetra.py        TETRA : π/4-DQPSK, salves de synchronisation (identité), AACH (usage des créneaux), SYSINFO,
+                  type des PDU du canal de contrôle (jamais ouvertes) ; émetteur synthétique pour les tests
   gsm.py          balises GSM (2G) : détection du FCCH
   gsm_rx.py       balises GSM : GMSK, SCH (BSIC, trame), messages système SI1–4, paging, listes de fréquences ; salves de la voie montante
   gsm_tx.py       émetteur GSM synthétique, pour les tests seulement
@@ -497,7 +506,7 @@ captures/         captures (non versionnées sauf les démos) ; captures/invento
 | PATCH / DELETE | `/api/captures/{id}` | modifier (nom, notes, antenne, filtre, repères…) / supprimer |
 | POST | `/api/captures/{id}/crop` | nouvelle capture limitée à `[t0, t1]` |
 | GET | `/api/captures/{id}/overview` | spectrogramme (`nfft`, `rows`, `agg=mean\|max`, `t0`, `t1`) et statistiques |
-| POST | `/api/captures/{id}/analyze` | analyse d'une sélection (`mode` = auto, ook, fsk, zigbee, adsb, lora ou lte) |
+| POST | `/api/captures/{id}/analyze` | analyse d'une sélection (`mode` = auto, ook, fsk, zigbee, adsb, lora, lte ou tetra) |
 | POST | `/api/captures/{id}/packets` | comparaison de paquets (`profile` ou paramètres personnalisés) |
 | GET | `/api/packets/profiles` | profils de protocoles disponibles |
 | GET | `/api/captures/{id}/demod.wav` | audio démodulé (WAV) |

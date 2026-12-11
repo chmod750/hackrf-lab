@@ -32,7 +32,7 @@ giving both the <b>amplitude</b> and the <b>phase</b> of the signal. This is wha
 Beyond a few tenths of a %, the converter clips and creates <b>false signals</b> (copies, harmonics, noise everywhere). Too much gain is as bad as too little.</p>
 <div class="callout">⚠ Never turn on <b>antenna power (bias-tee)</b> with an ordinary antenna connected directly to a fragile device: it sends 3.3 V down the cable. It is only for preamps and active antennas.</div>
 
-<p><b>Auto gain:</b> in the Live tab, “🎚 Auto gain (10 s)” does this for you. Trigger your signal during those 10 s (press the remote…). The gain drops as soon as it clips or the peak exceeds −3 dBFS, then rises at the end if the strongest signal stays weak. Do it before recording: it is disabled during a recording, so the file keeps a single setting. During a recording, a <b>red alert</b> reports clipping.</p>
+<p><b>Auto gain:</b> in the Live tab, “🎚️ Auto gain (10 s)” does this for you. Trigger your signal during those 10 s (press the remote…). The gain drops as soon as it clips or the peak exceeds −3 dBFS, then rises at the end if the strongest signal stays weak. Do it before recording: it is disabled during a recording, so the file keeps a single setting. During a recording, a <b>red alert</b> reports clipping.</p>
 <div class="callout"><b>Experience:</b> after changing antennas, the Delta Dore remote went from 62 % to over 100 % of full scale: 88 % of samples clipped during the bursts, without it being visible to the eye. FSK decoding held up, but the spectrum filled with false lines across its whole width. After every change of antenna or position, redo the setting.</div>
 
 <h2>3. Reading a spectrum and a waterfall</h2>

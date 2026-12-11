@@ -37,6 +37,8 @@ def test_deux_relais_synthetiques():
     assert abs(by[77]["f_hz"] - (fc + 150e3)) < 3e3 and by[77]["identities"][0]["colour_code"] == 9
     assert by[12]["n_bad"] == 0 and by[12]["timeslots"] == {4: by[12]["n_sync"]}
     assert not by[12]["capped"] and tetra.read_carrier(x, fs, fc, by[12]["f_hz"], max_sync=3)["capped"]
+    # avec le canal de contrôle, la lecture ne s'arrête pas : pas de « limite atteinte »
+    assert not tetra.read_carrier(x, fs, fc, by[12]["f_hz"], max_sync=3, control=True)["capped"]
 
 
 def test_selection_etroite_une_porteuse():
@@ -89,12 +91,13 @@ def test_sysinfo_diffusion():
     svc = ("voice", "packet_data", "air_encryption", "registration")
     x = tetra.synth_downlink(fs, 1.2, mcc=1, mnc=7, colour=5,
                              sysinfo=dict(main_carrier=1234, freq_band=4, location_area=77,
-                                          subscriber_class=0xABCD, services=svc))
+                                          subscriber_class=0xABCD, services=svc, offset=3))
     c = tetra.scan(fs=fs, fc=428e6, x=x)["carriers"][0]
     b = c["broadcast"]
     assert b["n_sysinfo"] >= 5 and b["pdu"].get("broadcast/SYSINFO")
     si = b["sysinfo"]
     assert (si["main_carrier"], si["freq_band"], si["location_area"], si["subscriber_class"]) == (1234, 4, 77, 0xABCD)
+    assert si["offset"] == 3 and si["main_carrier_hz"] == 400e6 + 1234 * 25e3 + 12500
     assert si["services"]["air_encryption"] and si["services"]["voice"] and si["services"]["packet_data"]
     assert not si["services"]["circuit_data"]
 

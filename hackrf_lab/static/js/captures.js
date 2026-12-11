@@ -10,15 +10,15 @@ const Caps = {
       blk.querySelectorAll("tr.dx-hl, .dx-chip.dx-hl").forEach((x) => x.classList.remove("dx-hl"));
       if (c) { c.classList.add("dx-hl"); const r = blk.querySelector(`tr[data-i="${c.dataset.i}"]`); if (r) r.classList.add("dx-hl"); }
     });
-    const tfmt = (v) => fmtDur(Math.abs(v)).replace(" ", "");
-    this.sp = new Plot("#an-spectro", { yInvert: true, yfmt: tfmt, pad: { l: 58 },
+    this.sp = new Plot("#an-spectro", { yInvert: true, yfmt: timeTick, pad: { l: 58 },
       hoverFmt: (x, y) => `${fmtHz(x)}  t=${fmtDur(y)}` });
     this.avg = new Plot("#an-avg", { pad: { l: 58 } });
-    this.env = new Plot("#an-env", { xfmt: (v) => v.toFixed(v >= 100 ? 0 : 1) + "ms", yfmt: (v) => v.toFixed(2), pad: { l: 58 },
-      hoverFmt: (x, y) => `t=${x.toFixed(3)} ms  amplitude=${y.toFixed(3)}` });
-    this.fq = new Plot("#an-freq", { xfmt: (v) => v.toFixed(v >= 100 ? 0 : 1) + "ms", yfmt: (v) => (v / 1e3).toFixed(0) + "k", pad: { l: 58 },
-      hoverFmt: (x, y) => `t=${x.toFixed(3)} ms  f=${fmtHz(y)}` });
-    this.iq = new Plot("#an-iq", { xfmt: (v) => v.toFixed(1), yfmt: (v) => v.toFixed(1), pad: { l: 40 } });
+    const msTick = (v, st) => timeTick(v / 1e3, (st || 1) / 1e3);   // axes en ms → unité adaptée
+    this.env = new Plot("#an-env", { xfmt: msTick, pad: { l: 58 },
+      hoverFmt: (x, y) => `t=${frNum(x, 3)} ms  amplitude=${frNum(y, 3)}` });
+    this.fq = new Plot("#an-freq", { xfmt: msTick, yfmt: (v, st) => frNum(v / 1e3, tickDec(st / 1e3)) + "k", pad: { l: 58 },
+      hoverFmt: (x, y) => `t=${frNum(x, 3)} ms  f=${fmtHz(y)}` });
+    this.iq = new Plot("#an-iq", { xfmt: (v) => frNum(v, 1), yfmt: (v) => frNum(v, 1), pad: { l: 40 } });
     this.cs = new Plot("#an-cspec", { pad: { l: 48 } });
     this.sp.drawFn = (c, a) => this.drawSpectro(c, a);
     this.avg.drawFn = (c, a) => this.drawAvg(c, a);
@@ -69,14 +69,14 @@ const Caps = {
     $("#cap-total").textContent = `${this.list.length} capture(s), ${fmtBytes(total)} sur le disque`;
     $("#cap-del-sel").hidden = !this.checked.size;
     $("#cap-del-sel").textContent = `🗑 Supprimer la sélection (${this.checked.size})`;
-    const shown = this.list.filter((m) => !q || [m.name, m.notes, m.antenna, m.rf_filter, (m.fc / 1e6).toFixed(3)].join(" ").toLowerCase().includes(q));
+    const shown = this.list.filter((m) => !q || [m.name, m.notes, m.antenna, m.rf_filter, (m.fc / 1e6).toFixed(3), frNum(m.fc / 1e6, 3)].join(" ").toLowerCase().includes(q));
     box.innerHTML = shown.length ? "" : `<div class="hint">${this.list.length ? "Aucune capture ne correspond." : "Aucune capture pour l'instant."}</div>`;
     for (const m of shown) {
       const d = document.createElement("div");
       d.className = "cap" + (this.cur && this.cur.id === m.id ? " sel" : "");
       const date = new Date(m.created * 1000).toLocaleString(I18N.locale, { dateStyle: "short", timeStyle: "short" });
       d.innerHTML = `<input type="checkbox" class="cb" title="Sélectionner (suppression groupée)"><div class="body"><div class="n"></div>
-        <div class="m">${(m.fc / 1e6).toFixed(3)} MHz · ${fmtHz(m.sr, 1)} · ${fmtDur(m.duration || 0)} · ${fmtBytes(m.size || 0)}<br>${date} · ${m.format}</div></div>`;
+        <div class="m">${frNum((m.fc / 1e6), 3)} MHz · ${fmtHz(m.sr, 1)} · ${fmtDur(m.duration || 0)} · ${fmtBytes(m.size || 0)}<br>${date} · ${m.format}</div></div>`;
       $(".n", d).textContent = m.name;
       d.title = m.name + (m.notes ? "\n\n" + m.notes : "");  // nom complet au survol (il peut être tronqué)
       const cb = $(".cb", d);
@@ -125,7 +125,7 @@ const Caps = {
     $$(".pk-custom").forEach((d) => (d.hidden = x3d));
     const gains = (m.radio === "bladerf" ? " · bladeRF" : "") + (m.gain != null && m.lna == null ? ` · gain ${m.gain} dB`
       : m.lna != null ? ` · LNA ${m.lna} dB · VGA ${m.vga} dB${m.amp ? " · ampli" : ""}` : "");
-    $("#an-info").textContent = `${fmtHz(m.fc)} · échantillonnage ${fmtHz(m.sr, 2)} · ${fmtDur(m.duration)} · ${m.samples.toLocaleString(I18N.locale)} échantillons · ${fmtBytes(m.samples * ({ cs8: 2, cu8: 2, cs16: 4, cf32: 8 }[m.format]))}${gains}${m.usb_drops ? ` · ⚠ ${m.usb_drops} blocs perdus` : ""}${m.clip_max_pct ? ` · ${m.clip_max_pct > 0.2 ? "⚠ " : ""}saturation max ${m.clip_max_pct} %` : ""}`;
+    $("#an-info").textContent = `${fmtHz(m.fc)} · échantillonnage ${fmtHz(m.sr, 2)} · ${fmtDur(m.duration)} · ${fmtInt(m.samples)} échantillons · ${fmtBytes(m.samples * ({ cs8: 2, cu8: 2, cs16: 4, cf32: 8 }[m.format]))}${gains}${m.usb_drops ? ` · ⚠ ${m.usb_drops} blocs perdus` : ""}${m.clip_max_pct ? ` · ${m.clip_max_pct > 0.2 ? "⚠ " : ""}saturation max ${frNum(m.clip_max_pct)} %` : ""}`;
     this.updSel();
     this.pk = null; $("#pk-out").innerHTML = "";
     this.renderMarkers();
@@ -169,9 +169,9 @@ const Caps = {
     this.sp.readout.textContent = "calcul…";
     const ov = await api(`/api/captures/${m.id}/overview?${q}`);
     this.ov = ov;
-    const rowTxt = ov.row_ms >= 1 ? ov.row_ms.toFixed(ov.row_ms < 10 ? 1 : 0) + " ms" : (ov.row_ms * 1000).toFixed(0) + " µs";
+    const rowTxt = ov.row_ms >= 1 ? frNum(ov.row_ms, ov.row_ms < 10 ? 1 : 0) + " ms" : frNum((ov.row_ms * 1000), 0) + " µs";
     $("#an-spectro-title").textContent = `Spectrogramme (fréquence → / temps ↓) — 1 ligne = ${rowTxt}, ${ov.agg === "max" ? "crête" : "moyenne"}` +
-      (ov.coverage_pct < 99.5 ? `, ${ov.coverage_pct} % des données calculées (zoome pour tout voir)` : ", 100 % des données");
+      (ov.coverage_pct < 99.5 ? `, ${frNum(ov.coverage_pct)} % des données calculées (zoome pour tout voir)` : ", 100 % des données");
     this.sp.x0 = this.avg.x0 = m.fc - m.sr / 2;
     this.sp.x1 = this.avg.x1 = m.fc + m.sr / 2;
     this.sp.y0 = ov.t0; this.sp.y1 = ov.t1;
@@ -182,9 +182,9 @@ const Caps = {
     const clipMax = Math.max(s.clip_pct, s.clip_burst_pct || 0);
     const clipC = clipMax > 1 ? "badc" : clipMax > 0.05 ? "warnc" : "ok";
     $("#an-stats").innerHTML =
-      `<span class="pill">Niveau RMS ${s.rms_dbfs} dBFS</span><span class="pill">Bruit de fond ${s.noise_floor_db} dB</span>` +
-      `<span class="pill">Pic ${s.peak_db} dB à ${fmtHz(m.fc + s.peak_offset_hz)}</span>` +
-      `<span class="pill ${clipC}">Saturation ${s.clip_pct} %${s.clip_burst_pct ? ` (${s.clip_burst_pct} % pendant les salves)` : ""}</span>` +
+      `<span class="pill">Niveau RMS ${frNum(s.rms_dbfs)} dBFS</span><span class="pill">Bruit de fond ${frNum(s.noise_floor_db)} dB</span>` +
+      `<span class="pill">Pic ${frNum(s.peak_db)} dB à ${fmtHz(m.fc + s.peak_offset_hz)}</span>` +
+      `<span class="pill ${clipC}">Saturation ${frNum(s.clip_pct)} %${s.clip_burst_pct ? ` (${frNum(s.clip_burst_pct)} % pendant les salves)` : ""}</span>` +
       (clipMax > 1 ? '<div class="hint warn">Cette capture sature : le gain était trop fort, la forme du signal est déformée.</div>' : "") +
       (s.rms_dbfs < -45 ? '<div class="hint">Signal faible par rapport à la pleine échelle : tu pourrais monter le gain la prochaine fois.</div>' : "");
     this.avg.y0 = Math.min(...ov.avg) - 3; this.avg.y1 = Math.max(...ov.max) + 3;
@@ -304,7 +304,7 @@ const Caps = {
     else if (r.mode === "adsb" && r.decode.adsb.truncated)
       toast("ADS-B : décodage limité aux 400 premiers millions d'échantillons : sélectionne une plage pour décoder la suite.", true);
     else if (r.decode.runs_truncated)
-      toast(`Signal très haché (${r.decode.runs_total.toLocaleString(I18N.locale)} passages au-dessus/au-dessous du seuil : du bruit ou du Wi-Fi plutôt qu'un code) : impulsions examinées jusqu'à ${frNum(r.decode.runs_end_ms, 1)} ms seulement. Sélectionne une salve précise.`, true);
+      toast(`Signal très haché (${fmtInt(r.decode.runs_total)} passages au-dessus/au-dessous du seuil : du bruit ou du Wi-Fi plutôt qu'un code) : impulsions examinées jusqu'à ${frNum(r.decode.runs_end_ms, 1)} ms seulement. Sélectionne une salve précise.`, true);
     else if (r.truncated && !["adsb", "lora", "lte", "tetra"].includes(r.mode))
       toast(`Analyse limitée à ${fmtDur(r.max_analyze_s)} (de ${fmtDur(r.t0)} à ${fmtDur(r.t1)}) au lieu de ${fmtDur(r.t1_requested)} : sélectionne une plage plus courte pour analyser la suite.`, true);
     const ms0 = r.t0 * 1000, ms1 = r.t1 * 1000;
@@ -431,13 +431,14 @@ const Caps = {
     return `<p class="hint">Auto → <b>${names[r.mode]}</b>.<span>${why}</span>${tried.length ? `<span> ${L("Essais :")} ${tried.join(" · ")}.</span>` : ""}</p>`;
   },
   renderSummary() {
+    $("#an-packets-title").textContent = ({ tetra: "Relais TETRA", lte: "Cellules 4G" })[this.res.mode] || "Paquets décodés";
     if (this.res.mode === "zigbee") return this.renderZigbee();
     if (this.res.mode === "adsb") return this.renderAdsb();
     if (this.res.mode === "lora") return this.renderLora();
     if (this.res.mode === "lte") return this.renderLte();
     if (this.res.mode === "tetra") return this.renderTetra();
     const r = this.res, d = r.decode;
-    const us = (cl) => cl.map((c) => `<span class="tag">${c.us} µs ×${c.count}</span>`).join("") || "—";
+    const us = (cl) => cl.map((c) => `<span class="tag">${frNum(c.us)} µs ×${c.count}</span>`).join("") || "—";
     let guess = "";
     const hc = d.high_clusters || [], lc = d.low_clusters || [];
     if (!d.pulses) guess = "Aucune impulsion au-dessus du seuil. Sélectionne le signal plus précisément ou baisse le seuil.";
@@ -449,12 +450,12 @@ const Caps = {
     $("#an-summary").innerHTML = `
       <h3>Résumé</h3>
       <span class="pill">Débit du canal ${fmtHz(r.rate, 1)}</span>
-      <span class="pill">${r.always_on ? "Signal continu (pas de silence détecté)" : `Contraste signal/bruit ≈ ${r.snr_db} dB`}</span>
-      <span class="pill">Signal présent ${r.active_pct} % du temps</span>
+      <span class="pill">${r.always_on ? "Signal continu (pas de silence détecté)" : `Contraste signal/bruit ≈ ${frNum(r.snr_db)} dB`}</span>
+      <span class="pill">Signal présent ${frNum(r.active_pct)} % du temps</span>
       <span class="pill">${d.pulses || 0} impulsions, ${d.n_packets || 0} paquets</span>${fsk}
       <p style="margin:8px 0 4px">Durées « haut » : ${us(hc)}</p>
       <p style="margin:4px 0">Durées « bas » : ${us(lc)}</p>
-      <p style="margin:4px 0">Unité de temps la plus courte : <b>${d.unit_us ? d.unit_us + " µs" : "—"}</b>${d.unit_us ? ` (≈ ${(1e6 / d.unit_us).toFixed(0)} bauds)` : ""}</p>
+      <p style="margin:4px 0">Unité de temps la plus courte : <b>${d.unit_us ? d.unit_us + " µs" : "—"}</b>${d.unit_us ? ` (≈ ${frNum((1e6 / d.unit_us), 0)} bauds)` : ""}</p>
       <p class="hint" style="font-size:13px">💡 ${guess}</p>`;
   },
   renderPackets() {
@@ -467,7 +468,7 @@ const Caps = {
       const dec = Object.entries(p.decodes).map(([k, v]) =>
         `<div><span class="tag">${k}</span> <b>${v.hex ? "0x" + v.hex : ""}</b> <span class="hint">(${v.bits.length} bits)</span><br>${esc(v.bits)}</div>`).join("");
       const raw = p.raw.map(([k, us]) => `${k}${us}`).join(" ");
-      h += `<tr><td>${i + 1}</td><td>${p.start_ms} ms</td><td>${p.dur_ms} ms</td><td>${p.n_pulses}</td><td>${p.repeats > 1 ? "×" + p.repeats : ""}</td>
+      h += `<tr><td>${i + 1}</td><td>${frNum(p.start_ms)} ms</td><td>${frNum(p.dur_ms)} ms</td><td>${p.n_pulses}</td><td>${p.repeats > 1 ? "×" + p.repeats : ""}</td>
         <td class="bits">${dec}<details><summary class="hint">durées brutes (µs)</summary>${raw}</details></td></tr>`;
     });
     h += "</tbody></table>";
@@ -479,7 +480,7 @@ const Caps = {
     const chans = this.res.decode.zigbee || [];
     const total = chans.reduce((a, c) => a + c.frames.length, 0), ok = chans.reduce((a, c) => a + c.fcs_ok, 0);
     let h = `<h3>Zigbee / IEEE 802.15.4</h3>` + chans.map((c) =>
-      `<span class="pill">Canal ${c.channel ?? "?"} (${(c.freq_hz / 1e6).toFixed(0)} MHz) : ${c.bursts} salve(s), ${c.frames.length} trame(s), <b>${c.fcs_ok} FCS OK</b></span>`).join("");
+      `<span class="pill">Canal ${c.channel ?? "?"} (${frNum((c.freq_hz / 1e6), 0)} MHz) : ${c.bursts} salve(s), ${c.frames.length} trame(s), <b>${c.fcs_ok} FCS OK</b></span>`).join("");
     const dc = chans[0] && chans[0].decrypt;
     if (dc && dc.enabled) h += `<span class="pill ${dc.failed ? "warnc" : "ok"}">🔓 Déchiffrement : ${dc.ok} trame(s) OK${dc.failed ? `, ${dc.failed} échec(s)` : ""}</span>`;
     else if (total) h += `<span class="pill">🔒 Pas de clé réseau : contenu chiffré (ajoute ZIGBEE_NETWORK_KEY dans .env pour ton propre réseau)</span>`;
@@ -508,7 +509,7 @@ const Caps = {
         const who = f.app.src_name || f.app.nwk_src, to = f.app.dst_name || f.app.nwk_dst;
         det.push(`<div style="margin:2px 0">${f.app.decrypted ? "🔓" : ""} <b>${esc(who)}</b> → ${esc(to)} : ${esc(f.app.text)}</div>`);
       } else if (m.payload_len) det.push(`<span class="hint">${m.payload_len} o de données</span>`);
-      t += `<tr><td>${f.t_ms} ms</td><td>${c.channel ?? "?"}</td><td>${f.length}</td><td>${f.fcs_ok ? '<span class="ok">✓</span>' : '<span class="badc">✗</span>'}</td>
+      t += `<tr><td>${frNum(f.t_ms)} ms</td><td>${c.channel ?? "?"}</td><td>${f.length}</td><td>${f.fcs_ok ? '<span class="ok">✓</span>' : '<span class="badc">✗</span>'}</td>
         <td>${Math.round(f.quality * 100)} %</td><td>${esc(m.type)}</td><td>${m.seq ?? ""}</td><td>${esc(m.dst_pan || m.src_pan || "")}</td>
         <td class="bits">${esc(m.src || "—")} → ${esc(m.dst || "—")}</td>
         <td class="bits">${det.join(" ")}<details><summary class="hint">octets (hex)</summary>${esc(f.psdu_hex)}</details></td><td>${this.dxBtn(f.dissect)}</td></tr>`;
@@ -542,13 +543,13 @@ const Caps = {
       const head = p.header_ok ? `${p.length} o · CR 4/${4 + p.cr}${p.has_crc ? " · CRC " + (p.crc_ok ? '<span class="ok">OK</span>' : '<span class="badc">faux</span>') : " · sans CRC"}`
         : p.header_ok === false ? '<span class="badc">en-tête invalide</span>' : "—";
       const err = p.corrected ? ` <span class="tag warnc">${p.corrected} bit(s) faux</span>` : "";
-      t += `<tr><td>${fmtDur(b.t_s)}<br><span class="hint">${b.airtime_s ? (b.airtime_s * 1000).toFixed(0) + " ms" : ""}</span></td>
-        <td>${b.f_mhz.toFixed(4)} MHz</td>
+      t += `<tr><td>${fmtDur(b.t_s)}<br><span class="hint">${b.airtime_s ? frNum((b.airtime_s * 1000), 0) + " ms" : ""}</span></td>
+        <td>${frNum(b.f_mhz, 4)} MHz</td>
         <td>SF${b.sf} · ${b.bw / 1000} kHz${b.frame_valid ? "" : " <span class='hint'>(à confirmer)</span>"}${b.iq_inverted ? "<br><span class='hint'>IQ inversée</span>" : ""}${p.ldro ? '<br><span class="hint">LDRO</span>' : ""}</td>
         <td>${b.frame_valid ? `0x${b.sync.toString(16).toUpperCase().padStart(2, "0")}<br><span class="hint">${esc(b.sync_name)}</span>`
           : `— <span class="tag warnc">non confirmée</span><br><span class="hint" title="morceau de salve : préambule incomplet, synchro illisible">même pente : ${esc((b.same_slope || []).join(", "))}</span>`}</td>
         <td>${head}${err}<br><span class="hint">préambule ${b.n_preamble}</span></td>
-        <td>${esc(b.lorawan_text || "")}</td><td>+${b.peak_db} dB</td>
+        <td>${esc(b.lorawan_text || "")}</td><td>+${frNum(b.peak_db)} dB</td>
         <td class="bits" style="word-break:break-all">${esc(p.payload || "")}</td><td>${this.dxBtn(b.dissect)}</td></tr>`;
     }
     box.innerHTML = t + "</tbody></table>";
@@ -576,13 +577,14 @@ const Caps = {
     Cells.bind(box);
   },
   renderTetra() {
-    const d = this.res.decode.tetra, cs = d.carriers || [];
+    const r = this.res, d = r.decode.tetra, cs = d.carriers || [];
     const country = (mcc) => ({ 208: "France", 1: "réseau de test" })[mcc] || "";
     let h = `<h3>TETRA (radio professionnelle numérique)</h3>
       <span class="pill">${d.candidates} porteuse(s) examinée(s)</span>
       <span class="pill"><b>${cs.length} relais identifié(s)</b></span>
       <span class="pill">${d.networks.length} réseau(x)</span>
-      ${d.truncated ? '<span class="pill">3 premières secondes seulement</span>' : ""}`;
+      ${d.truncated ? '<span class="pill">3 premières secondes seulement</span>' : ""}
+      ${cs.length ? `<span class="pill" title="L'enveloppe, la fréquence instantanée, la constellation et le spectre du canal portent sur une seule porteuse">Graphiques ci-dessous : porteuse ${fmtHz(this.cur.fc + r.f_off, 4)}</span>` : ""}`;
     if (!cs.length) {
       h += `<p class="hint" style="font-size:13px">💡 Aucun relais identifié. Il faut une capture d'une porteuse principale de relais TETRA
         (émission permanente de 25 kHz, en général entre 380 et 470 MHz), échantillonnée à 50 kHz au moins, reçue à 10 dB au moins
@@ -596,11 +598,11 @@ const Caps = {
       les messages courts), <b>trafic</b> (une communication en cours) ou <b>libre</b>. On voit donc l'occupation du relais
       sans rien lire de ce qui s'y dit.</p>`;
     $("#an-summary").innerHTML = h;
+    const net = (c) => c.identities.map((i) => `<b>${i.mcc}-${i.mnc}</b>${country(i.mcc) ? ` <span class="hint">${country(i.mcc)}</span>` : ""}`).join("<br>");
     let t = `<table><thead><tr><th>Fréquence</th><th>Réseau (MCC-MNC)</th><th title="Distingue les relais voisins d'un même réseau">Code de couleur</th>
       <th title="Salves de synchronisation lues avec un CRC correct (rejetées)">SYNC lus</th><th title="Usage de chaque créneau (1 à 4) lu dans l'AACH de chaque salve : contrôle (signalisation, messages courts), trafic (communication en cours), libre. Le pourcentage apparaît quand l'usage a changé pendant la capture.">Usage des créneaux</th>
-      <th title="Netteté de la modulation π/4-DQPSK (1 = parfaite)">Qualité</th><th title="Écart de fréquence mesuré, erreur d'horloge de la radio comprise">Écart</th><th>Porteuse</th></tr></thead><tbody>`;
+      <th title="Netteté de la modulation π/4-DQPSK (1 = parfaite)">Qualité</th><th title="Écart de fréquence mesuré, erreur d'horloge de la radio comprise">Écart de fréquence</th></tr></thead><tbody>`;
     for (const c of cs) {
-      const ids = c.identities.map((i) => `<b>${i.mcc}-${i.mnc}</b>${country(i.mcc) ? ` <span class="hint">${country(i.mcc)}</span>` : ""}`).join("<br>");
       const cc = c.identities.map((i) => i.colour_code).join("<br>");
       const U = { control: "contrôle", assigned: "contrôle assigné", traffic: "trafic", free: "libre", reserved: "réservé" };
       const us = c.usage ? c.usage.slots : {};
@@ -611,58 +613,58 @@ const Caps = {
       }).join(" · ") : Object.entries(c.timeslots).map(([k, n]) => `<span class="tag">créneau ${k} : ${n}</span>`).join(" · ");
       const chg = c.usage && c.usage.changes.length ? `<div class="hint" style="font-size:12px">${c.usage.changes.map((x) =>
         `à ${frNum(x.t_s, 2)} s, créneau ${x.slot} : ${U[x.before]} → ${U[x.after]}`).join(" · ")}</div>` : "";
-      const sh = c.identities[0] ? c.identities[0].sharing : "";
-      t += `<tr><td>${fmtHz(c.f_hz, 4)}</td><td>${ids}</td><td>${cc}</td><td>${c.n_sync}${c.capped ? ` <span class="hint" title="Le décodeur s'arrête après ${c.n_sync} messages par porteuse pour aller vite : le relais en a émis davantage">(limite atteinte)</span>` : ""}${c.n_bad ? ` <span class="hint">(${c.n_bad})</span>` : ""}</td>
-        <td>${slots}${chg}</td><td>${frNum(c.quality, 2)}</td><td>${c.cfo_hz > 0 ? "+" : ""}${c.cfo_hz} Hz</td><td>${sh}</td></tr>`;
+      t += `<tr><td style="white-space:nowrap">${fmtHz(c.f_hz, 4)}</td><td>${net(c)}</td><td>${cc}</td><td>${c.n_sync}${c.capped ? ` <span class="hint" title="Le décodeur s'arrête après ${c.n_sync} messages par porteuse pour aller vite : le relais en a émis davantage">(limite atteinte)</span>` : ""}${c.n_bad ? ` <span class="hint">(${c.n_bad})</span>` : ""}</td>
+        <td>${slots}${chg}</td><td>${frNum(c.quality, 2)}</td><td style="white-space:nowrap">${c.cfo_hz > 0 ? "+" : ""}${c.cfo_hz} Hz</td></tr>`;
     }
-    t += `</tbody></table><p class="hint" style="font-size:12px">⚠️ Le numéro de réseau d'un réseau local
-      (ville, transports) situe le lieu de réception : ne le publie pas. L'assistant ne le reçoit pas.</p>`;
-    // Messages de diffusion (SYSINFO) : paramètres de cellule et services, lus sur le canal de contrôle
+    t += `</tbody></table>`;
+    // Messages de diffusion (SYSINFO) : un relais par ligne ; les PDU adressées sont seulement comptées
     const br = cs.filter((c) => c.broadcast && c.broadcast.sysinfo);
     if (br.length) {
       const SVC = { voice: "voix", circuit_data: "données circuit", packet_data: "données paquet",
         registration: "enregistrement obligatoire", wide_services: "services étendus", migration: "migration",
         priority_cell: "cellule prioritaire", minimum_mode: "mode minimal", advanced_link: "lien avancé",
-        deregistration: "désenregistrement", reserved: "réservé", air_encryption: "chiffrement radio" };
-      const KEY = ["voice", "circuit_data", "packet_data", "registration", "wide_services", "migration"];
+        deregistration: "désenregistrement", air_encryption: "chiffrement radio" };
+      const MAIN = ["voice", "circuit_data", "packet_data"];
       t += `<h3 style="margin-top:14px">Messages de diffusion (SYSINFO)</h3>
         <p class="hint" style="font-size:13px">💡 Chaque relais diffuse vers <b>tous les terminaux</b> la description de sa cellule, comme les SIB en 4G :
-        paramètres radio, services offerts et <b>sécurité de l'interface</b>. On lit ces messages publics champ par champ. Les PDU
-        <b>adressées</b> à un terminal (signalisation point à point, messages courts) sont seulement comptées : leur contenu et leur
-        destinataire sont une correspondance privée, jamais ouverte.</p>`;
+        paramètres radio, services offerts et <b>sécurité de l'interface</b>. Les messages <b>adressés</b> à un terminal (signalisation
+        point à point, messages courts) sont seulement comptés : leur contenu et leur destinataire sont une correspondance privée, jamais ouverte.</p>
+        <table><thead><tr><th>Fréquence</th><th>Réseau (MCC-MNC)</th><th title="Chiffrement de l'interface radio annoncé par le relais">Interface radio</th>
+        <th title="Services annoncés par le relais">Services</th>
+        <th title="Messages lus sur le créneau de contrôle : diffusés à tous (SYSINFO…) et adressés à un terminal (comptés, jamais ouverts)">Messages du canal de contrôle</th>
+        <th title="Regroupement de cellules du réseau. Ne pas publier : situe le lieu">Zone de localisation</th>
+        <th title="Porteuse qui porte le canal de contrôle de la cellule (numéro de canal au survol)">Porteuse principale</th></tr></thead><tbody>`;
       for (const c of br) {
-        const b = c.broadcast, si = b.sysinfo, enc = si.services.air_encryption;
-        const net = c.identities[0] ? `${c.identities[0].mcc}-${c.identities[0].mnc}` : "";
-        const svc = KEY.filter((k) => si.services[k]).map((k) => `<span class="tag">${SVC[k]}</span>`).join(" ");
-        const pdu = Object.entries(b.pdu || {}).map(([k, n]) => {
-          const lbl = k === "broadcast/SYSINFO" ? "diffusion SYSINFO" : k === "broadcast/ACCESS-DEFINE" ? "diffusion ACCESS-DEFINE"
-            : k === "addressed" ? "adressées (non ouvertes)" : k === "frag" ? "fragments (non ouverts)" : k;
-          return `<span class="tag">${lbl} : ${n}</span>`;
-        }).join(" ");
-        const rows = [["Porteuse principale", si.main_carrier, "numéro de canal de la porteuse de contrôle"],
-          ["Bande", si.freq_band, "bande TETRA (4 = 410–430 MHz)"],
-          ["Zone de localisation", si.location_area, "regroupement de cellules (ne pas publier : situe le lieu)"],
-          ["Classe d'abonné", "0x" + si.subscriber_class.toString(16).toUpperCase(), "classes de terminaux admises (bitmap)"]]
-          .map(([k, v, e]) => `<tr><td>${k}</td><td><b>${v}</b></td><td class="hint">${e}</td></tr>`).join("");
-        t += `<div class="dx-block" style="margin-top:8px"><div class="dx-head"><b>${fmtHz(c.f_hz, 4)}</b> · réseau ${net}
-          · <span class="pill">${enc ? "🔒 interface radio chiffrée" : "🔓 interface radio en clair"}</span></div>
-          <div style="margin:4px 0">Services annoncés : ${svc || "—"}</div>
-          <div style="margin:4px 0">PDU du canal de contrôle (sur ${b.n_blocks} bloc(s) lu(s)) : ${pdu || "—"}</div>
-          <table class="dx-table"><thead><tr><th>Champ</th><th>Valeur</th><th>Explication</th></tr></thead><tbody>${rows}</tbody></table>
-          <div class="hint" style="font-size:12px">SYSINFO lus : ${b.n_sysinfo}. Les champs sont retenus par vote majoritaire (ils sont constants pour une cellule).</div></div>`;
+        const b = c.broadcast, si = b.sysinfo, sv = si.services;
+        const main = MAIN.filter((k) => sv[k]).map((k) => `<span class="tag">${SVC[k]}</span>`).join(" ");
+        const other = Object.keys(SVC).filter((k) => sv[k] && !MAIN.includes(k) && k !== "air_encryption").map((k) => SVC[k]);
+        const more = other.length ? `<div class="hint" style="font-size:12px"><span>aussi :</span> ${other.map((n) => `<span>${n}</span>`).join(", ")}</div>` : "";
+        // porteuse principale : moins d'un demi-canal (12,5 kHz) d'écart = la porteuse analysée
+        const same = si.main_carrier_hz && Math.abs(si.main_carrier_hz - c.f_hz) < 10e3;
+        const mainc = !si.main_carrier_hz ? `canal ${si.main_carrier}`
+          : same ? `cette porteuse` : `${fmtHz(si.main_carrier_hz, 4)} <span class="hint">(autre porteuse)</span>`;
+        let diff = 0, adr = 0;
+        for (const [k, n] of Object.entries(b.pdu || {})) k.startsWith("broadcast") ? (diff += n) : (adr += n);
+        t += `<tr title="${b.n_sysinfo} SYSINFO lus ; champs retenus par vote majoritaire (constants pour une cellule)">
+          <td style="white-space:nowrap">${fmtHz(c.f_hz, 4)}</td><td>${net(c)}</td>
+          <td style="white-space:nowrap">${sv.air_encryption ? "🔒 chiffrée" : "🔓 en clair"}</td><td>${main || "—"}${more}</td>
+          <td>diffusés : ${diff} · adressés : ${adr} <span class="hint">(non ouverts)</span></td>
+          <td>${si.location_area}</td><td title="canal ${si.main_carrier}${si.main_carrier_hz ? ` = ${fmtHz(si.main_carrier_hz, 4)}` : ""}" style="white-space:nowrap">${mainc}</td></tr>`;
       }
+      t += `</tbody></table>`;
     }
-    $("#an-packets").innerHTML = t;
+    $("#an-packets").innerHTML = t + `<p class="hint" style="font-size:12px">⚠️ Le numéro de réseau et la zone de localisation d'un réseau local
+      (ville, transports) situent le lieu de réception : ne les publie pas. L'assistant ne les reçoit pas.</p>`;
   },
   renderAdsb() {
     const esc = (v) => String(v ?? "").replace(/[<>&]/g, "");
     const d = this.res.decode.adsb, planes = d.aircraft || [];
-    const ft = (v) => v == null ? "" : `${Math.round(v).toLocaleString(I18N.locale)} ft`;
+    const ft = (v) => v == null ? "" : `${fmtInt(v)} ft`;
     const dfs = Object.entries(d.by_df).map(([k, n]) => `<span class="tag">DF${k} ×${n}</span>`).join("");
     let h = `<h3>ADS-B / Mode S (1090 MHz)</h3>
       <span class="pill">${d.candidates} préambule(s) candidat(s)</span>
       <span class="pill"><b>${d.n_messages} message(s) valides</b>, dont ${d.adsb_ok} ADS-B${d.corrected ? ` (${d.corrected} corrigé(s) d'un bit)` : ""}</span>
-      <span class="pill">${planes.length} avion(s)</span>${d.noise_db != null ? `<span class="pill">Bruit ${d.noise_db} dBFS</span>` : ""}
+      <span class="pill">${planes.length} avion(s)</span>${d.noise_db != null ? `<span class="pill">Bruit ${frNum(d.noise_db)} dBFS</span>` : ""}
       <div style="margin:6px 0">${dfs}</div>`;
     if (!d.n_messages) {
       h += `<p class="hint" style="font-size:13px">💡 Aucun message valide. Vérifie : une capture centrée sur 1090 MHz (préréglage Live « ADS-B »), échantillonnée à 2 MHz ou plus ;
@@ -679,14 +681,14 @@ const Caps = {
     if (planes.length) {
       h += `<table style="margin-top:8px"><thead><tr><th>Adresse</th><th>Indicatif</th><th>Squawk</th><th>Altitude</th><th>Vitesse</th><th>Route</th><th>V. verticale</th><th>Position</th><th>Messages</th><th>Vu</th><th>Signal</th></tr></thead><tbody>`;
       planes.forEach((a, i) => {
-        const pos = a.lat != null ? `${a.lat.toFixed(3)}, ${a.lon.toFixed(3)} <span class="hint">(${a.positions.length})</span>` : "";
+        const pos = a.lat != null ? `${frNum(a.lat, 3)}, ${frNum(a.lon, 3)} <span class="hint">(${a.positions.length})</span>` : "";
         const sq = a.squawk ? (["7500", "7600", "7700"].includes(a.squawk) ? `<b class="badc">${a.squawk} ⚠</b>` : a.squawk) : "";
         h += `<tr><td class="bits"><span style="color:${this.adsbColor(i)}">●</span> ${esc(a.icao)}</td><td><b>${esc(a.callsign || "")}</b>${a.category ? `<br><span class="hint">${esc(a.category)}</span>` : ""}</td>
           <td>${sq}${a.emergency ? `<br><span class="badc">${esc(a.emergency)}</span>` : ""}</td><td>${a.on_ground ? "au sol" : ft(a.alt_ft)}</td>
           <td>${a.speed_kt != null ? Math.round(a.speed_kt) + " kt" : a.airspeed_kt != null ? a.airspeed_kt + " kt (air)" : ""}</td>
           <td>${a.track_deg != null ? Math.round(a.track_deg) + "°" : a.heading_deg != null ? Math.round(a.heading_deg) + "° (cap)" : ""}</td>
           <td>${a.vrate_fpm != null ? (a.vrate_fpm > 0 ? "+" : "") + a.vrate_fpm + " ft/min" : ""}</td><td class="bits">${pos}</td>
-          <td>${a.n}</td><td>${fmtDur(a.first_s)} → ${fmtDur(a.last_s)}</td><td>${a.rssi_db} dBFS</td></tr>`;
+          <td>${a.n}</td><td>${fmtDur(a.first_s)} → ${fmtDur(a.last_s)}</td><td>${frNum(a.rssi_db)} dBFS</td></tr>`;
       });
       h += "</tbody></table>";
     }
@@ -696,9 +698,9 @@ const Caps = {
     if (!d.messages.length) { box.innerHTML = '<div class="hint">Aucun message.</div>'; return; }
     let t = `<table><thead><tr><th>Temps</th><th>Type</th><th>Adresse</th><th>Contenu</th><th>Signal</th><th>Message (hex)</th><th></th></tr></thead><tbody>`;
     for (const m of d.messages)
-      t += `<tr><td>${m.t_ms.toFixed(3)} ms</td><td><span class="tag">DF${m.df}</span> ${esc(m.type)}</td><td class="bits">${esc(m.icao)}</td>
-        <td>${esc(m.text)}${m.lat != null ? ` <span class="hint">→ ${m.lat.toFixed(4)}, ${m.lon.toFixed(4)}</span>` : ""}${m.corrected ? ' <span class="tag warnc">1 bit corrigé</span>' : ""}</td>
-        <td>${m.rssi_db} dBFS</td><td class="bits">${esc(m.hex)}</td><td>${this.dxBtn(m.dissect)}</td></tr>`;
+      t += `<tr><td>${frNum(m.t_ms, 3)} ms</td><td><span class="tag">DF${m.df}</span> ${esc(m.type)}</td><td class="bits">${esc(m.icao)}</td>
+        <td>${esc(m.text)}${m.lat != null ? ` <span class="hint">→ ${frNum(m.lat, 4)}, ${frNum(m.lon, 4)}</span>` : ""}${m.corrected ? ' <span class="tag warnc">1 bit corrigé</span>' : ""}</td>
+        <td>${frNum(m.rssi_db)} dBFS</td><td class="bits">${esc(m.hex)}</td><td>${this.dxBtn(m.dissect)}</td></tr>`;
     if (d.n_messages > d.messages.length) t += `<tr><td colspan="7" class="hint">… ${d.n_messages - d.messages.length} autres messages non affichés.</td></tr>`;
     box.innerHTML = t + "</tbody></table>";
   },
@@ -743,7 +745,7 @@ const Caps = {
     mks.forEach((mk, i) => {
       const s = document.createElement("span");
       s.className = "mk-item tag";
-      s.textContent = `📍 ${mk.t.toFixed(2)}${mk.t1 != null ? "–" + mk.t1.toFixed(2) : ""} s — ${mk.label}`;
+      s.textContent = `📍 ${frNum(mk.t, 2)}${mk.t1 != null ? "–" + frNum(mk.t1, 2) : ""} s — ${mk.label}`;
       s.title = "Cliquer pour resélectionner ce moment sur le spectrogramme";
       s.style.cursor = "pointer";
       s.onclick = (e) => { if (e.target === s) this.selectMarker(mk); };
@@ -804,7 +806,7 @@ const Caps = {
     big.forEach((g, i) => (g.color = COLORS[i % COLORS.length]));
     small.forEach((g) => (g.color = "#666"));
     let h = `<p style="margin:8px 0 4px"><b>${r.n_frames}</b> trame(s) dans ${r.n_regions} salve(s), <b>${big.length}</b> émetteur(s)/type(s) :</p>`;
-    h += big.map((g) => `<span class="pill"><span class="gdot" style="background:${g.color}"></span>${esc(g.key)} — ${g.count} trames, ${g.first_t.toFixed(1)}–${g.last_t.toFixed(1)} s` +
+    h += big.map((g) => `<span class="pill"><span class="gdot" style="background:${g.color}"></span>${esc(g.key)} — ${g.count} trames, ${frNum(g.first_t, 1)}–${frNum(g.last_t, 1)} s` +
       (g.crc_ok ? `, CRC OK ${g.crc_ok}` : "") + (g.crc_located ? `, CRC localisé (trame de ${g.crc_located.length} o)` : "") + `</span>`).join("");
     if (small.length) h += `<div class="hint">${small.length} groupe(s) de 1 ou 2 trames ignorés (erreurs de réception probables).</div>`;
     // chronologie : trames (regroupées par salve si demandé) + repères
@@ -822,12 +824,12 @@ const Caps = {
     rows.sort((a, b) => a.t - b.t);
     let t = `<div class="scroll"><table><thead><tr><th>Temps</th><th>Émetteur / type</th><th>Compteur</th><th>CRC</th><th>Octets (surlignés : changent chez cet émetteur)</th><th></th></tr></thead><tbody>`;
     for (const row of rows) {
-      if (row.kind === "m") { t += `<tr class="mk-row"><td>${row.t.toFixed(2)}${row.mk.t1 != null ? "–" + row.mk.t1.toFixed(2) : ""} s</td><td colspan="5">📍 ${esc(row.mk.label)}</td></tr>`; continue; }
+      if (row.kind === "m") { t += `<tr class="mk-row"><td>${frNum(row.t, 2)}${row.mk.t1 != null ? "–" + frNum(row.mk.t1, 2) : ""} s</td><td colspan="5">📍 ${esc(row.mk.label)}</td></tr>`; continue; }
       const inMk = (r.markers || []).filter((mk) => mk.t1 != null && row.f.t >= mk.t - 0.001 && row.f.t <= mk.t1 + 0.001);
       const bytes = row.f.hex.split(" ").map((b, i) => row.vb.has(i) ? `<span class="hexv">${b}</span>` : b).join(" ");
       const crc = row.f.crc_ok === undefined && row.f.crc_consistent === undefined ? "—"
         : (row.f.crc_ok || row.f.crc_consistent) ? '<span class="ok">✓</span>' : '<span class="badc">✗</span>';
-      t += `<tr><td>${row.t.toFixed(3)} s${row.n > 1 ? ` <span class="hint">×${row.n}</span>` : ""}${inMk.map((mk) => `<br><span class="tag mk-tag">📍 ${esc(mk.label)}</span>`).join("")}</td>
+      t += `<tr><td>${frNum(row.t, 3)} s${row.n > 1 ? ` <span class="hint">×${row.n}</span>` : ""}${inMk.map((mk) => `<br><span class="tag mk-tag">📍 ${esc(mk.label)}</span>`).join("")}</td>
         <td><span class="gdot" style="background:${row.g.color}"></span>${esc(row.g.key)}</td><td>${row.f.counter ?? ""}</td><td>${crc}</td>
         <td class="pk-hex">${bytes}</td><td>${this.dxBtn(row.f.dissect)}</td></tr>`;
     }

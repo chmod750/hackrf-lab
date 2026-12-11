@@ -356,7 +356,7 @@ def schd_encode(bits124, init):
     return scramble(interleave(puncture_23(conv_encode(t2)), 216, 101), init)
 
 
-def sysinfo_bits(main_carrier=0, freq_band=4, location_area=0, subscriber_class=0, services=()):
+def sysinfo_bits(main_carrier=0, freq_band=4, location_area=0, subscriber_class=0, services=(), offset=0):
     """124 bits d'un SYSINFO : en-tête de diffusion, paramètres de cellule, TM-SDU en fin (pour les tests)."""
     b = np.zeros(124, np.uint8)
     put = lambda a, n, v: b.__setitem__(slice(a, a + n), [(int(v) >> (n - 1 - i)) & 1 for i in range(n)])
@@ -364,6 +364,7 @@ def sysinfo_bits(main_carrier=0, freq_band=4, location_area=0, subscriber_class=
     put(2, 2, 0)                                 # type diffusion = SYSINFO
     put(4, 12, main_carrier)
     put(16, 4, freq_band)
+    put(20, 2, offset)
     put(82, 14, location_area)
     put(96, 16, subscriber_class)
     put(112, 12, sum(1 << (11 - i) for i, n in enumerate(SERVICES) if n in services))
@@ -422,8 +423,19 @@ def sysinfo_fields(bits):
     optionnel de longueur variable sépare les deux. Tout est diffusé vers tous les terminaux."""
     f = lambda a, n: int("".join(map(str, bits[a:a + n])), 2)
     sv = f(112, 12)
-    return dict(main_carrier=f(4, 12), freq_band=f(16, 4), location_area=f(82, 14), subscriber_class=f(96, 16),
+    mc, band, off = f(4, 12), f(16, 4), f(20, 2)
+    return dict(main_carrier=mc, freq_band=band, offset=off, main_carrier_hz=carrier_hz(band, mc, off),
+                location_area=f(82, 14), subscriber_class=f(96, 16),
                 services={n: (sv >> (11 - i)) & 1 for i, n in enumerate(SERVICES)})
+
+
+# décalage de la porteuse (EN 300 392-2 § 21.4.4.1) : 0, +6,25, −6,25, +12,5 kHz
+OFFSET_HZ = (0.0, 6250.0, -6250.0, 12500.0)
+
+
+def carrier_hz(freq_band, main_carrier, offset):
+    """Fréquence descendante d'une porteuse : bande × 100 MHz + numéro × 25 kHz + décalage."""
+    return freq_band * 100e6 + main_carrier * 25e3 + OFFSET_HZ[offset & 3]
 
 
 def control_scan(dphi, hits, sync, init, max_sysinfo=16, max_slots=100):
@@ -441,7 +453,7 @@ def control_scan(dphi, hits, sync, init, max_sysinfo=16, max_slots=100):
             if hb[2] == 0 and hb[3] == 0:
                 nsi += 1
                 fld = sysinfo_fields(hb)
-                key = (fld["main_carrier"], fld["freq_band"], fld["location_area"], fld["subscriber_class"],
+                key = (fld["main_carrier"], fld["freq_band"], fld["offset"], fld["location_area"], fld["subscriber_class"],
                        tuple(fld["services"].items()))
                 votes[key] = (votes.get(key, (0, None))[0] + 1, fld)
     # décompte des PDU du créneau de contrôle (hors trame 18), par type seulement
@@ -477,7 +489,7 @@ def read_carrier(x, fs, fc, f, max_sync=60, control=False):
     SYSINFO diffusés et compte les PDU du canal de contrôle. → dict(f_hz, quality, …, usage, broadcast)."""
     dphi, q, cfo = demod(channel(x, fs, fc, f))
     c = np.abs(np.correlate(np.exp(1j * dphi), _Y_PH, mode="valid")) / len(_Y_PH)
-    ids, slots, ok, bad, last, first, hits = {}, {}, 0, 0, None, None, []
+    ids, slots, ok, bad, last, first, hits, capped = {}, {}, 0, 0, None, None, [], False
     for h in np.flatnonzero(c > 0.75):
         if h < 60 or c[h - 1] >= c[h] or (h + 1 < len(c) and c[h + 1] > c[h]):
             continue
@@ -497,6 +509,7 @@ def read_carrier(x, fs, fc, f, max_sync=60, control=False):
         slots[s["timeslot"] + 1] = slots.get(s["timeslot"] + 1, 0) + 1
         last = dict(t_s=round(h / SYM, 3), frame=s["frame"], multiframe=s["multiframe"], timeslot=s["timeslot"] + 1)
         if ok >= max_sync and not control:
+            capped = True
             break
     usage = broadcast = None
     if first:
@@ -505,7 +518,7 @@ def read_carrier(x, fs, fc, f, max_sync=60, control=False):
         usage = slot_usage(dphi, h, s, init)
         if control:
             broadcast = control_scan(dphi, hits, s, init)
-    return dict(f_hz=round(f), quality=round(q, 2), cfo_hz=round(cfo), n_sync=ok, n_bad=bad, capped=ok >= max_sync,
+    return dict(f_hz=round(f), quality=round(q, 2), cfo_hz=round(cfo), n_sync=ok, n_bad=bad, capped=capped,
                 identities=sorted(ids.values(), key=lambda d: -d["count"]), timeslots=dict(sorted(slots.items())), last=last,
                 usage=usage, broadcast=broadcast)
 

@@ -40,7 +40,7 @@ const Explore = {
     const t0 = Date.now();
     const tick = setInterval(() => {
       const el = (Date.now() - t0) / 1000;
-      $("#exp-state").textContent = `Balayage en cours… ${Math.min(sec, el).toFixed(0)} / ${sec} s` + (el > sec + 1 ? " · analyse" : "");
+      $("#exp-state").textContent = `Balayage en cours… ${Math.minfrNum((sec, el), 0)} / ${sec} s` + (el > sec + 1 ? " · analyse" : "");
     }, 250);
     if (typeof Sweep !== "undefined" && Sweep.running) await Sweep.stop();
     setPill("sweep");
@@ -54,7 +54,7 @@ const Explore = {
       setPill(null);
       this.busy = false;
       $("#exp-go").disabled = false; $("#exp-stop").disabled = true;
-      $("#exp-state").textContent = this.res ? `${this.res.sweeps} passes en ${this.res.duration_s} s${this.res.stopped ? " (arrêtée)" : ""} · point de ${fmtHz(this.res.params.bin_hz, 1)} · bruit ${this.res.noise_floor_db} dB` : "";
+      $("#exp-state").textContent = this.res ? `${this.res.sweeps} passes en ${frNum(this.res.duration_s)} s${this.res.stopped ? " (arrêtée)" : ""} · point de ${fmtHz(this.res.params.bin_hz, 1)} · bruit ${frNum(this.res.noise_floor_db)} dB` : "";
     }
   },
 
@@ -68,14 +68,14 @@ const Explore = {
     h += `<p style="margin:10px 0 4px"><b>${r.emitters.length}</b> émetteur(s)${r.more ? ` (et ${r.more} plus faibles, non listés)` : ""}, du plus fort au plus faible. Survole une ligne pour le repérer sur la cascade.</p>
       <table class="exp-table"><thead><tr><th>Fréquence</th><th>Largeur</th><th>Marge</th><th>Activité dans le temps</th><th>Rythme</th><th>Type probable</th><th></th></tr></thead><tbody>`;
     r.emitters.forEach((e, i) => {
-      h += `<tr data-i="${i}"><td class="num">${(e.f_hz / 1e6).toFixed(4)} MHz</td><td class="num">${fmtHz(e.width_hz, 1)}</td>
-        <td class="num">+${e.margin_db} dB</td><td>${this.strip(e.strip)}<div class="hint">${e.activity_pct} % du temps${e.bursts > 1 ? ` · ${e.bursts} émissions` : ""}${e.burst_s != null && e.kind !== "permanent" ? ` · durée ≈ ${e.burst_s < 0.15 ? "< 0,15" : e.burst_s} s` : ""}</div></td>
+      h += `<tr data-i="${i}"><td class="num">${frNum((e.f_hz / 1e6), 4)} MHz</td><td class="num">${fmtHz(e.width_hz, 1)}</td>
+        <td class="num">+${frNum(e.margin_db)} dB</td><td>${this.strip(e.strip)}<div class="hint">${frNum(e.activity_pct)} % du temps${e.bursts > 1 ? ` · ${e.bursts} émissions` : ""}${e.burst_s != null && e.kind !== "permanent" ? ` · durée ≈ ${e.burst_s < 0.15 ? "< 0,15" : e.burst_s} s` : ""}</div></td>
         <td>${esc(e.text)}</td><td>${esc(e.type)}</td>
         <td style="white-space:nowrap"><button data-a="listen" title="Ouvrir dans le Live, réglé sur cet émetteur${e.demod ? " (" + e.demod.toUpperCase() + ")" : ""}">🎧 Écouter</button>
         <button data-a="cap" title="Enregistrer cet émetteur puis l'analyser (onglet Captures)">⏺ Capturer et analyser</button></td></tr>`;
     });
     h += "</tbody></table>";
-    if (r.artefacts.length) h += `<div class="hint">Écartés comme artefacts probables du balayage : ${r.artefacts.map((a) => `${(a.f_hz / 1e6).toFixed(3)} MHz`).join(", ")}</div>`;
+    if (r.artefacts.length) h += `<div class="hint">Écartés comme artefacts probables du balayage : ${r.artefacts.map((a) => `${frNum((a.f_hz / 1e6), 3)} MHz`).join(", ")}</div>`;
     h += `<div class="hint">Rythme et activité viennent du balayage : une émission plus courte que 0,1 s compte pour une tranche de 0,1 s. Plusieurs appareils sur la même fréquence apparaissent ici comme un seul émetteur ; la capture et l'analyse les séparent par leurs trames.</div>`;
     $("#exp-res").innerHTML = h;
     $$("#exp-res tr[data-i]").forEach((tr) => {
@@ -112,7 +112,7 @@ const Explore = {
     c.drawImage(tmp, 0, 0, W, H);
     const x = (f) => ((f - wf.f0_hz) / (wf.f1_hz - wf.f0_hz)) * W;
     c.fillStyle = "#ddd"; c.font = "11px sans-serif";
-    for (const t of niceTicks(wf.f0_hz / 1e6, wf.f1_hz / 1e6, 8)) c.fillText(t.toFixed(t % 1 ? 3 : 0).replace(/0+$/, "").replace(/\.$/, ""), x(t * 1e6) + 2, H - 4);
+    for (const t of niceTicks(wf.f0_hz / 1e6, wf.f1_hz / 1e6, 8)) c.fillText(frNum(+t.toFixed(3)), x(t * 1e6) + 2, H - 4);
     if (hl) {
       c.strokeStyle = "#fff"; c.lineWidth = 1.5; c.setLineDash([4, 3]);
       const a = x(hl.f0_hz), b = Math.max(x(hl.f1_hz), a + 3);
@@ -140,7 +140,7 @@ const Explore = {
       r = await api("/api/explore/capture", { method: "POST", body: {
         f_hz: e.f_hz, width_hz: e.width_hz, behaviour: { kind: e.kind, interval_s: e.interval_s }, ...this.gains,
         name: `${b.name.split(" (")[0]} ${(e.f_hz / 1e6).toFixed(4)} MHz`,
-        notes: `Exploration de la bande ${b.f0}–${b.f1} MHz : ${e.type} ; ${e.text} ; largeur ${fmtHz(e.width_hz, 1)}, +${e.margin_db} dB.`,
+        notes: `Exploration de la bande ${b.f0}–${b.f1} MHz : ${e.type} ; ${e.text} ; largeur ${fmtHz(e.width_hz, 1)}, +${frNum(e.margin_db)} dB.`,
         antenna: $("#rec-ant") ? $("#rec-ant").value : "", rf_filter: $("#rec-filt") ? $("#rec-filt").value : "" } });
     } catch (x) {
       return;

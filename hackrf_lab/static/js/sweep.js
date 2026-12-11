@@ -3,7 +3,7 @@ const Sweep = {
   running: false, last: null, hold: null, dbMin: -90, dbMax: -20, autoDone: false,
 
   init() {
-    this.spec = new Plot("#sw-spec");
+    this.spec = new Plot("#sw-spec", { range: (pl) => { pl.y0 = this.dbMin; pl.y1 = this.dbMax; } });
     this.wfPlot = new Plot("#sw-wf", { yticks: false, hoverFmt: (x) => fmtHz(x) });
     this.wf = new Waterfall(this.wfPlot, 300);
     this.spec.drawFn = (c, a) => this.draw(c, a);
@@ -24,6 +24,7 @@ const Sweep = {
     const rng = () => {
       this.dbMin = +$("#sw-min").value; this.dbMax = Math.max(this.dbMin + 5, +$("#sw-max").value);
       $("#sw-range-v").textContent = `${this.dbMin} … ${this.dbMax}`;
+      this.spec.requestRender();
     };
     $("#sw-min").oninput = rng; $("#sw-max").oninput = rng;
     const go = (pl) => (e) => {
@@ -72,7 +73,6 @@ const Sweep = {
   xs(i, n) { return this.last.f0 + (i / (n - 1)) * (this.last.f1 - this.last.f0); },
   draw(c, a) {
     const pl = this.spec;
-    pl.y0 = this.dbMin; pl.y1 = this.dbMax;
     if (!this.last) return;
     const n = this.last.db.length, xs = (i) => this.xs(i, n);
     if (this.hold) pl.line(c, xs, this.hold, "#ffd166aa", 1);
@@ -101,7 +101,7 @@ const Sweep = {
     tb.innerHTML = "";
     for (const [i, v] of out.slice(0, 12)) {
       const f = this.xs(i, n), tr = document.createElement("tr");
-      tr.innerHTML = `<td>${(f / 1e6).toFixed(3)} MHz</td><td>${v.toFixed(1)} dB</td>`;
+      tr.innerHTML = `<td>${frNum((f / 1e6), 3)} MHz</td><td>${frNum(v, 1)} dB</td>`;
       tr.onclick = () => this.toLive(f);
       tb.appendChild(tr);
     }
@@ -136,7 +136,7 @@ const Sweep = {
     $("#inv-go").disabled = true; $("#inv-go").textContent = "Inventaire en cours…";
     try {
       const r = await api("/api/inventory", { method: "POST", body });
-      toast(`Inventaire terminé en ${r.duration_s} s : ${r.active_bands} bande(s) active(s).`);
+      toast(`Inventaire terminé en ${frNum(r.duration_s)} s : ${r.active_bands} bande(s) active(s).`);
       await this.loadInventories(r.id);
     } finally { $("#inv-go").disabled = false; $("#inv-go").textContent = "📋 Lancer l'inventaire"; }
   },
@@ -151,20 +151,20 @@ const Sweep = {
     for (const x of (d.comparison && d.comparison.bands) || []) delta[x.f0 + ":" + x.f1] = x;
     const sgn = (v, unit) => v == null ? "" : `<span class="${v > 0 ? "dpos" : v < 0 ? "dneg" : ""}">${v > 0 ? "+" : ""}${v}${unit}</span>`;
     let h = `<h3>📋 Inventaire du ${new Date(d.created * 1000).toLocaleString(I18N.locale)} ${d.note ? "— " + esc(d.note) : ""}</h3>
-      <span class="pill">${d.params.f0}–${d.params.f1} MHz</span><span class="pill">${d.params.sweeps} passes en ${d.duration_s} s</span>
-      <span class="pill">${d.params.radio === "bladerf" ? `bladeRF · gain ${d.params.gain} dB` : `LNA ${d.params.lna} / VGA ${d.params.vga}${d.params.amp ? " / ampli" : ""}`}</span><span class="pill">bruit ${d.noise_floor_db} dB</span>
+      <span class="pill">${d.params.f0}–${d.params.f1} MHz</span><span class="pill">${d.params.sweeps} passes en ${frNum(d.duration_s)} s</span>
+      <span class="pill">${d.params.radio === "bladerf" ? `bladeRF · gain ${d.params.gain} dB` : `LNA ${d.params.lna} / VGA ${d.params.vga}${d.params.amp ? " / ampli" : ""}`}</span><span class="pill">bruit ${frNum(d.noise_floor_db)} dB</span>
       <span class="pill"><b>${d.active_bands}</b> bande(s) avec un signal à plus de 10 dB du bruit</span>`;
     h += `<table style="margin-top:8px"><thead><tr><th>Bande</th><th>MHz</th><th>Crête</th><th>Marge</th><th>Occupée</th><th>Activité</th>${cmp ? "<th>Écart (marge / occupée)</th>" : ""}<th></th></tr></thead><tbody>`;
     for (const b of d.bands) {
       if (b.margin_db < 10 && !cmp) continue;
       const x = delta[b.f0 + ":" + b.f1];
-      h += `<tr class="inv-band" data-f0="${b.f0}" data-f1="${b.f1}" data-name="${esc(b.name)}" title="Explorer cette bande : qui émet, où et quand"><td>${esc(b.name)}</td><td class="num">${b.f0}–${b.f1}</td><td class="num">${b.peak_db}</td><td class="num">+${b.margin_db}</td>
-        <td class="num">${b.occupied_pct} %</td><td class="num">${b.activity_pct} %</td>${cmp ? `<td class="num">${x ? sgn(x.d_margin_db, " dB") + " / " + sgn(x.d_occupied_pct, " %") : ""}</td>` : ""}<td><button class="inv-exp">🔍 Explorer</button></td></tr>`;
+      h += `<tr class="inv-band" data-f0="${b.f0}" data-f1="${b.f1}" data-name="${esc(b.name)}" title="Explorer cette bande : qui émet, où et quand"><td>${esc(b.name)}</td><td class="num">${b.f0}–${b.f1}</td><td class="num">${frNum(b.peak_db)}</td><td class="num">+${frNum(b.margin_db)}</td>
+        <td class="num">${frNum(b.occupied_pct)} %</td><td class="num">${frNum(b.activity_pct)} %</td>${cmp ? `<td class="num">${x ? sgn(x.d_margin_db, " dB") + " / " + sgn(x.d_occupied_pct, " %") : ""}</td>` : ""}<td><button class="inv-exp">🔍 Explorer</button></td></tr>`;
     }
     h += "</tbody></table>";
     const real = d.carriers.filter((c) => !c.artefact), fake = d.carriers.filter((c) => c.artefact);
     h += `<p style="margin:10px 0 4px"><b>Émetteurs permanents</b> (médiane à plus de 15 dB du bruit) : ` +
-      (real.map((c) => `<span class="tag" style="cursor:pointer" data-f="${c.f_mhz}">${c.f_mhz} MHz +${c.above_floor_db} dB</span>`).join(" ") || "aucun") + "</p>";
+      (real.map((c) => `<span class="tag" style="cursor:pointer" data-f="${c.f_mhz}">${c.f_mhz} MHz +${frNum(c.above_floor_db)} dB</span>`).join(" ") || "aucun") + "</p>";
     if (fake.length) h += `<div class="hint">Écartés comme artefacts probables : ${fake.map((c) => `${c.f_mhz} MHz (${esc(c.artefact)})`).join(", ")}</div>`;
     h += `<div class="hint">Clique sur une bande pour l'explorer (émetteurs séparés, rythme, type probable, puis écoute ou capture), ou sur un émetteur permanent pour l'ouvrir dans l'onglet Live.</div>`;
     box.innerHTML = h; box.hidden = false;

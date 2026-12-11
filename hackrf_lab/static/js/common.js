@@ -30,21 +30,30 @@ async function api(path, opts = {}) {
 
 function fmtHz(hz, dec) {
   const a = Math.abs(hz);
-  if (a >= 1e9) return (hz / 1e9).toFixed(dec ?? 6) + " GHz";
-  if (a >= 1e6) return (hz / 1e6).toFixed(dec ?? 4) + " MHz";
-  if (a >= 1e3) return (hz / 1e3).toFixed(dec ?? 2) + " kHz";
-  return hz.toFixed(dec ?? 0) + " Hz";
+  if (a >= 1e9) return frNum(hz / 1e9, dec ?? 6) + " GHz";
+  if (a >= 1e6) return frNum(hz / 1e6, dec ?? 4) + " MHz";
+  if (a >= 1e3) return frNum(hz / 1e3, dec ?? 2) + " kHz";
+  return frNum(hz, dec ?? 0) + " Hz";
 }
 // nombre avec le séparateur décimal de la langue (virgule en français) ; d : nombre de décimales (sinon tel quel)
-function frNum(v, d) { return (d == null ? String(v) : Number(v).toFixed(d)).replace(".", I18N.dec); }
+function frNum(v, d) { return (d == null ? String(v) : Number(v).toFixed(d)).replace(/^-(?=0(\.0*)?$)/, "").replace(".", I18N.dec); }
+// entier groupé par milliers à la française (espace fine) ; la traduction anglaise en fait des virgules
+function fmtInt(v) { return Math.round(v).toLocaleString("fr-FR"); }
 function fmtDur(s) {
-  if (s < 1e-3) return (s * 1e6).toFixed(0) + " µs";
-  if (s < 1) return (s * 1e3).toFixed(1) + " ms";
-  return s.toFixed(2) + " s";
+  if (s < 1e-3) return frNum(s * 1e6, 0) + " µs";
+  if (s < 1) return frNum(s * 1e3, 1) + " ms";
+  return frNum(s, 2) + " s";
+}
+// graduation d'un axe de temps (secondes) : une seule unité pour tout l'axe, choisie d'après l'écart entre graduations
+function timeTick(v, step) {
+  const a = Math.abs(v), st = step || 1;
+  if (st >= 0.1) return frNum(a, tickDec(st)) + " s";
+  if (st >= 1e-4) return frNum(a * 1e3, tickDec(st * 1e3)) + " ms";
+  return frNum(a * 1e6, tickDec(st * 1e6)) + " µs";
 }
 function fmtBytes(b) {
   const [g, m, k] = I18N.lang === "en" ? [" GB", " MB", " kB"] : [" Go", " Mo", " ko"];
-  return b > 1e9 ? (b / 1e9).toFixed(2) + g : b > 1e6 ? (b / 1e6).toFixed(1) + m : (b / 1e3).toFixed(0) + k;
+  return b > 1e9 ? frNum(b / 1e9, 2) + g : b > 1e6 ? frNum(b / 1e6, 1) + m : frNum(b / 1e3, 0) + k;
 }
 function debounce(fn, ms) {
   let t;
@@ -65,6 +74,8 @@ const LUT = (() => {
   return l;
 })();
 
+// décimales utiles pour un pas de graduation (0,1 → 1 ; 0,002 → 3 ; 5 → 0)
+function tickDec(step) { return step > 0 ? Math.max(0, Math.ceil(-Math.log10(step) - 1e-9)) : 0; }
 function niceTicks(min, max, n = 6) {
   const span = max - min;
   if (!(span > 0)) return [min];
@@ -80,10 +91,10 @@ function freqTickFmt(ticks) {
   const st = ticks.step || 1;
   if (Math.abs(ticks[0] ?? 0) >= 1e6 || st >= 1e5) {
     const dec = Math.max(0, Math.ceil(-Math.log10(st / 1e6)));
-    return (v) => (v / 1e6).toFixed(dec);
+    return (v) => frNum(v / 1e6, dec);
   }
   const dec = Math.max(0, Math.ceil(-Math.log10(st / 1e3)));
-  return (v) => (v / 1e3).toFixed(dec) + "k";
+  return (v) => frNum(v / 1e3, dec) + "k";
 }
 
 // ------------------------------------------------------------------ graphique générique
@@ -96,7 +107,8 @@ class Plot {
     this.pad = { l: 52, r: 10, t: 26, b: 22, ...(opt.pad || {}) };
     this.x0 = 0; this.x1 = 1; this.y0 = 0; this.y1 = 1;
     this.xfmt = opt.xfmt || "freq";
-    this.yfmt = opt.yfmt || ((v) => v.toFixed(0));
+    this.yfmt = opt.yfmt || ((v, step) => frNum(v, tickDec(step)));
+    this.range = opt.range || null;   // fixe x0/x1/y0/y1 avant les graduations (sinon le 1er rendu les trace sur 0–1)
     this.yticks = opt.yticks !== false;
     this.yInvert = opt.yInvert || false;
     this.drawFn = null;
@@ -143,6 +155,7 @@ class Plot {
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.clearRect(0, 0, w, h);
     const a = this.measureArea();
+    if (this.range) this.range(this);
     // grille
     c.font = "11px ui-monospace, monospace";
     c.strokeStyle = "#1f2833"; c.fillStyle = "#7d8a9b"; c.lineWidth = 1;
@@ -154,7 +167,7 @@ class Plot {
     for (const v of xt) {
       const x = Math.round(this.xPx(v)) + 0.5;
       c.beginPath(); c.moveTo(x, a.y); c.lineTo(x, a.y + a.h); c.stroke();
-      if (!blank) c.fillText(xf(v), x, a.y + a.h + 4);
+      if (!blank) c.fillText(xf(v, xt.step), x, a.y + a.h + 4);
     }
     if (this.yticks) {
       const yt = niceTicks(Math.min(this.y0, this.y1), Math.max(this.y0, this.y1), Math.max(2, Math.floor(a.h / 40)));
@@ -162,7 +175,7 @@ class Plot {
       for (const v of yt) {
         const y = Math.round(this.yPx(v)) + 0.5;
         c.beginPath(); c.moveTo(a.x, y); c.lineTo(a.x + a.w, y); c.stroke();
-        if (!blank) c.fillText(this.yfmt(v), a.x - 5, y);
+        if (!blank) c.fillText(this.yfmt(v, yt.step), a.x - 5, y);
       }
     }
     c.save();
@@ -177,7 +190,7 @@ class Plot {
       c.setLineDash([]);
       if (this.readout) {
         const x = this.pxX(m.px), y = this.pxY(m.py);
-        this.readout.textContent = this.hoverFmt ? this.hoverFmt(x, y) : `${fmtHz(x)}  ${y.toFixed(1)} dB`;
+        this.readout.textContent = this.hoverFmt ? this.hoverFmt(x, y) : `${fmtHz(x)}  ${frNum(y, 1)} dB`;
       }
     }
     c.restore();

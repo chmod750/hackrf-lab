@@ -27,14 +27,14 @@ const Live = {
   dbMin: -100, dbMax: -20,
 
   init() {
-    this.spec = new Plot("#live-spec", { yfmt: (v) => v.toFixed(0) });
+    this.spec = new Plot("#live-spec", { yfmt: (v) => frNum(v, 0), range: (pl) => { pl.y0 = this.dbMin; pl.y1 = this.dbMax; } });
     this.wfPlot = new Plot("#live-wf", { yticks: false, pad: { l: 52 }, hoverFmt: (x) => fmtHz(x) });
     this.wf = new Waterfall(this.wfPlot, 500);
     this.spec.drawFn = (c, a) => this.drawSpec(c, a);
     const wfDraw = this.wfPlot.drawFn;
     this.wfPlot.drawFn = (c, a) => { wfDraw(c, a); this.drawTuneMarker(c, a, this.wfPlot); };
 
-    PRESETS.forEach((p, i) => $("#lv-preset").add(new Option(`${p.n} — ${(p.f / 1e6).toFixed(3)}`, i)));
+    PRESETS.forEach((p, i) => $("#lv-preset").add(new Option(`${p.n} — ${frNum((p.f / 1e6), 3)}`, i)));
     $("#lv-preset").onchange = (e) => {
       const p = PRESETS[e.target.value];
       if (!p) return;
@@ -77,11 +77,13 @@ const Live = {
     const rng = () => {
       this.dbMin = +$("#lv-min").value; this.dbMax = Math.max(this.dbMin + 5, +$("#lv-max").value);
       $("#lv-range-v").textContent = `${this.dbMin} … ${this.dbMax}`;
+      this.spec.requestRender();
     };
     $("#lv-min").oninput = rng; $("#lv-max").oninput = rng;
     $("#lv-auto").onclick = () => this.autoScale();
     $("#lv-hold").onchange = () => (this.hold = null);
-    $("#lv-avg").oninput = (e) => ($("#lv-avg-v").textContent = e.target.value);
+    $("#lv-avg").oninput = (e) => ($("#lv-avg-v").textContent = frNum(e.target.value));
+    $("#lv-avg-v").textContent = frNum($("#lv-avg").value);
     $("#rec-btn").onclick = () => this.toggleRec();
     $("#lv-autogain").onclick = () => this.autogain();
     WS.on("autogain", (m) => this.onAutogain(m));
@@ -91,7 +93,7 @@ const Live = {
     }
     $("#mk-btn").onclick = () => this.addMarker();
     $("#mk-label").addEventListener("keydown", (e) => { if (e.key === "Enter") this.addMarker(); });
-    WS.on("marker", (m) => toast(`📍 ${m.marker.label} à ${m.marker.t.toFixed(2)} s`));
+    WS.on("marker", (m) => toast(`📍 ${m.marker.label} à ${frNum(m.marker.t, 2)} s`));
     WS.on("rx_error", (m) => toast("⚠️ Réception arrêtée : " + m.error, true));
 
     // clic : choisir le signal à écouter ; double-clic : recentrer
@@ -124,10 +126,10 @@ const Live = {
     const has = c.ppm != null;
     $("#lv-ppm").disabled = !has;
     $("#lv-ppm").checked = has && c.apply;
-    $("#lv-ppm-v").textContent = has ? `(${c.ppm > 0 ? "+" : ""}${c.ppm.toFixed(2)} ppm)` : "";
+    $("#lv-ppm-v").textContent = has ? `(${c.ppm > 0 ? "+" : ""}${frNum(c.ppm, 2)} ppm)` : "";
     const when = has ? new Date(c.measured_at * 1000).toLocaleString(I18N.locale, { dateStyle: "short", timeStyle: "short" }) : "";
     $("#lv-ppm-hint").innerHTML = has
-      ? `Mesurée le ${when} sur ${c.n_cells} antennes relais (précises à 0,05 ppm). ${c.apply ? `À ${(this.p.freq / 1e6).toFixed(1)} MHz, l'oscillateur est décalé de ${(this.p.freq * c.ppm * 1e-9).toFixed(2).replace(".", I18N.dec)} kHz pour que la fréquence affichée soit exacte.` : "Correction désactivée : les fréquences affichées sont décalées d'autant."}`
+      ? `Mesurée le ${when} sur ${c.n_cells} antennes relais (précises à 0,05 ppm). ${c.apply ? `À ${frNum(this.p.freq / 1e6, 1)} MHz, l'oscillateur est décalé de ${(this.p.freq * c.ppm * 1e-9).toFixed(2).replace(".", I18N.dec)} kHz pour que la fréquence affichée soit exacte.` : "Correction désactivée : les fréquences affichées sont décalées d'autant."}`
       : "Pas encore mesurée : lance une recherche dans l'onglet 📶 Antennes relais (elle mesure l'erreur d'horloge sur les stations).";
   },
   async setCalib(on) { this.showCalib(await api("/api/calibration", { method: "POST", body: { apply: on } })); },
@@ -174,7 +176,6 @@ const Live = {
   },
   drawSpec(c, a) {
     const pl = this.spec;
-    pl.y0 = this.dbMin; pl.y1 = this.dbMax;
     this.drawTuneMarker(c, a, pl);
     const s = this.smooth;
     if (!s) return;
@@ -246,14 +247,14 @@ const Live = {
     }
     if (!this.running) return;
     const clip = m.clip ?? 0;
-    $("#m-clip").textContent = clip.toFixed(2) + " %";
+    $("#m-clip").textContent = frNum(clip, 2) + " %";
     $("#m-clip").className = "v " + (clip > 1 ? "badc" : clip > 0.05 ? "warnc" : "ok");
     $("#m-clip-bar").style.width = Math.min(100, clip * 20) + "%";
     $("#m-clip-bar").style.background = clip > 1 ? "var(--bad)" : clip > 0.05 ? "var(--warn)" : "var(--accent)";
-    $("#m-rate").textContent = (m.rate / 1e6).toFixed(2) + " Méch/s";
+    $("#m-rate").textContent = frNum((m.rate / 1e6), 2) + " Méch/s";
     $("#m-drops").textContent = m.drops;
-    $("#m-pow").textContent = m.power != null ? m.power.toFixed(1) + " dBFS" : "—";
-    $("#lv-pow").textContent = m.power != null ? m.power.toFixed(1) + " dBFS" : "—";
+    $("#m-pow").textContent = m.power != null ? frNum(m.power, 1) + " dBFS" : "—";
+    $("#lv-pow").textContent = m.power != null ? frNum(m.power, 1) + " dBFS" : "—";
     $("#m-pow-bar").style.width = m.power != null ? Math.max(0, Math.min(100, (m.power + 90) * 1.25)) + "%" : "0";
     let adv = "";
     if (clip > 1) adv = Radio.kind === "bladerf"
@@ -270,20 +271,20 @@ const Live = {
     $("#lv-autogain").disabled = !this.running || !!m.rec || !!(m.autogain && m.autogain.running);
     $("#lv-autogain").title = m.rec ? "Indisponible pendant un enregistrement (le fichier mélangerait deux réglages)" : "Pendant 10 s, déclenche ton signal (télécommande…) : le gain baisse s'il sature, puis remonte s'il reste faible";
     if (m.peak_dbfs != null) {
-      $("#m-peak").textContent = m.peak_dbfs.toFixed(1) + " dBFS";
+      $("#m-peak").textContent = frNum(m.peak_dbfs, 1) + " dBFS";
       $("#m-peak").className = "v " + (m.clip_recent > 0.2 ? "badc" : m.peak_dbfs > -3 ? "warnc" : "ok");
       $("#m-peak-bar").style.width = Math.max(0, Math.min(100, (m.peak_dbfs + 40) * 2.5)) + "%";
       $("#m-peak-bar").style.background = m.clip_recent > 0.2 ? "var(--bad)" : m.peak_dbfs > -3 ? "var(--warn)" : "var(--accent)";
     }
     const alarm = m.rec && m.clip_recent > 0.2;
     $("#lv-alarm").hidden = !alarm;
-    if (alarm) $("#lv-alarm").textContent = `⚠ Saturation pendant l'enregistrement (${m.clip_recent.toFixed(1)} % d'échantillons écrêtés). Arrête l'enregistrement, utilise « Gain auto » (ou baisse le ${Radio.kind === "bladerf" ? "gain" : "VGA"}), puis recommence.`;
+    if (alarm) $("#lv-alarm").textContent = `⚠ Saturation pendant l'enregistrement (${frNum(m.clip_recent, 1)} % d'échantillons écrêtés). Arrête l'enregistrement, utilise « Gain auto » (ou baisse le ${Radio.kind === "bladerf" ? "gain" : "VGA"}), puis recommence.`;
     $("#mk-list").textContent = m.rec && m.rec.markers && m.rec.markers.length
-      ? "Repères : " + m.rec.markers.map((x) => `${x.t.toFixed(1)} s ${x.label}`).join(" · ") : "";
+      ? "Repères : " + m.rec.markers.map((x) => `${frNum(x.t, 1)} s ${x.label}`).join(" · ") : "";
     if (m.rec) {
-      $("#m-rec").textContent = m.rec.seconds.toFixed(1) + " s" + (m.rec.target ? " / " + m.rec.target.toFixed(1) : "");
+      $("#m-rec").textContent = frNum(m.rec.seconds, 1) + " s" + (m.rec.target ? " / " + frNum(m.rec.target, 1) : "");
       $("#rec-btn").textContent = "■ Arrêter l'enregistrement";
-      $("#rec-info").textContent = `${m.rec.mb.toFixed(1)} Mo écrits` + (m.rec.drops ? ` — ⚠ ${m.rec.drops} blocs perdus` : "");
+      $("#rec-info").textContent = `${frNum(m.rec.mb, 1)} Mo écrits` + (m.rec.drops ? ` — ⚠ ${m.rec.drops} blocs perdus` : "");
       this.recording = true;
     } else {
       $("#m-rec").textContent = "—";
@@ -320,8 +321,8 @@ const Live = {
       $("#lv-ag-info").textContent = m.error ? "Réglage interrompu : " + m.error
         : (Radio.kind === "bladerf" ? `Réglage terminé : gain ${m.params.gain} dB`
           : `Réglage terminé : LNA ${m.params.lna} dB, VGA ${m.params.vga} dB${m.params.amp ? ", ampli" : ""}`) +
-          (m.peak_dbfs != null ? `, crête ${m.peak_dbfs} dBFS` : " (aucun signal fort vu)") + (steps ? ` — ${steps}` : "");
-      toast("🎚 " + $("#lv-ag-info").textContent);
+          (m.peak_dbfs != null ? `, crête ${frNum(m.peak_dbfs)} dBFS` : " (aucun signal fort vu)") + (steps ? ` — ${steps}` : "");
+      toast("🎚️ " + $("#lv-ag-info").textContent);
     } else {
       $("#lv-ag-info").textContent = `Réglage en cours (${m.remaining} s) : déclenche ton signal…` + (steps ? ` ${steps}` : "");
     }

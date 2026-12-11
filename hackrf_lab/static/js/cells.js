@@ -509,8 +509,12 @@ const Cells = {
     const pf = v.profile;
     if (pf) {
       const why = (pf.why || []).filter((w) => w.kind === pf.kind || pf.kind === "les_deux");
-      h += `<p class="cl-vg-profile"><b>Profil probable</b> <span class="tag lv-${worst}">${L(Cells.PROFILE[pf.kind])}</span> ${cellsEsc(L(pf.text))}
-        ${why.length ? `<br><span class="hint">D'après : ${[...new Set(why.map((w) => w.code))].map(cellsEsc).join(", ")}.</span>` : ""}
+      // d'où vient le profil : les cellules (ou la recherche entière) qui portent ces signes, détaillés ci-dessous
+      const codes = new Set(why.map((w) => w.code));
+      const src = v.cells.filter((c) => c.findings.some((x) => codes.has(x.code))).map((c) => `${frNum(c.f_mhz, 1)} MHz · PCI ${c.pci ?? "—"}`);
+      if (glob.some((g) => codes.has(g.code))) src.push(L("signe général de la recherche"));
+      h += `<p class="cl-vg-profile"><b>Profil probable :</b> <span class="tag lv-${worst}">${L(Cells.PROFILE[pf.kind])}</span> — ${cellsEsc(L(pf.text))}
+        ${src.length ? `<br><span class="hint"><span>d'après les signes de</span> ${src.map(cellsEsc).join(" ; ")}</span>` : ""}
         <br><span class="hint">Seuls quelques signes distinguent les deux usages (inscriptions à la chaîne et brouillage de la 4G pour le SMS blaster ; fausse cellule 4G/5G, appels par IMSI, réenregistrement fréquent pour l'IMSI catcher) : profil à prendre comme une piste.</span></p>`;
     }
     if (flagged.length) h += flagged.map((c) => `<div class="cl-vg-cell"><b>${frNum(c.f_mhz, 1)} MHz</b> ${cellsEsc(c.band)} · ${cellsEsc(c.operator)} · PCI ${c.pci ?? "—"} <span class="tag lv-${c.verdict}">${c.verdict}</span>
