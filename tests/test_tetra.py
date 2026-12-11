@@ -109,6 +109,29 @@ def test_mac_pdu_type_sans_ouvrir():
     assert tetra.mac_pdu_type(bc) == "broadcast/ACCESS-DEFINE"
 
 
+def test_messages_adresses_par_mode_de_chiffrement():
+    rng = np.random.default_rng(3)
+    blocs = [tetra.mac_resource_bits(2, 1, rng) for _ in range(3)] + [tetra.mac_resource_bits(0, 1, rng),
+                                                                      tetra.mac_resource_bits(0, 0, rng)]
+    x = tetra.synth_downlink(500e3, 1.2, mcc=1, mnc=7, colour=5, control=blocs,
+                             sysinfo=dict(main_carrier=1234, services=("voice", "air_encryption")))
+    b = tetra.scan(x, 500e3, 428e6)["carriers"][0]["broadcast"]
+    a = b["addressed"]
+    assert sum(a.values()) == b["pdu"]["addressed"] >= 15
+    # 3 chiffrés pour 1 en clair et 1 vide, émis à tour de rôle
+    assert abs(a["encrypted"] - 3 * a["clear"]) <= 3 and abs(a["null"] - a["clear"]) <= 1
+
+
+def test_mode_de_chiffrement_lu_avant_l_adresse():
+    # seuls les bits 4-5 (mode) et 13-15 (type d'adresse) comptent : changer l'adresse ou le contenu ne change rien
+    rng = np.random.default_rng(1)
+    for mode, kind in ((0, "clear"), (1, "encrypted"), (2, "encrypted"), (3, "encrypted")):
+        b = tetra.mac_resource_bits(mode, 1, rng)
+        c = b.copy(); c[16:] = 1 - c[16:]
+        assert tetra.addressed_kind(b) == tetra.addressed_kind(c) == kind
+    assert tetra.addressed_kind(tetra.mac_resource_bits(3, 0, rng)) == "null"
+
+
 def test_assistant_omet_la_localisation(store, make_capture):
     from hackrf_lab import analysis, assistant
     fs, fc = 500e3, 428e6
@@ -118,6 +141,6 @@ def test_assistant_omet_la_localisation(store, make_capture):
     r = analysis.analyze(store, m, None, None, 0.0, None, "tetra")
     out = assistant._compact_analysis(r)
     dif = out["relais"][0]["diffusion"]
-    assert dif["interface_chiffree"] is True and "voice" in dif["services"]
+    assert dif["chiffrement_propose"] is True and "voice" in dif["services"]
     assert "location_area" not in str(out) and "main_carrier" not in str(out)
     assert "777" not in str(out) and "1234" not in str(out)      # zone et porteuse non transmises

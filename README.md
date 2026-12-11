@@ -228,8 +228,8 @@ En mode **LTE / 4G**, une capture d'antenne relais est lue jusqu'au SIB1 (opéra
 En mode **TETRA**, les relais de radio professionnelle numérique (en général entre 380 et 470 MHz) sont lus dans ce qu'ils diffusent en clair à tous les terminaux :
 - **identité**, dans le bloc de synchronisation : indicatif de pays, numéro de réseau, code de couleur (qui distingue les relais voisins d'un même réseau) ;
 - **usage de chaque créneau** (contrôle, trafic, libre), dans l'AACH de chaque salve (code de Reed-Muller (30,14)), avec ses changements au cours de la capture : on voit si le relais est au repos, porte une communication ou ne fait que de la signalisation ;
-- **messages de diffusion SYSINFO** du canal de contrôle (comme les SIB en 4G) : **sécurité de l'interface radio** (en clair ou chiffrée), **services annoncés** (voix, données), zone de localisation et porteuse principale ;
-- **ce qui n'est jamais lu** : les communications, et les PDU adressées à un terminal (signalisation point à point, messages courts), seulement comptées par type, sans en ouvrir le contenu ni le destinataire.
+- **messages de diffusion SYSINFO** du canal de contrôle (comme les SIB en 4G) : **chiffrement de l'interface radio proposé ou non**, **services annoncés** (voix, données), zone de localisation et porteuse principale ;
+- **ce qui n'est jamais lu** : les communications, et les PDU adressées à un terminal (signalisation point à point, messages courts), seulement comptées par type et selon leur mode de chiffrement (deux bits de l'en-tête, situés avant l'adresse), sans en ouvrir le contenu ni le destinataire ; la part chiffrée s'affiche ainsi, les messages de diffusion restant toujours en clair.
 
 Le décodeur démodule la π/4-DQPSK à 18 000 symboles/s, puis désembrouille, désentrelace et passe le code convolutif (Viterbi) avant de vérifier le CRC. L'assistant reçoit le pays, l'usage des créneaux, les services et la sécurité, mais ni le numéro de réseau, ni le code de couleur, ni la zone de localisation : pour un réseau local (ville, transports), ils situeraient le lieu de réception.
 

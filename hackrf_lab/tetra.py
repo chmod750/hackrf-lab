@@ -411,6 +411,37 @@ def decode_schd(sym, init):
     return t1[:124], crc_ok(t1[:140])
 
 
+# MAC-RESOURCE (PDU adressée, § 21.4.3.1) : type (2), remplissage (1), position d'allocation (1),
+# MODE DE CHIFFREMENT (2), accès aléatoire (1), longueur (6), TYPE D'ADRESSE (3), puis l'adresse.
+# On ne lit que ces deux champs d'en-tête, situés AVANT l'adresse : ni l'adresse ni le contenu ne sont lus.
+ENC_MODE = {0: "clear"}                          # 1 à 3 : chiffré (classe de clé selon le réseau)
+
+
+def addressed_kind(bits):
+    """PDU adressée → « null » (remplissage, sans destinataire), « clear » ou « encrypted », sans l'ouvrir."""
+    if bits[13] == 0 and bits[14] == 0 and bits[15] == 0:
+        return "null"
+    return ENC_MODE.get(bits[4] * 2 + bits[5], "encrypted")
+
+
+def mac_resource_bits(enc_mode=0, address_type=1, rng=None):
+    """268 bits d'un MAC-RESOURCE synthétique (pour les tests) : mode de chiffrement et type d'adresse
+    choisis, adresse et contenu aléatoires."""
+    rng = rng or np.random.default_rng(0)
+    b = rng.integers(0, 2, 268).astype(np.uint8)
+    b[0:2] = 0
+    b[4:6] = [(enc_mode >> 1) & 1, enc_mode & 1]
+    b[13:16] = [(address_type >> (2 - i)) & 1 for i in range(3)]
+    return b
+
+
+def schf_encode(bits268, init):
+    """268 bits MAC → 432 bits type-4 d'un bloc SCH/F (BKN1 = 216 premiers, BKN2 = 216 suivants)."""
+    c = crc16(bits268) ^ 0xFFFF
+    t2 = np.concatenate([bits268, [(c >> (15 - i)) & 1 for i in range(16)], np.zeros(4, np.uint8)]).astype(np.uint8)
+    return scramble(interleave(puncture_23(conv_encode(t2)), 432, 103), init)
+
+
 def mac_pdu_type(bits):
     """Type d'une PDU du canal de contrôle, sans l'ouvrir : « broadcast/SYSINFO », « addressed »…"""
     mt = MAC_TYPE[bits[0] * 2 + bits[1]]
@@ -442,7 +473,7 @@ def control_scan(dphi, hits, sync, init, max_sysinfo=16, max_slots=100):
     """Canal de contrôle (créneau 1) : SYSINFO diffusés (champs, par vote majoritaire) et décompte des
     PDU par type. Les PDU adressées ne sont jamais ouvertes. → dict(sysinfo, services, pdu, n_blocks)."""
     e = np.exp(1j * dphi)
-    votes, pdu, nsi, nblk = {}, {}, 0, 0
+    votes, pdu, adr, nsi, nblk = {}, {}, {}, 0, 0
     # SYSINFO : BNCH = BKN2 de chaque salve de synchronisation (trame 18, créneau 1)
     for h in hits:
         if nsi >= max_sysinfo or h + 142 > len(dphi):
@@ -474,10 +505,13 @@ def control_scan(dphi, hits, sync, init, max_sysinfo=16, max_slots=100):
                     nblk += 1
                     t = mac_pdu_type(bits)
                     pdu[t] = pdu.get(t, 0) + 1
+                    if t == "addressed":     # mode de chiffrement et type d'adresse seulement
+                        a = addressed_kind(bits)
+                        adr[a] = adr.get(a, 0) + 1
         k += 1
         pos += 255
     best_si = max(votes.values(), key=lambda v: v[0])[1] if votes else None
-    return dict(sysinfo=best_si, n_sysinfo=nsi, pdu=dict(sorted(pdu.items())), n_blocks=nblk)
+    return dict(sysinfo=best_si, n_sysinfo=nsi, pdu=dict(sorted(pdu.items())), addressed=adr, n_blocks=nblk)
 
 
 # ---------------------------------------------------------------- recherche et lecture
@@ -579,16 +613,17 @@ def modulate(bits, fs, f_off=0.0, phase0=0.0):
     return y * np.exp(2j * np.pi * f_off / fs * np.arange(len(y))).astype(np.complex64)
 
 
-def synth_downlink(fs, seconds, f_off=0.0, mcc=1, mnc=1, colour=1, seed=0, usage=None, sysinfo=None):
+def synth_downlink(fs, seconds, f_off=0.0, mcc=1, mnc=1, colour=1, seed=0, usage=None, sysinfo=None, control=None):
     """Porteuse principale synthétique : salves normales (créneaux 1 à 3) et de synchronisation (créneau 4),
     AACH codé selon usage = {créneau : "control" | "traffic" | "free" | "assigned"} (par défaut : 1 contrôle,
-    les autres libres), SYSINFO optionnel diffusé dans le BNCH, compteurs cohérents."""
+    les autres libres), SYSINFO optionnel diffusé dans le BNCH, compteurs cohérents. control = liste de blocs
+    MAC de 268 bits émis à tour de rôle en SCH/F sur le créneau 1 (hors trame 18)."""
     rng = np.random.default_rng(seed)
     usage = usage or {1: "control"}
     init = scramble_init(mcc, mnc, colour)
     bkn2 = schd_encode(sysinfo_bits(**sysinfo), init) if sysinfo else None
     n_slots = int(seconds * SYM / 255) + 1
-    bits, fn, mn = [], 1, 1
+    bits, fn, mn, ci = [], 1, 1, 0
     for k in range(n_slots):
         tn = k % 4
         bb = scramble(rm_encode(aach_info(usage.get(tn + 1, "free"))), init)
@@ -598,6 +633,12 @@ def synth_downlink(fs, seconds, f_off=0.0, mcc=1, mnc=1, colour=1, seed=0, usage
             bits.append(sync_burst_bits(s, rng, bb, bkn2))
             fn = fn % 18 + 1
             mn = mn % 60 + 1 if fn == 1 else mn
+        elif tn == 0 and control and fn != 18:
+            blk = schf_encode(control[ci % len(control)], init)
+            ci += 1
+            nb = normal_burst_bits(bb, rng)
+            nb[14:230], nb[282:498] = blk[:216], blk[216:]
+            bits.append(nb)
         else:
             bits.append(normal_burst_bits(bb, rng))
     return modulate(np.concatenate(bits), fs, f_off)

@@ -185,7 +185,8 @@ def _compact_analysis(r):
             if not si:
                 return None
             return dict(services=[k for k, v in si["services"].items() if v],
-                        interface_chiffree=bool(si["services"]["air_encryption"]),
+                        chiffrement_propose=bool(si["services"]["air_encryption"]),
+                        adressees_par_chiffrement=b.get("addressed"),
                         pdu_canal_controle=b.get("pdu"), blocs_lus=b.get("n_blocks"), sysinfo_lus=b.get("n_sysinfo"))
         relais = [dict(freq_mhz=round(c["f_hz"] / 1e6, 2), pays_mcc=sorted({i["mcc"] for i in c["identities"]}),
                        sync_lus=c["n_sync"], sync_rejetes=c["n_bad"], creneaux=c["timeslots"], qualite=c["quality"],

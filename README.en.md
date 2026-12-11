@@ -228,8 +228,8 @@ In **LTE / 4G** mode, a cell-tower capture is read up to SIB1 (operator, area, i
 In **TETRA** mode, digital professional radio base stations (usually between 380 and 470 MHz) are read from what they broadcast in the clear to all terminals:
 - **identity**, in the synchronisation block: country code, network code, colour code (which tells neighbouring base stations of the same network apart);
 - **use of each timeslot** (control, traffic, idle), from the AACH of every burst (Reed-Muller (30,14) code), with its changes during the capture: you see whether the base station is idle, carries a communication or only signalling;
-- the control channel's **SYSINFO broadcast messages** (like the SIBs in 4G): **air interface security** (clear or encrypted), **advertised services** (voice, data), location area and main carrier;
-- **what is never read**: communications, and PDUs addressed to a terminal (point-to-point signalling, short messages), which are only counted by type, without opening their content or recipient.
+- the control channel's **SYSINFO broadcast messages** (like the SIBs in 4G): **whether air-interface encryption is offered**, **advertised services** (voice, data), location area and main carrier;
+- **what is never read**: communications, and PDUs addressed to a terminal (point-to-point signalling, short messages), which are only counted by type and by encryption mode (two header bits located before the address), without opening their content or recipient; this shows the encrypted share, broadcast messages always being in clear.
 
 The decoder demodulates the π/4-DQPSK at 18,000 symbols/s, then descrambles, deinterleaves and runs the convolutional code (Viterbi) before checking the CRC. The assistant receives the country, timeslot use, services and security, but not the network code, colour code or location area: for a local network (city, public transport), they would reveal where the reception takes place.
 

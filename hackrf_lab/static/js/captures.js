@@ -627,11 +627,13 @@ const Caps = {
       const MAIN = ["voice", "circuit_data", "packet_data"];
       t += `<h3 style="margin-top:14px">Messages de diffusion (SYSINFO)</h3>
         <p class="hint" style="font-size:13px">💡 Chaque relais diffuse vers <b>tous les terminaux</b> la description de sa cellule, comme les SIB en 4G :
-        paramètres radio, services offerts et <b>sécurité de l'interface</b>. Les messages <b>adressés</b> à un terminal (signalisation
-        point à point, messages courts) sont seulement comptés : leur contenu et leur destinataire sont une correspondance privée, jamais ouverte.</p>
-        <table><thead><tr><th>Fréquence</th><th>Réseau (MCC-MNC)</th><th title="Chiffrement de l'interface radio annoncé par le relais">Interface radio</th>
+        paramètres radio, services offerts et <b>chiffrement proposé</b>. Ces messages de diffusion restent <b>toujours en clair</b>, même sur un réseau chiffré :
+        le chiffrement se décide message par message et ne couvre que les messages adressés et les communications. Les messages <b>adressés</b> à un terminal
+        (signalisation point à point, messages courts) sont seulement comptés, selon leur mode de chiffrement lu dans l'en-tête, avant l'adresse : leur contenu
+        et leur destinataire sont une correspondance privée, jamais ouverte.</p>
+        <table><thead><tr><th>Fréquence</th><th>Réseau (MCC-MNC)</th><th title="Le relais annonce s'il propose le chiffrement de l'interface radio. Ce n'est pas la part chiffrée : voir la colonne des messages">Chiffrement radio</th>
         <th title="Services annoncés par le relais">Services</th>
-        <th title="Messages lus sur le créneau de contrôle : diffusés à tous (SYSINFO…) et adressés à un terminal (comptés, jamais ouverts)">Messages du canal de contrôle</th>
+        <th title="Messages lus sur le créneau de contrôle : diffusés à tous (SYSINFO…, toujours en clair) et adressés à un terminal (comptés selon le mode de chiffrement de leur en-tête, jamais ouverts)">Messages du canal de contrôle</th>
         <th title="Regroupement de cellules du réseau. Ne pas publier : situe le lieu">Zone de localisation</th>
         <th title="Porteuse qui porte le canal de contrôle de la cellule (numéro de canal au survol)">Porteuse principale</th></tr></thead><tbody>`;
       for (const c of br) {
@@ -645,10 +647,16 @@ const Caps = {
           : same ? `cette porteuse` : `${fmtHz(si.main_carrier_hz, 4)} <span class="hint">(autre porteuse)</span>`;
         let diff = 0, adr = 0;
         for (const [k, n] of Object.entries(b.pdu || {})) k.startsWith("broadcast") ? (diff += n) : (adr += n);
+        // part chiffrée des messages adressés : mode de chiffrement de l'en-tête MAC ; les blocs vides (sans destinataire) à part
+        const a = b.addressed || {}, real = (a.encrypted || 0) + (a.clear || 0);
+        const enc = !real ? (a.null ? `<div class="hint" style="font-size:12px">${a.null} vide(s) (remplissage)</div>` : "")
+          : `<div style="font-size:12px"><span>🔒 ${a.encrypted || 0} chiffré(s) · 🔓 ${a.clear || 0} en clair</span>`
+            + ` <span class="hint">(${frNum(100 * (a.encrypted || 0) / real, 0)} % chiffrés)</span>`
+            + `${a.null ? ` <span class="hint">· ${a.null} vide(s) (remplissage)</span>` : ""}</div>`;
         t += `<tr title="${b.n_sysinfo} SYSINFO lus ; champs retenus par vote majoritaire (constants pour une cellule)">
           <td style="white-space:nowrap">${fmtHz(c.f_hz, 4)}</td><td>${net(c)}</td>
-          <td style="white-space:nowrap">${sv.air_encryption ? "🔒 chiffrée" : "🔓 en clair"}</td><td>${main || "—"}${more}</td>
-          <td>diffusés : ${diff} · adressés : ${adr} <span class="hint">(non ouverts)</span></td>
+          <td style="white-space:nowrap">${sv.air_encryption ? "🔒 proposé" : "🔓 non proposé"}</td><td>${main || "—"}${more}</td>
+          <td>diffusés : ${diff} <span class="hint">(en clair)</span> · adressés : ${adr} <span class="hint">(non ouverts)</span>${enc}</td>
           <td>${si.location_area}</td><td title="canal ${si.main_carrier}${si.main_carrier_hz ? ` = ${fmtHz(si.main_carrier_hz, 4)}` : ""}" style="white-space:nowrap">${mainc}</td></tr>`;
       }
       t += `</tbody></table>`;
