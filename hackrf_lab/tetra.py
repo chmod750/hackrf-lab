@@ -349,10 +349,32 @@ def decode_sb1(sb1):
     return t2[:60], crc_ok(t2[:76])
 
 
-def sync_burst_bits(sync60, rng, bb=None):
+def schd_encode(bits124, init):
+    """124 bits MAC → 216 bits type-4 d'un demi-bloc SCH/HD (pour l'émetteur synthétique)."""
+    c = crc16(bits124) ^ 0xFFFF
+    t2 = np.concatenate([bits124, [(c >> (15 - i)) & 1 for i in range(16)], np.zeros(4, np.uint8)]).astype(np.uint8)
+    return scramble(interleave(puncture_23(conv_encode(t2)), 216, 101), init)
+
+
+def sysinfo_bits(main_carrier=0, freq_band=4, location_area=0, subscriber_class=0, services=()):
+    """124 bits d'un SYSINFO : en-tête de diffusion, paramètres de cellule, TM-SDU en fin (pour les tests)."""
+    b = np.zeros(124, np.uint8)
+    put = lambda a, n, v: b.__setitem__(slice(a, a + n), [(int(v) >> (n - 1 - i)) & 1 for i in range(n)])
+    put(0, 2, 2)                                 # type MAC = diffusion
+    put(2, 2, 0)                                 # type diffusion = SYSINFO
+    put(4, 12, main_carrier)
+    put(16, 4, freq_band)
+    put(82, 14, location_area)
+    put(96, 16, subscriber_class)
+    put(112, 12, sum(1 << (11 - i) for i, n in enumerate(SERVICES) if n in services))
+    return b
+
+
+def sync_burst_bits(sync60, rng, bb=None, bkn2=None):
     """Salve de synchronisation continue descendante (510 bits) : q, ha, f, SB1, y, BB, BKN2, hb, q."""
     r = lambda n: rng.integers(0, 2, n).astype(np.uint8)
-    return np.concatenate([r(12), r(2), F_BITS, encode_sb1(sync60), Y, r(30) if bb is None else bb, r(216), r(2), r(10)])
+    return np.concatenate([r(12), r(2), F_BITS, encode_sb1(sync60), Y, r(30) if bb is None else bb,
+                           r(216) if bkn2 is None else bkn2, r(2), r(10)])
 
 
 def normal_burst_bits(bb, rng):
@@ -361,15 +383,101 @@ def normal_burst_bits(bb, rng):
     return np.concatenate([r(12), r(2), r(216), bb[:14], NTS, bb[14:], r(216), r(2), r(10)])
 
 
+# ---------------------------------------------------------------- canal de contrôle (SCH/F, SCH/HD)
+# Les salves du créneau de contrôle portent des PDU MAC. On ne détaille QUE les messages de DIFFUSION
+# (SYSINFO, émis vers tous les terminaux) ; les PDU adressées sont seulement comptées par type, jamais
+# ouvertes : leur contenu et leur destinataire sont de la correspondance privée (art. 226-15 CP).
+MAC_TYPE = {0: "addressed", 1: "frag", 2: "broadcast", 3: "u_signal"}
+BROADCAST_TYPE = {0: "SYSINFO", 1: "ACCESS-DEFINE", 2: "reserved", 3: "D-NWRK-BROADCAST"}
+# D-MLE-SYSINFO, « BS service details » (12 bits, § 18.5.2), de gauche à droite
+SERVICES = ["registration", "deregistration", "priority_cell", "minimum_mode", "migration", "wide_services",
+            "voice", "circuit_data", "reserved", "packet_data", "air_encryption", "advanced_link"]
+
+
+def decode_schf(sym_a, sym_b, init):
+    """BKN1 + BKN2 (2 × 108 symboles) → (268 bits MAC, CRC correct) : SCH/F pleine capacité."""
+    t3 = scramble(np.concatenate([bits_from(sym_a), bits_from(sym_b)]), init)
+    t2 = deinterleave(t3, 432, 103)
+    t1 = viterbi(depuncture_23(1 - 2 * t2.astype(np.float32), 288), 288)
+    return t1[:268], crc_ok(t1[:284])
+
+
+def decode_schd(sym, init):
+    """1 bloc (108 symboles) → (124 bits MAC, CRC correct) : SCH/HD demi-créneau (porte le BNCH)."""
+    t3 = scramble(bits_from(sym), init)
+    t2 = deinterleave(t3, 216, 101)
+    t1 = viterbi(depuncture_23(1 - 2 * t2.astype(np.float32), 144), 144)
+    return t1[:124], crc_ok(t1[:140])
+
+
+def mac_pdu_type(bits):
+    """Type d'une PDU du canal de contrôle, sans l'ouvrir : « broadcast/SYSINFO », « addressed »…"""
+    mt = MAC_TYPE[bits[0] * 2 + bits[1]]
+    return f"broadcast/{BROADCAST_TYPE[bits[2] * 2 + bits[3]]}" if mt == "broadcast" else mt
+
+
+def sysinfo_fields(bits):
+    """Champs d'un SYSINFO (124 bits). Paramètres de cellule en tête ; le TM-SDU D-MLE-SYSINFO
+    (zone, classe d'abonné, services) occupe les 42 derniers bits — lu depuis la fin, car un champ
+    optionnel de longueur variable sépare les deux. Tout est diffusé vers tous les terminaux."""
+    f = lambda a, n: int("".join(map(str, bits[a:a + n])), 2)
+    sv = f(112, 12)
+    return dict(main_carrier=f(4, 12), freq_band=f(16, 4), location_area=f(82, 14), subscriber_class=f(96, 16),
+                services={n: (sv >> (11 - i)) & 1 for i, n in enumerate(SERVICES)})
+
+
+def control_scan(dphi, hits, sync, init, max_sysinfo=16, max_slots=100):
+    """Canal de contrôle (créneau 1) : SYSINFO diffusés (champs, par vote majoritaire) et décompte des
+    PDU par type. Les PDU adressées ne sont jamais ouvertes. → dict(sysinfo, services, pdu, n_blocks)."""
+    e = np.exp(1j * dphi)
+    votes, pdu, nsi, nblk = {}, {}, 0, 0
+    # SYSINFO : BNCH = BKN2 de chaque salve de synchronisation (trame 18, créneau 1)
+    for h in hits:
+        if nsi >= max_sysinfo or h + 142 > len(dphi):
+            break
+        hb, ok = decode_schd(dphi[h + 34:h + 142], init)
+        if ok and mac_pdu_type(hb).startswith("broadcast"):
+            pdu[mac_pdu_type(hb)] = pdu.get(mac_pdu_type(hb), 0) + 1
+            if hb[2] == 0 and hb[3] == 0:
+                nsi += 1
+                fld = sysinfo_fields(hb)
+                key = (fld["main_carrier"], fld["freq_band"], fld["location_area"], fld["subscriber_class"],
+                       tuple(fld["services"].items()))
+                votes[key] = (votes.get(key, (0, None))[0] + 1, fld)
+    # décompte des PDU du créneau de contrôle (hors trame 18), par type seulement
+    h0 = hits[0]
+    slot0 = h0 - 107
+    k = -(slot0 // 255)
+    pos = slot0 + k * 255
+    npos = _N_PH[1][0] if _N_PH else np.exp(1j * phases_from(NTS))
+    while pos + 249 < len(dphi) and nblk < max_slots:
+        tn = (sync["timeslot"] + k) % 4 + 1
+        fr = (sync["frame"] - 1 + (sync["timeslot"] + k) // 4) % 18 + 1
+        if tn == 1 and fr != 18 and pos + 7 >= 0:
+            best = max((abs(np.vdot(npos, e[pos + 122 + d: pos + 133 + d])) / 11, d) for d in (-2, -1, 0, 1, 2))
+            if best[0] > 0.7:
+                p = pos + best[1]
+                bits, ok = decode_schf(dphi[p + 7:p + 115], dphi[p + 141:p + 249], init)
+                if ok:
+                    nblk += 1
+                    t = mac_pdu_type(bits)
+                    pdu[t] = pdu.get(t, 0) + 1
+        k += 1
+        pos += 255
+    best_si = max(votes.values(), key=lambda v: v[0])[1] if votes else None
+    return dict(sysinfo=best_si, n_sysinfo=nsi, pdu=dict(sorted(pdu.items())), n_blocks=nblk)
+
+
 # ---------------------------------------------------------------- recherche et lecture
 _Y_PH = np.exp(1j * phases_from(Y))
 
 
-def read_carrier(x, fs, fc, f, max_sync=60):
-    """Messages SYNC d'une porteuse. → dict(f_hz, quality, cfo_hz, n_sync, n_bad, identities, timeslots, last)."""
+def read_carrier(x, fs, fc, f, max_sync=60, control=False):
+    """Messages SYNC d'une porteuse (identité, usage des créneaux). Avec control=True, lit aussi les
+    SYSINFO diffusés et compte les PDU du canal de contrôle. → dict(f_hz, quality, …, usage, broadcast)."""
     dphi, q, cfo = demod(channel(x, fs, fc, f))
     c = np.abs(np.correlate(np.exp(1j * dphi), _Y_PH, mode="valid")) / len(_Y_PH)
-    ids, slots, ok, bad, last, first = {}, {}, 0, 0, None, None
+    ids, slots, ok, bad, last, first, hits = {}, {}, 0, 0, None, None, []
     for h in np.flatnonzero(c > 0.75):
         if h < 60 or c[h - 1] >= c[h] or (h + 1 < len(c) and c[h + 1] > c[h]):
             continue
@@ -380,22 +488,26 @@ def read_carrier(x, fs, fc, f, max_sync=60):
         ok += 1
         s = sync_fields(b)
         if first is None:
-            first = (h, s)
+            first = (int(h), s)
+        hits.append(int(h))
         k = (s["mcc"], s["mnc"], s["colour_code"])
         ids.setdefault(k, dict(mcc=s["mcc"], mnc=s["mnc"], colour_code=s["colour_code"], system_code=s["system_code"],
                                sharing=SHARING.get(s["sharing_mode"]), cell_load=LOAD.get(s["cell_load"]),
                                late_entry=bool(s["late_entry"]), count=0))["count"] += 1
         slots[s["timeslot"] + 1] = slots.get(s["timeslot"] + 1, 0) + 1
         last = dict(t_s=round(h / SYM, 3), frame=s["frame"], multiframe=s["multiframe"], timeslot=s["timeslot"] + 1)
-        if ok >= max_sync:
+        if ok >= max_sync and not control:
             break
-    usage = None
+    usage = broadcast = None
     if first:
         h, s = first
-        usage = slot_usage(dphi, h, s, scramble_init(s["mcc"], s["mnc"], s["colour_code"]))
+        init = scramble_init(s["mcc"], s["mnc"], s["colour_code"])
+        usage = slot_usage(dphi, h, s, init)
+        if control:
+            broadcast = control_scan(dphi, hits, s, init)
     return dict(f_hz=round(f), quality=round(q, 2), cfo_hz=round(cfo), n_sync=ok, n_bad=bad, capped=ok >= max_sync,
                 identities=sorted(ids.values(), key=lambda d: -d["count"]), timeslots=dict(sorted(slots.items())), last=last,
-                usage=usage)
+                usage=usage, broadcast=broadcast)
 
 
 def find_carriers(x, fs, fc, f_lo=None, f_hi=None, min_db=6.0, max_n=16):
@@ -424,7 +536,7 @@ def find_carriers(x, fs, fc, f_lo=None, f_hi=None, min_db=6.0, max_n=16):
     return out
 
 
-def scan(x, fs, fc, f_lo=None, f_hi=None):
+def scan(x, fs, fc, f_lo=None, f_hi=None, control=True):
     """Toutes les porteuses de la bande (ou de [f_lo, f_hi]) → dict(candidates, carriers : celles qui ont un SYNC lu)."""
     if fs < 50e3:
         raise ValueError("TETRA : il faut une capture échantillonnée à 50 kHz ou plus (canaux de 25 kHz).")
@@ -434,7 +546,7 @@ def scan(x, fs, fc, f_lo=None, f_hi=None):
         cand = find_carriers(x, fs, fc, f_lo, f_hi)
     carriers = []
     for f, lvl in cand:
-        r = read_carrier(x, fs, fc, f)
+        r = read_carrier(x, fs, fc, f, control=control)
         r["level_db"] = lvl
         if r["n_sync"]:
             carriers.append(r)
@@ -454,13 +566,14 @@ def modulate(bits, fs, f_off=0.0, phase0=0.0):
     return y * np.exp(2j * np.pi * f_off / fs * np.arange(len(y))).astype(np.complex64)
 
 
-def synth_downlink(fs, seconds, f_off=0.0, mcc=1, mnc=1, colour=1, seed=0, usage=None):
+def synth_downlink(fs, seconds, f_off=0.0, mcc=1, mnc=1, colour=1, seed=0, usage=None, sysinfo=None):
     """Porteuse principale synthétique : salves normales (créneaux 1 à 3) et de synchronisation (créneau 4),
     AACH codé selon usage = {créneau : "control" | "traffic" | "free" | "assigned"} (par défaut : 1 contrôle,
-    les autres libres), compteurs de créneau / trame / multitrame cohérents."""
+    les autres libres), SYSINFO optionnel diffusé dans le BNCH, compteurs cohérents."""
     rng = np.random.default_rng(seed)
     usage = usage or {1: "control"}
     init = scramble_init(mcc, mnc, colour)
+    bkn2 = schd_encode(sysinfo_bits(**sysinfo), init) if sysinfo else None
     n_slots = int(seconds * SYM / 255) + 1
     bits, fn, mn = [], 1, 1
     for k in range(n_slots):
@@ -469,7 +582,7 @@ def synth_downlink(fs, seconds, f_off=0.0, mcc=1, mnc=1, colour=1, seed=0, usage
         if tn == 3:
             s = sync_bits(system_code=1, colour_code=colour, timeslot=tn, frame=fn, multiframe=mn, mcc=mcc, mnc=mnc,
                           late_entry=1)
-            bits.append(sync_burst_bits(s, rng, bb))
+            bits.append(sync_burst_bits(s, rng, bb, bkn2))
             fn = fn % 18 + 1
             mn = mn % 60 + 1 if fn == 1 else mn
         else:

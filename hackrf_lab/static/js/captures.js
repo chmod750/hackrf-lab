@@ -615,8 +615,44 @@ const Caps = {
       t += `<tr><td>${fmtHz(c.f_hz, 4)}</td><td>${ids}</td><td>${cc}</td><td>${c.n_sync}${c.capped ? ` <span class="hint" title="Le décodeur s'arrête après ${c.n_sync} messages par porteuse pour aller vite : le relais en a émis davantage">(limite atteinte)</span>` : ""}${c.n_bad ? ` <span class="hint">(${c.n_bad})</span>` : ""}</td>
         <td>${slots}${chg}</td><td>${frNum(c.quality, 2)}</td><td>${c.cfo_hz > 0 ? "+" : ""}${c.cfo_hz} Hz</td><td>${sh}</td></tr>`;
     }
-    $("#an-packets").innerHTML = t + `</tbody></table><p class="hint" style="font-size:12px">⚠️ Le numéro de réseau d'un réseau local
+    t += `</tbody></table><p class="hint" style="font-size:12px">⚠️ Le numéro de réseau d'un réseau local
       (ville, transports) situe le lieu de réception : ne le publie pas. L'assistant ne le reçoit pas.</p>`;
+    // Messages de diffusion (SYSINFO) : paramètres de cellule et services, lus sur le canal de contrôle
+    const br = cs.filter((c) => c.broadcast && c.broadcast.sysinfo);
+    if (br.length) {
+      const SVC = { voice: "voix", circuit_data: "données circuit", packet_data: "données paquet",
+        registration: "enregistrement obligatoire", wide_services: "services étendus", migration: "migration",
+        priority_cell: "cellule prioritaire", minimum_mode: "mode minimal", advanced_link: "lien avancé",
+        deregistration: "désenregistrement", reserved: "réservé", air_encryption: "chiffrement radio" };
+      const KEY = ["voice", "circuit_data", "packet_data", "registration", "wide_services", "migration"];
+      t += `<h3 style="margin-top:14px">Messages de diffusion (SYSINFO)</h3>
+        <p class="hint" style="font-size:13px">💡 Chaque relais diffuse vers <b>tous les terminaux</b> la description de sa cellule, comme les SIB en 4G :
+        paramètres radio, services offerts et <b>sécurité de l'interface</b>. On lit ces messages publics champ par champ. Les PDU
+        <b>adressées</b> à un terminal (signalisation point à point, messages courts) sont seulement comptées : leur contenu et leur
+        destinataire sont une correspondance privée, jamais ouverte.</p>`;
+      for (const c of br) {
+        const b = c.broadcast, si = b.sysinfo, enc = si.services.air_encryption;
+        const net = c.identities[0] ? `${c.identities[0].mcc}-${c.identities[0].mnc}` : "";
+        const svc = KEY.filter((k) => si.services[k]).map((k) => `<span class="tag">${SVC[k]}</span>`).join(" ");
+        const pdu = Object.entries(b.pdu || {}).map(([k, n]) => {
+          const lbl = k === "broadcast/SYSINFO" ? "diffusion SYSINFO" : k === "broadcast/ACCESS-DEFINE" ? "diffusion ACCESS-DEFINE"
+            : k === "addressed" ? "adressées (non ouvertes)" : k === "frag" ? "fragments (non ouverts)" : k;
+          return `<span class="tag">${lbl} : ${n}</span>`;
+        }).join(" ");
+        const rows = [["Porteuse principale", si.main_carrier, "numéro de canal de la porteuse de contrôle"],
+          ["Bande", si.freq_band, "bande TETRA (4 = 410–430 MHz)"],
+          ["Zone de localisation", si.location_area, "regroupement de cellules (ne pas publier : situe le lieu)"],
+          ["Classe d'abonné", "0x" + si.subscriber_class.toString(16).toUpperCase(), "classes de terminaux admises (bitmap)"]]
+          .map(([k, v, e]) => `<tr><td>${k}</td><td><b>${v}</b></td><td class="hint">${e}</td></tr>`).join("");
+        t += `<div class="dx-block" style="margin-top:8px"><div class="dx-head"><b>${fmtHz(c.f_hz, 4)}</b> · réseau ${net}
+          · <span class="pill">${enc ? "🔒 interface radio chiffrée" : "🔓 interface radio en clair"}</span></div>
+          <div style="margin:4px 0">Services annoncés : ${svc || "—"}</div>
+          <div style="margin:4px 0">PDU du canal de contrôle (sur ${b.n_blocks} bloc(s) lu(s)) : ${pdu || "—"}</div>
+          <table class="dx-table"><thead><tr><th>Champ</th><th>Valeur</th><th>Explication</th></tr></thead><tbody>${rows}</tbody></table>
+          <div class="hint" style="font-size:12px">SYSINFO lus : ${b.n_sysinfo}. Les champs sont retenus par vote majoritaire (ils sont constants pour une cellule).</div></div>`;
+      }
+    }
+    $("#an-packets").innerHTML = t;
   },
   renderAdsb() {
     const esc = (v) => String(v ?? "").replace(/[<>&]/g, "");

@@ -82,3 +82,39 @@ def test_usage_des_creneaux_et_changement():
     assert set(u["slots"][2]) == {"traffic", "free"} and u["n_bad"] == 0
     assert [(x["slot"], x["before"], x["after"]) for x in u["changes"]] == [(2, "traffic", "free")]
     assert abs(u["changes"][0]["t_s"] - 2 * 72 * 255 / tetra.SYM) < 0.1
+
+
+def test_sysinfo_diffusion():
+    fs = 500e3
+    svc = ("voice", "packet_data", "air_encryption", "registration")
+    x = tetra.synth_downlink(fs, 1.2, mcc=1, mnc=7, colour=5,
+                             sysinfo=dict(main_carrier=1234, freq_band=4, location_area=77,
+                                          subscriber_class=0xABCD, services=svc))
+    c = tetra.scan(fs=fs, fc=428e6, x=x)["carriers"][0]
+    b = c["broadcast"]
+    assert b["n_sysinfo"] >= 5 and b["pdu"].get("broadcast/SYSINFO")
+    si = b["sysinfo"]
+    assert (si["main_carrier"], si["freq_band"], si["location_area"], si["subscriber_class"]) == (1234, 4, 77, 0xABCD)
+    assert si["services"]["air_encryption"] and si["services"]["voice"] and si["services"]["packet_data"]
+    assert not si["services"]["circuit_data"]
+
+
+def test_mac_pdu_type_sans_ouvrir():
+    adr = np.zeros(268, np.uint8)                 # 00… → MAC-RESOURCE (adressé)
+    assert tetra.mac_pdu_type(adr) == "addressed"
+    bc = np.array([1, 0, 0, 1] + [0] * 264, np.uint8)   # 10 01 → diffusion ACCESS-DEFINE
+    assert tetra.mac_pdu_type(bc) == "broadcast/ACCESS-DEFINE"
+
+
+def test_assistant_omet_la_localisation(store, make_capture):
+    from hackrf_lab import analysis, assistant
+    fs, fc = 500e3, 428e6
+    x = tetra.synth_downlink(fs, 1.5, mcc=1, mnc=7, colour=5,
+                             sysinfo=dict(main_carrier=1234, location_area=777, services=("voice", "air_encryption")))
+    m = make_capture(x, fc, fs)
+    r = analysis.analyze(store, m, None, None, 0.0, None, "tetra")
+    out = assistant._compact_analysis(r)
+    dif = out["relais"][0]["diffusion"]
+    assert dif["interface_chiffree"] is True and "voice" in dif["services"]
+    assert "location_area" not in str(out) and "main_carrier" not in str(out)
+    assert "777" not in str(out) and "1234" not in str(out)      # zone et porteuse non transmises
