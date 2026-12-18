@@ -33,3 +33,21 @@ def test_host_lte_operator_and_vigie():
     cells.nr_low_operators(r)
     codes = [(f["level"], f["code"]) for f in vigie.nr_low_findings(r)]
     assert ("info", "nr_seule") in codes and ("faible", "nr_horloge") in codes
+
+
+def test_operator_from_nr_sib4_and_announced_carriers():
+    def cell(f, op, found=True):
+        return {"f_dl_hz": f * 1e6, "confirmed": True, "mib": {"bw_mhz": 10, "n_rb": 50}, "snr_db": 10,
+                "sib1": {"plmn": [{"mcc": "001", "mnc": "01", "operator": op}]}}
+    e1 = {"ss_ref_mhz": 1832.75, "band": "n3", "cells": [{"pci": 5, "snr_db": 9}]}
+    e2 = {"ss_ref_mhz": 2152.35, "band": "n1", "cells": [{"pci": 6, "snr_db": 9}]}
+    r = {"cells": [cell(1840.0, "Opérateur A")], "nr_low": [e1, e2],
+         "nr_ssb": [{"operator": "Opérateur B", "cells": [{"nr_si": {"sib4": [{"f_mhz": 1832.75, "bands": [3]}]}}]}]}
+    from unittest import mock
+    with mock.patch.object(cells, "announced", return_value={"operators": [
+            {"operator": "Opérateur C", "carriers": [{"f_mhz": 2150.0, "meas_bw_mhz": 10, "found": False}]}]}):
+        cells.nr_low_operators(r)
+    assert (e1["operator"], e1.get("listed_by_nr")) == ("Opérateur B", True)
+    assert (e2["operator"], e2["announced_f_mhz"]) == ("Opérateur C", 2150.0)
+    txt = " ".join(f["text"] for f in vigie.nr_low_findings(r))
+    assert "listée par ses cellules 5G" in txt and "annonce (SIB5) mais qui n'est pas reçue" in txt

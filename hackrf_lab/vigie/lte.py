@@ -1,6 +1,8 @@
 """Vigie : signes 4G (contenu des SIB, horloge, raie centrale, signature logicielle, paging, PCI en double, synchronisation, brouillage)."""
 from __future__ import annotations
 
+import time
+
 from .. import cells as C
 from .commun import Reference, STRONG_DB, TEST_MCC, TEST_PLMNS, _band, _f, _finding, _key, _mhz, _ops, _plmns, _sched, fr
 
@@ -62,7 +64,7 @@ def downgrade_findings(sc, geran_seen):
     return out
 
 
-def check_cell(c, ref: Reference, history: Reference, n_hist_searches: int, ref_paging=None):
+def check_cell(c, ref: Reference, history: Reference, n_hist_searches: int, ref_paging=None, past_clock=None):
     """Signes pour une cellule. ref : référence complète (historique + reste de la recherche, sans
     cette cellule) ; history : recherches plus anciennes seulement (pour « nouvelle cellule »)."""
     out = []
@@ -76,7 +78,7 @@ def check_cell(c, ref: Reference, history: Reference, n_hist_searches: int, ref_
     mib = c.get("mib") or {}
 
     # --- horloge de l'émetteur et sous-porteuse centrale (sans référence ni PLMN)
-    out += clock_findings(c)
+    out += clock_findings(c, past_clock)
     out += dc_findings(c)
     out += signature_findings(c)
     out += paging_findings(c, ref_paging)
@@ -190,14 +192,52 @@ def check_cell(c, ref: Reference, history: Reference, n_hist_searches: int, ref_
     return out
 
 
-def clock_findings(c):
-    """Écart de l'horloge de la cellule à la dérive du HackRF (mesuré pendant la recherche, cells.clock_analysis)."""
+# Précision de la mesure d'horloge 4G : sur une capture ciblée de 2 s, une cellule à 1–2 dB de RSB donne des
+# mesures qui s'écartent de 0,1 à 0,2 ppm entre elles (une cellule à 12 dB : moins de 0,01 ppm)
+CLOCK_MIN_SNR_DB = 3.0
+CLOCK_AGREE_PPM = 0.03     # deux mesures d'une vraie horloge concordent à ce point près (ou 10 % de l'écart)
+CLOCK_UNSTABLE_PPM = 0.3   # écarts d'une recherche à l'autre au-delà : mesure instable, pas une horloge décalée
+_DOWN = {"fort": "moyen", "moyen": "faible", "faible": "faible"}
+
+
+def clock_findings(c, past=None):
+    """Écart de l'horloge de la cellule à la dérive du HackRF (mesuré pendant la recherche, cells.clock_analysis).
+    past : [(instant, écart ppm, RSB)] de la même cellule (même fréquence, même groupe de PCI) dans les recherches
+    plus anciennes : une cellule faible dont l'écart change d'une recherche à l'autre est mal mesurée."""
+    out = _clock_now(c)
+    if not out or out[0]["level"] == "faible" and "limite de la tolérance" in out[0]["text"]:
+        return out
+    past = [p for p in past or [] if p[1] is not None]
+    if len(past) >= 2:
+        vals = [p[1] for p in past] + [c["clock_dev_ppm"]]
+        since = time.strftime("%d/%m", time.localtime(min(p[0] for p in past)))
+        rng = f"{fr(min(vals), '+.2f')} à {fr(max(vals), '+.2f')} ppm"
+        f = out[0]
+        if max(vals) - min(vals) > CLOCK_UNSTABLE_PPM:
+            f["level"] = _DOWN[f["level"]]
+            f["text"] += (f" Déjà vue dans {len(past)} recherche(s) depuis le {since}, avec des écarts de {rng} : mesure "
+                          "instable d'une recherche à l'autre, plutôt qu'une horloge décalée.")
+        elif all(abs(v) > C.CLOCK_SUSPECT_PPM and v * vals[-1] > 0 for v in vals):
+            f["text"] += f" Même écart dans {len(past)} recherche(s) précédente(s) depuis le {since} ({rng})."
+    return out
+
+
+def _clock_now(c):
     dev = c.get("clock_dev_ppm")
     if dev is None:
         return []
     hz = c.get("clock_dev_hz")
     chk = c.get("clock_check")
     tail = f"{fr(dev, '+.3f')} ppm ({hz:+.0f} Hz)"
+    snr = c.get("snr_db")
+    if abs(dev) > C.CLOCK_SUSPECT_PPM and snr is not None and snr < CLOCK_MIN_SNR_DB:
+        return [_finding("faible", "horloge", f"Horloge décalée de {tail}, mais signal trop faible ({fr(snr, '.1f')} dB) "
+                         "pour une mesure sûre : à 1–2 dB, des mesures répétées d'une même cellule s'écartent de 0,1 à "
+                         "0,2 ppm.")]
+    d2 = c.get("clock_recheck_ppm")
+    if chk == "confirmée" and d2 is not None and abs(d2 - dev) > max(CLOCK_AGREE_PPM, 0.1 * abs(dev)):
+        return [_finding("moyen", "horloge", f"Horloge décalée de {tail} ; la 2e capture donne {fr(d2, '+.3f')} ppm, "
+                         "écart retrouvé mais pas au même point près (une vraie horloge se remesure à 0,03 ppm près).")]
     if abs(dev) > C.CLOCK_SUSPECT_PPM:
         if chk == "confirmée":
             return [_finding("fort", "horloge", f"Horloge décalée de {tail} par rapport à toutes les autres cellules, et "

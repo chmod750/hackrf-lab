@@ -308,7 +308,7 @@ Le profil est une piste, pas un verdict : seuls quelques indices distinguent les
 | Scénario | Indice | Niveau | Conditions |
 |---|---|---|---|
 | Station logicielle (srsRAN, OpenAirInterface) **laissée par défaut** | PLMN de test 001-01 ; réglages SIB2/SIB3 identiques à l'exemple fourni avec le logiciel ; puissance de référence annoncée ≤ 5 dBm | fort ; fort à partir de 70 % des réglages, moyen dès 50 % ; moyen | sans référence ; SIB2 lu |
-| Station logicielle **sans GPS** (oscillateur ordinaire), même avec un vrai PLMN | horloge décalée par rapport à toutes les autres cellules (au-delà de 0,1 ppm, contre ±0,05 ppm pour une station de base), confirmée par une 2e capture décalée | fort (moyen sans contre-vérification) | sans référence ; MIB lu ; plusieurs cellules dans la recherche pour mesurer la dérive de la radio |
+| Station logicielle **sans GPS** (oscillateur ordinaire), même avec un vrai PLMN | horloge décalée par rapport à toutes les autres cellules (au-delà de 0,1 ppm, contre ±0,05 ppm pour une station de base), confirmée par une 2e capture décalée (les deux mesures à 0,03 ppm près, ou 10 % de l'écart) | fort (moyen sans contre-vérification ou si les deux mesures s'écartent) ; faible si le signal est sous 3 dB (mesure trop imprécise) ; un niveau de moins si la même cellule a donné des écarts très différents (plus de 0,3 ppm) dans les recherches précédentes | sans référence ; MIB lu ; plusieurs cellules dans la recherche pour mesurer la dérive de la radio |
 | Radio logicielle qui laisse **fuir son oscillateur** | raie sur la sous-porteuse centrale, que la norme laisse vide (> +8 dB au-dessus du bruit) | fort si vue dans 2 captures, sinon moyen | sans référence ; porteuse entière dans une capture et loin de son centre |
 | Matériel à **une seule antenne** d'émission | 1 port d'antenne quand toutes les cellules de l'opérateur en ont 2 ou 4 ; largeur plus étroite que les siennes | moyen ; faible | au moins 3 cellules de l'opérateur (référence ou même recherche) |
 | Fausse antenne **non reliée au réseau de l'opérateur** (cas général) | aucun appel de recherche (paging) en ≈ 1 s, alors que les autres cellules en diffusent (médiane ≥ 2 par seconde) | moyen | sans référence ; SIB2 lu ; cellule reçue à ≥ 5 dB ; au moins 2 autres cellules avec paging |
@@ -349,7 +349,7 @@ Le profil est une piste, pas un verdict : seuls quelques indices distinguent les
 | Fausse antenne qui **fabrique des appels de recherche** factices | il peut diffuser n'importe quel paging ; le contrôle « aucun paging » ne voit que l'absence |
 | **Copie** d'une cellule **inaudible ici**, ou reçue à plus de 20 dB sous la copie | le second émetteur de même PCI n'est pas visible |
 | Copie **synchronisée** à moins de 62 µs de la vraie cellule | confondue avec les échos et lobes de corrélation |
-| Fausse antenne **5G autonome** (NR SA) bien réglée, ou **3G** (UMTS) | en 5G : une station avec horloge GPS, placée dans le bloc de l'opérateur imité, avec son PLMN, sa zone et ses SIB recopiés, n'est pas distinguée ; un écart d'horloge sous 0,2 ppm n'est pas signalé ; le paging 5G n'est pas lu ; la 3G n'est pas examinée |
+| Fausse antenne **5G autonome** (NR SA) bien réglée, ou **3G** (UMTS) | en 5G : une station avec horloge GPS, placée dans le bloc de l'opérateur imité, avec son PLMN, sa zone et ses SIB recopiés, n'est pas distinguée ; un écart d'horloge sous 0,2 ppm n'est pas signalé ; le paging 5G n'est pas lu ; la 3G n'est lue que sur les porteuses annoncées par la 4G (SIB6) : une fausse 3G sur une autre fréquence échappe |
 | Bandes **non explorées** : 1500 MHz (B32), 2600 MHz TDD (B38), 2G 850/1900, 5G hors de la bande 3,5 GHz (700 MHz n28, 2100 MHz n1 partagée avec la 4G, 26 GHz hors de portée des radios), ou bandes décochées | pas de capture |
 | Fausse station 2G sur le **canal d'une balise déjà connue**, avec horloge GPS et réglages recopiés (même LAC, voisines, resélection) | la balise n'est pas « nouvelle », l'horloge est juste et son contenu ressemble à celui des vraies balises (une identité recopiée sur un **autre** canal, elle, est signalée) |
 | **Brouillage** de la 4G sans référence, ou brouillage faible | il faut 2 recherches précédentes de la bande avec la même radio et la même antenne ; un brouillage qui laisse passer la plupart des cellules et monte le niveau de moins de 10 dB n'est pas vu ; les bandes 5G ne sont pas examinées |
@@ -412,7 +412,7 @@ La clé reste sur la machine locale : elle n'est ni transmise à l'assistant Cla
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # une seule fois
-.venv/bin/python -m pytest                      # 262 tests, environ 3 min, sans radio
+.venv/bin/python -m pytest                      # 299 tests, environ 3 min, sans radio
 .venv/bin/python -m hackrf_lab.reference enregistrer   # facultatif : captures réelles de référence (HackRF requis)
 ```
 

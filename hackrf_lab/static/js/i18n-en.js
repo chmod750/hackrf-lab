@@ -2,6 +2,8 @@
 // Vérifié par tests/test_i18n.py ; textes manquants : python tests/i18n_extract.py
 window.I18N_EN = {
  "en": {
+  "aucune ; listée par la 5G 3,5 GHz (SIB4)": "none; listed by the 3.5 GHz 5G (SIB4)",
+  "{} MHz annoncée (SIB5), absente : sans doute passée en 5G": "{} MHz announced (SIB5), absent: probably switched to 5G",
   ": {} cellule(s)": ": {} cell(s)",
   "détails dans les sections suivantes": "details in the following sections",
   "+ autres": "+ others",

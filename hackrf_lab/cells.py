@@ -564,12 +564,41 @@ def nr_low_operators(result):
     """Opérateur de chaque SSB 5G sous 3 GHz : celui de la porteuse 4G qui le contient (DSS : même porteuse
     partagée), et horloge de chaque cellule rapportée à celle de la radio (ppm)."""
     lte_cells = [c for c in result.get("cells", []) if c.get("confirmed") and not c.get("ghost") and c.get("mib")]
+    missing = []
+    if result.get("nr_low"):
+        try:
+            missing = [(o["operator"], a) for o in announced(result)["operators"] for a in o.get("carriers") or []
+                       if not a.get("found") and a.get("f_mhz")]
+        except Exception:  # l'attribution reste possible par la porteuse 4G reçue
+            missing = []
+    # porteuses 5G que les cellules 5G lues listent elles-mêmes (SIB4 : autres porteuses du même opérateur)
+    nr_listed = {}
+    for e5 in result.get("nr_ssb") or []:
+        for c5 in e5.get("cells") or []:
+            for fq in (c5.get("nr_si") or {}).get("sib4") or []:
+                op5 = e5.get("operator") or next((p.get("operator") for p in (c5.get("sib1") or {}).get("plmn") or []
+                                                  if p.get("operator")), None)
+                if op5 and fq.get("f_mhz") is not None:
+                    nr_listed[round(fq["f_mhz"], 2)] = op5
     for e in result.get("nr_low") or []:
         f = e["ss_ref_mhz"]
+        e.pop("listed_by_nr", None)
         host = [c for c in lte_cells if abs(c["f_dl_hz"] / 1e6 - f) < c["mib"]["bw_mhz"] / 2]
         host.sort(key=lambda c: -(c.get("snr_db") or -99))
         e["lte_f_mhz"] = round(host[0]["f_dl_hz"] / 1e6, 1) if host else None
         e["operator"] = _operator(host[0]) if host else None
+        e.pop("announced_f_mhz", None)
+        if not host:
+            # porteuse 4G annoncée (SIB5) mais introuvable, qui contient le SSB : l'opérateur l'a passée en 5G
+            near = sorted((abs(a["f_mhz"] - f), a["f_mhz"], op) for op, a in missing
+                          if abs(a["f_mhz"] - f) < (a.get("meas_bw_mhz") or 10) / 2)
+            if near:
+                e["announced_f_mhz"], e["operator"] = near[0][1], near[0][2]
+        if round(f, 2) in nr_listed:             # preuve directe : la 5G de l'opérateur annonce cette porteuse
+            if e.get("announced_f_mhz") is not None and e.get("operator") != nr_listed[round(f, 2)]:
+                e.pop("announced_f_mhz")         # porteuse 4G voisine d'un autre opérateur : pas la même
+            e["listed_by_nr"] = True
+            e["operator"] = nr_listed[round(f, 2)]
         for c in e.get("cells", []):
             if c.get("cfo_hz") is not None:
                 c["ppm"] = round(c["cfo_hz"] / (f * 1e6) * 1e6 + (e.get("ppm_guess") or 0.0), 3)

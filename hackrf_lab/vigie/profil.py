@@ -5,6 +5,9 @@ from __future__ import annotations
 # Profil probable de la fausse antenne. Signes propres à un usage ; les autres valent pour les deux.
 SMS_SIGNS = {"gsm_assignations", "brouillage_4g", "gsm_lac_cycle", "gsm_passage", "gsm_sans_4g", "gsm_retrogradation"}
 IMSI_SIGNS = {"gsm_paging_imsi", "gsm_t3212", "paging_imsi"}
+# signes du matériel (station logicielle) : ils disent « fausse station possible », pas à quoi elle sert ;
+# comptés à moitié (une fausse cellule 4G n'en reste pas moins le cas de l'IMSI catcher)
+NEUTRAL_SIGNS = {"horloge", "dc", "nr_horloge", "lte_desynchro", "signature"}
 WEIGHT = {"fort": 3, "moyen": 2, "faible": 1}
 PROFILE_TEXT = {
     "imsi_catcher": "Fausse antenne qui relève l'identité des téléphones proches (et peut les suivre).",
@@ -31,6 +34,8 @@ def profile(cells_out, glob, overall):
         w = WEIGHT.get(f["level"], 0)
         if not w:
             continue
+        if f["code"] in NEUTRAL_SIGNS:
+            w = w / 2          # un seul de ces signes ne suffit pas à dire l'usage ; deux forts, oui
         if f["code"] in SMS_SIGNS:
             if f["code"] == "brouillage_4g" and not gsm_suspect:
                 continue

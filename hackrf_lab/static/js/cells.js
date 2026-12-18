@@ -503,6 +503,11 @@ const Cells = {
     return h + `<p class="hint">NB-IoT : synchronisation NPSS cherchée tous les 100 kHz (±2,5 / ±7,5 kHz) dans les captures des bandes 800, 900 et 700 MHz ; identifiant de cellule par le NSSS. Les opérateurs le placent dans une porteuse 4G ou dans sa bande de garde : l'opérateur affiché est celui de la porteuse voisine. LTE-M : champ schedulingInfoSIB1-BR du MIB des cellules 4G (un SIB1 dédié aux objets est diffusé).</p>`;
   },
 
+  // SSB dans une porteuse 4G annoncée (SIB5) mais absente : porteuse sans doute passée en 5G
+  nrLowAnnounced(e) {
+    const mhz = String(e.announced_f_mhz).replace(".", I18N.dec);
+    return `<span class="hint">${mhz} MHz annoncée (SIB5), absente : sans doute passée en 5G</span>` + (e.operator ? ` · <b>${cellsEsc(e.operator)}</b>` : "");
+  },
   // 5G sous 3 GHz (souvent partagée avec la 4G, DSS) : SSB à 15 kHz trouvés pendant la recherche des cellules 4G
   nrLowHtml(d) {
     const L0 = d.nr_low;
@@ -515,8 +520,12 @@ const Cells = {
     for (const e of rows) {
       for (const c of e.cells || []) {
         const m = c.mib, dev = d.ppm != null && c.ppm != null ? c.ppm - d.ppm : null;
+        const host = e.lte_f_mhz != null ? `${fr(e.lte_f_mhz)} MHz${e.operator ? ` · <b>${cellsEsc(e.operator)}</b>` : ""}`
+          : e.announced_f_mhz != null ? this.nrLowAnnounced(e)
+          : e.listed_by_nr ? `<span class="hint">aucune ; listée par la 5G 3,5 GHz (SIB4)</span>${e.operator ? ` · <b>${cellsEsc(e.operator)}</b>` : ""}`
+          : '<span class="hint">aucune : porteuse 5G à part entière</span>';
         h += `<tr><td>${fr(e.ss_ref_mhz)} MHz<br><span class="hint">GSCN ${e.gscn}</span></td><td>${cellsEsc(e.band)}</td>
-          <td>${e.lte_f_mhz != null ? `${fr(e.lte_f_mhz)} MHz${e.operator ? ` · <b>${cellsEsc(e.operator)}</b>` : ""}` : '<span class="hint">aucune : porteuse 5G à part entière</span>'}</td>
+          <td>${host}</td>
           <td>${c.pci}</td><td>${(c.ssb_indices || []).join(", ")}${e.period_ms ? ` <span class="hint">/ ${fr(e.period_ms)} ms</span>` : ""}</td>
           <td>${m ? `trame ${m.sfn}${m.cell_barred ? ' · <span class="warnc">interdite</span>' : ""}` : '<span class="hint">non lu</span>'}</td>
           <td>${fr(c.snr_db)} dB</td><td>${dev != null ? `${dev > 0 ? "+" : ""}${fr(dev.toFixed(2))} ppm` : "—"}</td></tr>`;

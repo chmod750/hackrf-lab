@@ -308,7 +308,7 @@ The profile is a lead, not a verdict: only a few indicators tell the two uses ap
 | Scenario | Indicator | Level | Conditions |
 |---|---|---|---|
 | Software base station (srsRAN, OpenAirInterface) **left at defaults** | test PLMN 001-01; SIB2/SIB3 settings identical to the software's example file; announced reference power ≤ 5 dBm | strong; strong from 70 % of settings, medium from 50 %; medium | no reference; SIB2 read |
-| Software station **without GPS** (ordinary oscillator), even with a real PLMN | clock offset from all other cells (beyond 0.1 ppm, against ±0.05 ppm for a base station), confirmed by a second, shifted capture | strong (medium without re-check) | no reference; MIB read; several cells in the search to measure the radio drift |
+| Software station **without GPS** (ordinary oscillator), even with a real PLMN | clock offset from all other cells (beyond 0.1 ppm, against ±0.05 ppm for a base station), confirmed by a second, shifted capture (both measurements within 0.03 ppm, or 10 % of the offset) | strong (medium without re-check or if the two measurements disagree); weak if the signal is below 3 dB (measurement too imprecise); one level lower if the same cell gave very different offsets (over 0.3 ppm apart) in earlier searches | no reference; MIB read; several cells in the search to measure the radio drift |
 | Software radio **leaking its oscillator** | spur on the centre subcarrier, which the standard leaves empty (> +8 dB above noise) | strong if seen in 2 captures, otherwise medium | no reference; carrier entirely inside a capture and away from its centre |
 | **Single transmit antenna** hardware | 1 antenna port when all the operator's cells have 2 or 4; narrower bandwidth than its own | medium; weak | at least 3 cells of the operator (reference or same search) |
 | Fake tower **not connected to the operator's network** (general case) | no paging in ≈ 1 s while the other cells broadcast some (median ≥ 2 per second) | medium | no reference; SIB2 read; cell received at ≥ 5 dB; at least 2 other cells with paging |
@@ -349,7 +349,7 @@ The profile is a lead, not a verdict: only a few indicators tell the two uses ap
 | Fake tower that **forges paging** messages | it can broadcast any paging; the "no paging" check only sees absence |
 | **Clone** of a cell that is **not audible here**, or received more than 20 dB below the clone | the second transmitter with the same PCI is not visible |
 | Clone **synchronised** within 62 µs of the real cell | mixed up with echoes and correlation sidelobes |
-| Well-configured **standalone 5G** (NR SA) or **3G** (UMTS) fake tower | in 5G: a station with a GPS clock, placed in the imitated operator's block, with its PLMN, area and SIBs copied, is not told apart; a clock offset below 0.2 ppm is not flagged; 5G paging is not read; 3G is not examined |
+| Well-configured **standalone 5G** (NR SA) or **3G** (UMTS) fake tower | in 5G: a station with a GPS clock, placed in the imitated operator's block, with its PLMN, area and SIBs copied, is not told apart; a clock offset below 0.2 ppm is not flagged; 5G paging is not read; 3G is only read on the carriers announced by 4G (SIB6): a fake 3G on another frequency is missed |
 | **Bands not searched**: 1500 MHz (B32), 2600 MHz TDD (B38), 2G 850/1900, 5G outside the 3.5 GHz band (700 MHz n28, 2100 MHz n1 shared with 4G, 26 GHz beyond the radios' range), or unticked bands | no capture |
 | Fake 2G station on the **channel of an already known beacon**, with a GPS clock and copied settings (same LAC, neighbours, reselection) | the beacon is not "new", the clock is right and its contents look like the real beacons' (an identity copied onto **another** channel is flagged) |
 | 4G **jamming** with no reference, or weak jamming | needs 2 previous searches of the band with the same radio and antenna; jamming that lets most cells through and raises the level by less than 10 dB is not seen; 5G bands are not examined |
@@ -412,7 +412,7 @@ The key stays on the local machine: it is neither sent to the Claude assistant n
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once
-.venv/bin/python -m pytest                      # 262 tests, about 3 min, no radio needed
+.venv/bin/python -m pytest                      # 299 tests, about 3 min, no radio needed
 .venv/bin/python -m hackrf_lab.reference enregistrer   # optional: real reference captures (HackRF required)
 ```
 
