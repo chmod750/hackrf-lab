@@ -39,6 +39,24 @@ def gscn_ref(f_lo_hz, f_hi_hz):
     return [(3000e6 + n * 1.44e6, 7499 + n) for n in range(max(0, n0), n1 + 1)]
 
 
+def gscn_ref_low(f_lo_hz, f_hi_hz):
+    """Grille GSCN sous 3 GHz (TS 38.104 § 5.4.3.1) : SS_REF = N × 1,2 MHz + M × 50 kHz, M ∈ {1, 3, 5},
+    GSCN = 3 N + (M − 3) / 2. → [(SS_REF Hz, GSCN)]."""
+    out = []
+    for n in range(max(1, int(f_lo_hz // 1.2e6) - 1), int(f_hi_hz // 1.2e6) + 2):
+        for m in (1, 3, 5):
+            f = n * 1.2e6 + m * 50e3
+            if f_lo_hz <= f <= f_hi_hz:
+                out.append((f, 3 * n + (m - 3) // 2))
+    return out
+
+
+# Bandes 5G sous 3 GHz utilisées en France (souvent partagées avec la 4G, DSS) : SSB à 15 kHz, cas A (4 faisceaux
+# au plus) ; plage descendante (MHz)
+LOW_BANDS = {"n28": (758, 803), "n20": (791, 821), "n8": (925, 960), "n3": (1805, 1880), "n1": (2110, 2170),
+             "n7": (2620, 2690)}
+
+
 # ------------------------------------------------------------------ séquences
 
 def pss(nid2):
@@ -353,10 +371,10 @@ def _unpack_payload(ap, pci):
 
 # ------------------------------------------------------------------ réception
 
-def to_ssb_rate(x, fs, f_rel):
-    """Capture → porteuse SS_REF ramenée à 0 et rééchantillonnée à 7,68 Méch/s."""
+def to_ssb_rate(x, fs, f_rel, rate=FS):
+    """Capture → porteuse SS_REF ramenée à 0 et rééchantillonnée à rate (7,68 Méch/s à 30 kHz, 3,84 à 15 kHz)."""
     y = x * np.exp(-2j * np.pi * f_rel * np.arange(len(x)) / fs).astype(np.complex64)
-    r = Fraction(FS / fs).limit_denominator(1000)
+    r = Fraction(rate / fs).limit_denominator(1000)
     return resample_poly(y, r.numerator, r.denominator)
 
 
@@ -408,7 +426,7 @@ def ssb_grid(y, t0):
     return g
 
 
-def cp_cfo(y, t0):
+def cp_cfo(y, t0, rate=FS):
     """Écart de fréquence résiduel (Hz) par le préfixe cyclique des 4 symboles du SSB (±15 kHz)."""
     acc = 0j
     for l in range(4):
@@ -416,21 +434,21 @@ def cp_cfo(y, t0):
         if s - CP < 0 or s + NFFT > len(y):
             continue
         acc += np.vdot(y[s - CP:s], y[s + NFFT - CP:s + NFFT])
-    return float(np.angle(acc)) * FS / (2 * np.pi * NFFT) if acc != 0 else 0.0
+    return float(np.angle(acc)) * rate / (2 * np.pi * NFFT) if acc != 0 else 0.0
 
 
 T_SYM = (NFFT + CP) / FS     # durée d'un symbole (hors CP long, absent des symboles du SSB)
 
 
-def _grid_at(y, t0, df, f_rf=None):
+def _grid_at(y, t0, df, f_rf=None, rate=FS):
     """Grille du SSB après correction de fréquence df ; f_rf (Hz) : fréquence radio du centre (SS_REF). L'émetteur
     remet la phase à zéro au début utile de chaque symbole (TS 38.211 § 5.4) : vu du récepteur, la phase tourne de
     −2π·f_rf·T d'un symbole à l'autre (180° pour certaines fréquences), compensé ici."""
     lo, hi = max(0, t0 - 2 * (NFFT + CP)), min(len(y), t0 + 6 * (NFFT + CP))
-    yy = y[lo:hi] * np.exp(-2j * np.pi * df * np.arange(hi - lo) / FS)
+    yy = y[lo:hi] * np.exp(-2j * np.pi * df * np.arange(hi - lo) / rate)
     g = ssb_grid(yy, t0 - lo)
     if g is not None and f_rf:
-        g = g * np.exp(2j * np.pi * ((f_rf * T_SYM) % 1.0) * np.arange(4))[:, None]
+        g = g * np.exp(2j * np.pi * ((f_rf * (NFFT + CP) / rate) % 1.0) * np.arange(4))[:, None]
     return g
 
 
@@ -446,9 +464,11 @@ def _best_beam(g, pci):
     return best
 
 
-def read_ssb(y, t0, nid2, list_size=8, decode=True, f_rf=None):
-    """Un SSB : SSS → PCI ; DMRS → faisceau et fréquence fine ; PBCH → LLR et MIB. → dict ou None."""
-    g = _grid_at(y, t0, 0.0, f_rf)
+def read_ssb(y, t0, nid2, list_size=8, decode=True, f_rf=None, rate=FS, lmax=8):
+    """Un SSB : SSS → PCI ; DMRS → faisceau et fréquence fine ; PBCH → LLR et MIB. → dict ou None.
+    rate : cadence de y (NFFT × espacement) ; lmax : faisceaux au plus (4 sous 3 GHz, cas A : le DMRS porte alors
+    2 bits du numéro de faisceau et le bit de demi-trame ; l'embrouillage du PBCH, 2 bits seulement)."""
+    g = _grid_at(y, t0, 0.0, f_rf, rate)
     if g is None:
         return None
     h_pss = g[0, 56:183] * pss(nid2)                     # canal sur les sous-porteuses du PSS
@@ -463,19 +483,19 @@ def read_ssb(y, t0, nid2, list_size=8, decode=True, f_rf=None):
     # (meilleur faisceau), puis affinage par la phase entre les DMRS des symboles 1 et 3 (mêmes sous-porteuses)
     best_df, best_e = 0.0, -1.0
     for cand in np.arange(-4000.0, 4001.0, 500.0):
-        gc = _grid_at(y, t0, cand, f_rf)
+        gc = _grid_at(y, t0, cand, f_rf, rate)
         if gc is None:
             continue
         e = _best_beam(gc, pci)[0]
         if e > best_e:
             best_df, best_e = float(cand), e
     df = best_df
-    g = _grid_at(y, t0, df, f_rf)
+    g = _grid_at(y, t0, df, f_rf, rate)
     for _ in range(2):
         _, issb, hr = _best_beam(g, pci)
         acc = np.vdot(hr[:60], hr[84:144])
-        df += float(np.angle(acc)) * FS / (2 * np.pi * 2 * (NFFT + CP))
-        g = _grid_at(y, t0, df, f_rf)
+        df += float(np.angle(acc)) * rate / (2 * np.pi * 2 * (NFFT + CP))
+        g = _grid_at(y, t0, df, f_rf, rate)
         if g is None:
             return None
     _, issb, hr = _best_beam(g, pci)
@@ -498,7 +518,10 @@ def read_ssb(y, t0, nid2, list_size=8, decode=True, f_rf=None):
     llr = np.empty(2 * len(sym))
     llr[0::2] = sym.real * np.sqrt(2) * 4 * sig / noise
     llr[1::2] = sym.imag * np.sqrt(2) * 4 * sig / noise
-    mib = pbch_decode(llr, pci, issb, list_size=list_size) if decode else None
+    nu = issb % 4 if lmax == 4 else issb
+    mib = pbch_decode(llr, pci, nu, list_size=list_size) if decode else None
+    if lmax == 4:
+        issb = issb % 4
     return dict(pci=pci, nid1=nid1, nid2=nid2, ssb_index=issb, sss_conf=round(sss_conf, 3), sss_ratio=round(sss_ratio, 2),
                 snr_db=round(10 * np.log10(sig / noise), 1), cfo_hz=round(df, 1), mib=mib, llr=llr)
 
@@ -506,23 +529,31 @@ def read_ssb(y, t0, nid2, list_size=8, decode=True, f_rf=None):
 SSS_UNAMBIGUOUS = 2.0      # 1er score SSS / 2e : en dessous, plusieurs cellules synchronisées se superposent
 
 
-def scan(x, fs, fc, f_lo=None, f_hi=None, ppm=0.0, min_q=0.4, list_size=8, clean=True):
+def scan(x, fs, fc, f_lo=None, f_hi=None, ppm=0.0, min_q=0.4, list_size=8, clean=True, scs=30e3, cand=None):
     """SSB NR d'une capture (IQ, fs, centre fc) sur la grille GSCN → une entrée par fréquence SSB :
     {ss_ref_mhz, gscn, nid2, ssb (instants, faisceaux), beams, period_ms, cells: [{pci, ssb_indices, snr_db, mib}],
     ambiguous}. En TDD, les cellules d'un opérateur sont synchronisées : leurs SSB tombent au même instant ; si
-    aucune ne domine, le SSS reste ambigu (ambiguous) et seul le signal de synchronisation est attesté."""
+    aucune ne domine, le SSS reste ambigu (ambiguous) et seul le signal de synchronisation est attesté.
+    scs : 30 kHz (n78, grille de 1,44 MHz) ou 15 kHz (bandes sous 3 GHz, grille de 1,2 MHz, cas A) ; cand :
+    positions SS_REF imposées [(Hz, GSCN)]."""
     x = np.asarray(x, np.complex64)
-    lo = (fc - fs / 2 + 4e6) if f_lo is None else max(f_lo, fc - fs / 2 + 4e6)
-    hi = (fc + fs / 2 - 4e6) if f_hi is None else min(f_hi, fc + fs / 2 - 4e6)
+    rate = scs * NFFT
+    half = 4e6 if scs == 30e3 else 2e6           # moitié du SSB (20 RB) et marge du filtre
+    lo = (fc - fs / 2 + half) if f_lo is None else max(f_lo, fc - fs / 2 + half)
+    hi = (fc + fs / 2 - half) if f_hi is None else min(f_hi, fc + fs / 2 - half)
+    lmax = 8 if scs == 30e3 else 4
     out = []
-    cand = gscn_ref(lo, hi)
+    if cand is None:
+        cand = gscn_ref(lo, hi) if scs == 30e3 else gscn_ref_low(lo, hi)
+    else:
+        cand = [c for c in cand if lo <= c[0] <= hi]
     if clean and cand:
         # raies parasites du HackRF dans la bande des SSB candidats : retirées (sinon, mesure de fréquence faussée)
         x, _ = dsp.remove_spurs(x, fs, band=(lo - fc - 3.7e6, hi - fc + 3.7e6))
     spec = Spectrum(x, fs) if len(cand) > 1 else None   # une FFT pour toutes les positions SSB candidates
     for ss_ref, gscn in cand:
         f_rel = ss_ref * (1 + ppm * 1e-6) - fc
-        y = to_ssb_rate(x, fs, f_rel) if spec is None else spec.extract(f_rel, FS)
+        y = to_ssb_rate(x, fs, f_rel, rate) if spec is None else spec.extract(f_rel, rate)
         peaks = pss_peaks(y, min_q=min_q)
         if not peaks:
             continue
@@ -530,20 +561,20 @@ def scan(x, fs, fc, f_lo=None, f_hi=None, ppm=0.0, min_q=0.4, list_size=8, clean
                      pss_q=round(max(p[2] for p in peaks), 3), ssb=[], cells=[])
         cells = {}
         for t0, nid2, q in peaks:
-            r = read_ssb(y, t0, nid2, list_size=list_size, f_rf=ss_ref)
+            r = read_ssb(y, t0, nid2, list_size=list_size, f_rf=ss_ref, rate=rate, lmax=lmax)
             if r is None:
                 continue
             ok = r["sss_ratio"] >= SSS_UNAMBIGUOUS or r["mib"] is not None
-            entry["ssb"].append(dict(t_ms=round(t0 / FS * 1e3, 3), nid2=nid2, pss_q=round(q, 3), sss_ratio=r["sss_ratio"],
+            entry["ssb"].append(dict(t_ms=round(t0 / rate * 1e3, 3), nid2=nid2, pss_q=round(q, 3), sss_ratio=r["sss_ratio"],
                                      pci=r["pci"] if ok else None, index=r["ssb_index"] if ok else None))
             if not ok:
                 continue
             c = cells.setdefault(r["pci"], dict(pci=r["pci"], ssb=[], mib=None, snr_db=-99.0, _soft=[]))
-            c["ssb"].append(dict(index=r["ssb_index"], t_ms=round(t0 / FS * 1e3, 3), snr_db=r["snr_db"]))
+            c["ssb"].append(dict(index=r["ssb_index"], t_ms=round(t0 / rate * 1e3, 3), snr_db=r["snr_db"]))
             c["snr_db"] = max(c["snr_db"], r["snr_db"])
             c.setdefault("_cfo", []).append(r["cfo_hz"])
             if r["mib"] and not c["mib"]:      # repère de temps : début utile du PSS de ce SSB et son numéro
-                c["mib"] = dict(r["mib"], t_ms=round(t0 / FS * 1e3, 6), ssb_index=r["ssb_index"])
+                c["mib"] = dict(r["mib"], t_ms=round(t0 / rate * 1e3, 6), ssb_index=r["ssb_index"])
             c["_soft"].append((t0, r["ssb_index"], r["llr"]))
         for c in cells.values():
             soft = c.pop("_soft")
@@ -557,11 +588,12 @@ def scan(x, fs, fc, f_lo=None, f_hi=None, ppm=0.0, min_q=0.4, list_size=8, clean
                 # même salve (moins de 5 ms) : même MIB ; embrouillage propre à chaque faisceau retiré avant la somme
                 soft.sort(key=lambda t: t[0])
                 for i in range(len(soft)):
-                    grp = [t for t in soft if 0 <= t[0] - soft[i][0] < 0.005 * FS]
+                    grp = [t for t in soft if 0 <= t[0] - soft[i][0] < 0.005 * rate]
                     if len(grp) >= 2:
-                        mib = pbch_decode_soft(sum(pbch_descramble(l, c["pci"], b) for _, b, l in grp), c["pci"], list_size)
+                        mib = pbch_decode_soft(sum(pbch_descramble(l, c["pci"], b % 4 if lmax == 4 else b) for _, b, l in grp),
+                                               c["pci"], list_size)
                         if mib:
-                            c["mib"] = dict(mib, t_ms=round(grp[0][0] / FS * 1e3, 6), ssb_index=grp[0][1])
+                            c["mib"] = dict(mib, t_ms=round(grp[0][0] / rate * 1e3, 6), ssb_index=grp[0][1])
                             c["mib_combined"] = len(grp)
                             break
             c["ssb_indices"] = sorted({s["index"] for s in c["ssb"]})

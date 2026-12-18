@@ -150,7 +150,7 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
 ![What the network announces: carriers declared per operator (✓ received, ✗ not found)](docs/img/cells-annonce.webp)
 
-**2G details.** In the 900 and 1800 MHz bands, **GSM beacons** (2G) are detected then read from a 2 s capture: synchronisation (BSIC, frame number), system information SI1 to SI4 (**operator**, **LAC** area, cell identity, neighbours, reselection parameters, access restrictions) and paging (counted).
+**2G details.** In the 900 and 1800 MHz bands, **GSM beacons** (2G) are detected then read from a 2 s capture: synchronisation (BSIC, frame number), system information SI1 to SI4 (**operator**, **LAC** area, cell identity, neighbours, reselection parameters, access restrictions), **SI2quater** (4G and 3G carriers the beacon sends phones back to, with their priorities: "Back to 4G" column), SI3 GPRS indicators, and paging (counted). The **CBCH** (cell broadcast) announced in SI4 is read when it sits on the beacon carrier: area name, public warnings.
 
 ![2G beacons: operator, LAC, cell, BSIC, reselection and paging (synthetic beacons)](docs/img/cells-2g.webp)
 
@@ -158,8 +158,10 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 - **synchronisation** (PSS/SSS): physical identifier **PCI**;
 - **MIB**: carrier bandwidth (1.4 to 20 MHz), number of antennas (1, 2 or 4);
 - **SIB1**: **operator** (**PLMN** = **MCC**, country code, + **MNC**, network number, for example 208-15; a shared tower announces several), tracking area **TAC**, cell identity (**ECI** = base station number × 256 + sector number), band;
-- **other SIBs** ("Lire aussi les autres SIB" option, enabled by default), with pycrate: SIB2 (transmit power, **5G NSA**, access restrictions), SIB3 and SIB5 (priorities, the operator's **other carriers**), SIB4 (number of neighbouring cells, without their identifiers), SIB6 and SIB7 (**3G** and **2G** still announced), SIB24 (**standalone 5G**), SIB10 to 12 (FR-Alert / ETWS **warnings**). Without pycrate: SIB list and raw bytes;
+- **other SIBs** ("Lire aussi les autres SIB" option, enabled by default), with pycrate: SIB2 (transmit power, **5G NSA**, access restrictions), SIB3 and SIB5 (priorities, the operator's **other carriers**), SIB4 (number of neighbouring cells, without their identifiers), SIB6 and SIB7 (**3G** and **2G** still announced), SIB24 (**standalone 5G**), SIB10 to 12 (FR-Alert / ETWS **warnings**), SIB16 (**network time**, compared with the PC's). Without pycrate: SIB list and raw bytes;
 - **paging**: counted, never identified;
+- **LTE-M**: announced in the MIB (a SIB1 dedicated to connected devices);
+- **uplink** (phones → station): energy only, over 0.4 s, in 180 kHz × 1 ms blocks: share of data blocks in use, control at the edges (PUCCH), access bursts (PRACH). Seen from here, a phone near the antenna dominates;
 - **load**: share of the data channel's resource blocks (RBs) that carry signal, over 200 ms, with the peak and the average size of the control region (CFI). Measured from energy only, without decoding anything or telling any phone apart, when a capture holds the whole carrier. Neighbouring cells of the same operator on the same frequency add their energy: the value is an upper bound, marked "≤" when the signal is weak (SNR < 6 dB).
 
 ![Detailed 4G table: PCI, antennas, operator, TAC, station, signal, load, SIBs read (anonymised data)](docs/img/cells-4g.webp)
@@ -170,6 +172,14 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 - **SIB1**: **operator** (PLMN), **TAC** area, cell identity (**NCI**), carrier extent, TDD frame, SSB power, access threshold, announced SIBs. Its repetitions are added up, which makes it readable even below the noise;
 - **SIB2 to 5**: reselection priorities, other 5G carriers, announced 4G carriers;
 - **activity**: **load** (partial view: only the captured width, about 17 MHz, is seen) and **paging** (counted, never identified; in 5G NSA, phones are paged through 4G, only those in 5G standalone are paged here).
+
+**5G below 3 GHz.** In the 4G band captures (700 to 2600 MHz), 15 kHz SSBs (case A, at most 4 beams) are searched on each band's synchronisation raster (GSCN): 5G sharing a 4G carrier (**DSS**, the operator is then that of the 4G carrier) or a standalone 5G carrier. PCI, beams, MIB and clock.
+
+**3G (UMTS).** Each 3G carrier announced by 4G (SIB6) is captured for 0.8 s: synchronisation (P-SCH), scrambling code (all 512 tried on the CPICH pilot), then broadcast channel (BCH, convolutional code, CRC): MIB (operator), SIB3 (access), SIB19 (priorities towards 4G). An announced but silent carrier has usually been handed back to 4G.
+
+**Connected devices.** **NB-IoT** carriers (180 kHz) are searched in the 700, 800 and 900 MHz bands (NPSS synchronisation, cell identity from the NSSS) and placed relative to 4G: inside a carrier, in its guard band, or standalone.
+
+**Synchronisation between stations.** The ⏱️ card follows, search after search, the share of aligned cell pairs: frame timing in 4G (per operator), SSB half-frame start in 5G TDD. A GPS-locked network stays aligned within a few tens of µs.
 
 How they are read is described in [Measurement methods](#measurement-methods).
 
@@ -455,14 +465,20 @@ hackrf_lab/
   cells.py        cell-tower search: 4G band by band (captures, gain, SIB1 and other SIBs, announced carriers and targeted search, aliases),
                   2G beacons, 5G pass (SSB, SIB1 to 5); cell clocks
   vigie/          indicators of a fake cell tower (reference = older searches): commun.py (levels, rules,
-                  reference), lte.py, nr.py, gsm.py (signs per generation), profil.py (IMSI catcher / SMS blaster),
-                  analyse.py (a whole search)
+                  reference), lte.py, nr.py, gsm.py, umts.py (signs per generation), heure.py (network time), montante.py
+                  (4G uplink), synchro.py (synchronisation over the searches), profil.py (IMSI catcher /
+                  SMS blaster), analyse.py (a whole search)
   tetra.py        TETRA: π/4-DQPSK, synchronisation bursts (identity), AACH (timeslot use), SYSINFO,
                   control channel PDU types (never opened); synthetic transmitter for tests
   gsm.py          GSM (2G) beacons: FCCH detection
-  gsm_rx.py       GSM beacons: GMSK, SCH (BSIC, frame), system information SI1–4, paging, frequency lists; uplink bursts
+  gsm_rx.py       GSM beacons: GMSK, SCH (BSIC, frame), system information SI1–4 and SI2quater, CBCH (cell broadcast),
+                  paging, frequency lists; uplink bursts
   gsm_tx.py       synthetic GSM transmitter, for tests only
-  nr.py           5G NR (n78): SSB, PSS/SSS (PCI), beams (DMRS), PBCH and DCI (polar code), MIB
+  nr.py           5G NR (n78, and below 3 GHz at 15 kHz): SSB, PSS/SSS (PCI), beams (DMRS), PBCH and DCI (polar code), MIB
+  umts.py         3G UMTS: P-SCH, scrambling code (CPICH), P-CCPCH, BCH (Viterbi, CRC), MIB and SIBs (pycrate)
+  umts_tx.py      synthetic 3G transmitter, for tests only
+  nbiot.py        NB-IoT: NPSS, NSSS (cell identity), placement relative to 4G
+  lte_ul.py       4G uplink: energy per 180 kHz × 1 ms block (data, control, access)
   nr_tables.py    polar and LDPC code tables (TS 38.212)
   nr_sib1.py      5G NR: SIB1 then SIB2 to 5 (CORESET#0, SI windows, PDCCH and SI-RNTI DCI, PDSCH, repetitions, RRC),
                   paging (P-RNTI, PCCH, counts only), load (partial view)

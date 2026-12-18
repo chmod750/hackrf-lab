@@ -100,7 +100,7 @@ class _Bits:
 
 
 def parse_mib(bits) -> dict:
-    """MIB (24 bits) : largeur de bande, PHICH, 8 bits de poids fort du SFN."""
+    """MIB (24 bits) : largeur de bande, PHICH, 8 bits de poids fort du SFN, LTE-M annoncé (SIB1-BR)."""
     r = _Bits(bits)
     bw = r.u(3)
     if bw > 5:
@@ -109,10 +109,19 @@ def parse_mib(bits) -> dict:
     duration = r.u(1)
     res = r.u(2)
     sfn_hi = r.u(8)
-    return {"n_rb": n_rb, "bw_mhz": BW_MHZ[n_rb],
-            "phich_duration": "étendue" if duration else "normale",
-            "phich_ng": (1 / 6, 1 / 2, 1, 2)[res], "phich_ng_txt": ("1/6", "1/2", "1", "2")[res],
-            "sfn_hi": sfn_hi}
+    out = {"n_rb": n_rb, "bw_mhz": BW_MHZ[n_rb],
+           "phich_duration": "étendue" if duration else "normale",
+           "phich_ng": (1 / 6, 1 / 2, 1, 2)[res], "phich_ng_txt": ("1/6", "1/2", "1", "2")[res],
+           "sfn_hi": sfn_hi}
+    try:
+        # Release 13 : schedulingInfoSIB1-BR-r13 (5 bits, pris sur les bits de réserve) ; non nul → la cellule
+        # diffuse un SIB1 pour les objets LTE-M (eMTC, catégorie M1)
+        br = r.u(5)
+        out["sib1_br"] = br
+        out["lte_m"] = br != 0
+    except (ValueError, IndexError):
+        pass
+    return out
 
 
 SI_PERIODS = (8, 16, 32, 64, 128, 256, 512)
@@ -193,7 +202,7 @@ SIB_EXT = ["12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "24", "25
 SIB_ROLE = {
     2: "accès commun, porteuse montante, 5G NSA", 3: "resélection (même fréquence)", 4: "voisines même fréquence",
     5: "autres fréquences 4G", 6: "voisines 3G (UMTS)", 7: "voisines 2G (GSM)", 8: "CDMA2000", 9: "nom HeNB",
-    10: "alerte ETWS", 11: "alerte ETWS", 12: "alerte CMAS (FR-Alert)", 13: "MBMS", 24: "fréquences 5G NR voisines",
+    10: "alerte ETWS", 11: "alerte ETWS", 12: "alerte CMAS (FR-Alert)", 13: "MBMS", 16: "heure du réseau (UTC)", 24: "fréquences 5G NR voisines",
 }
 
 
@@ -325,7 +334,7 @@ def _db2(v):
     return None if v is None else 2 * v
 
 
-SI_DECODE_VERSION = 2   # à augmenter quand le résumé change : les recherches enregistrées sont redécodées
+SI_DECODE_VERSION = 3   # à augmenter quand le résumé change : les recherches enregistrées sont redécodées
 
 # Paramètres d'accès et de temporisation du SIB2 (valeurs ASN.1 brutes) : peu liés au lieu, mais chaque
 # constructeur et chaque logiciel de station de base a ses réglages ; sert à reconnaître les configurations
@@ -362,6 +371,25 @@ def _path(v, keys):
             return None
         v = v[k]
     return v if isinstance(v, (int, str, bool)) else str(v)
+
+
+NTP_EPOCH = 2208988800      # secondes du 1er janvier 1900 au 1er janvier 1970
+
+
+def time_info(utc_10ms, leap=None, local_15min=None, dst=None) -> dict:
+    """Heure diffusée par le réseau (SIB16 en 4G, SIB9 en 5G : TS 36.331 / 38.331) : temps UTC en
+    centièmes de seconde depuis le 1er janvier 1900, à la limite de trame qui suit la fenêtre SI. → heure
+    Unix, écart GPS−UTC (secondes intercalaires), décalage de l'heure locale (minutes), heure d'été."""
+    if utc_10ms is None:
+        return {"time": False}
+    out = {"time": True, "utc_unix": round(utc_10ms / 100 - NTP_EPOCH, 2)}
+    if leap is not None:
+        out["leap_s"] = leap
+    if local_15min is not None:
+        out["local_offset_min"] = 15 * local_15min
+    if isinstance(dst, tuple) and len(dst) == 2:
+        out["dst"] = {0: "aucune", 1: "+1 h", 2: "+2 h"}.get(dst[0], "?")
+    return out
 
 
 def _sib_summary(num, v: dict) -> dict:
@@ -433,6 +461,11 @@ def _sib_summary(num, v: dict) -> dict:
                 "last": str(v.get("warningMessageSegmentType-r9")) == "lastSegment"}
     if num in (10, 11):
         return {"etws": True}
+    if num == 16:
+        return time_info((v.get("timeInfo-r11") or {}).get("timeInfoUTC-r11"),
+                         leap=(v.get("timeInfo-r11") or {}).get("leapSeconds-r11"),
+                         local_15min=(v.get("timeInfo-r11") or {}).get("localTimeOffset-r11"),
+                         dst=(v.get("timeInfo-r11") or {}).get("dayLightSavingTime-r11"))
     if num == 24:
         out = []
         for x in v.get("carrierFreqListNR-r15") or []:

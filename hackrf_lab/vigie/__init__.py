@@ -18,7 +18,9 @@ fausse antenne fait à un téléphone (demande d'identité, renvoi vers la 2G) p
 Chaque signe a un niveau (fort, moyen, faible, info) et une explication. Aucun signe n'est une preuve :
 une nouvelle vraie antenne ou des travaux en produisent aussi. Les textes ne recopient ni TAC, ni ECI.
 
-Organisation : `commun` (niveaux, règles, référence), `lte`, `nr` et `gsm` (signes par génération),
+Organisation : `commun` (niveaux, règles, référence), `lte`, `nr` et `gsm` (signes par génération), `heure`
+(heure diffusée par le réseau), `umts` (3G), `montante` (voie
+montante 4G),
 `profil` (IMSI catcher ou SMS blaster), `analyse` (une recherche entière). Tout reste importable depuis
 `hackrf_lab.vigie`, comme avant le découpage.
 """
@@ -78,7 +80,9 @@ from .nr import (  # noqa: F401
     SSB_SYM_MS,
     _ssb_phase,
     nr_sync_findings,
+    nr_low_findings,
 )
+from .synchro import sync_point, sync_timeline  # noqa: F401
 from .gsm import (  # noqa: F401
     _cgi,
     paging_groups,
@@ -92,6 +96,7 @@ from .gsm import (  # noqa: F401
     ASSIGN_SHARE,
     _assign_share,
     assignment_findings,
+    lte_return_findings,
 )
 from .profil import (  # noqa: F401
     SMS_SIGNS,
@@ -102,4 +107,15 @@ from .profil import (  # noqa: F401
 )
 from .analyse import (  # noqa: F401
     analyse,
+)
+from .heure import (  # noqa: F401
+    broadcast_times,
+    time_findings,
+)
+from .umts import (  # noqa: F401
+    UMTS_CLOCK_PPM,
+    umts_findings,
+)
+from .montante import (  # noqa: F401
+    ul_findings,
 )

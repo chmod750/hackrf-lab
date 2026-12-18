@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "hackrf_lab" / "static"
 CATALOG = STATIC / "js" / "i18n-en.js"
 # fichiers Python dont les textes arrivent dans l'interface (les outils en ligne de commande sont exclus)
-PY_SKIP = {"lora_watch.py", "reference.py", "nr_tables.py", "lte_tx.py", "nr_tx.py", "gsm_tx.py", "i18n.py"}
+PY_SKIP = {"lora_watch.py", "reference.py", "nr_tables.py", "lte_tx.py", "nr_tx.py", "gsm_tx.py", "umts_tx.py", "i18n.py"}
 JS_SKIP = {"i18n.js", "i18n-en.js", "learn.js", "learn-en.js"}
 
 ACCENTS = set("éèêëàâäîïôöûüùçœÉÈÊÀÂÎÔÛÇ«»")

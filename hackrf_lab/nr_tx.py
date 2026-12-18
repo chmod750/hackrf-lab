@@ -37,15 +37,16 @@ def ssb_grid(pci, issb, mib24, sfn, hrf=0, k_ssb=0):
     return g
 
 
-def burst(pci, beams=(0,), sfn=0, ms=20.0, period_ms=20.0, gains=None, f_rf=None, **mib):
+def burst(pci, beams=(0,), sfn=0, ms=20.0, period_ms=20.0, gains=None, f_rf=None, rate=nr.FS, **mib):
     """Signal à 7,68 Méch/s (SS_REF à 0 Hz) : salves de SSB toutes les period_ms pendant ms. f_rf : fréquence radio
     de SS_REF ; la phase de chaque symbole est alors remise à zéro au début utile du symbole, comme le fait un vrai
-    émetteur (TS 38.211 § 5.4 : rotation de −2π·f_rf·t_u vue en bande de base)."""
-    n = int(round(ms * 1e-3 * nr.FS))
+    émetteur (TS 38.211 § 5.4 : rotation de −2π·f_rf·t_u vue en bande de base). rate = 3,84 Méch/s : SSB à 15 kHz
+    (cas A, bandes sous 3 GHz, faisceaux 0 à 3 : mêmes symboles 2, 8, 16, 22, créneaux de 1 ms)."""
+    n = int(round(ms * 1e-3 * rate))
     y = np.zeros(n, complex)
-    per = int(round(period_ms * 1e-3 * nr.FS))
+    per = int(round(period_ms * 1e-3 * rate))
     for t_burst in range(0, n, per):
-        f = sfn + (t_burst // int(0.01 * nr.FS))
+        f = sfn + (t_burst // int(0.01 * rate))
         mib24 = nr.mib_bits(f, **mib)
         for i in beams:
             g = ssb_grid(pci, i, mib24, f & 0x3FF)
@@ -57,21 +58,21 @@ def burst(pci, beams=(0,), sfn=0, ms=20.0, period_ms=20.0, gains=None, f_rf=None
                 td = np.fft.ifft(sp) * np.sqrt(nr.NFFT) * amp
                 td = np.concatenate([td[-nr.CP:], td])
                 if f_rf:
-                    t_u = (s0 + nr.CP) / nr.FS
+                    t_u = (s0 + nr.CP) / rate
                     td = td * np.exp(-2j * np.pi * ((f_rf * t_u) % 1.0))
                 if s0 + len(td) <= n:
                     y[s0:s0 + len(td)] += td
     return y
 
 
-def to_capture(y, fs, f_rel, snr_db=20.0, seed=0):
-    """Signal à 7,68 Méch/s → capture à fs, décalé de f_rel, bruit pour un RSB donné (dans les 7,2 MHz du SSB)."""
-    r = Fraction(fs / nr.FS).limit_denominator(1000)
+def to_capture(y, fs, f_rel, snr_db=20.0, seed=0, rate=nr.FS):
+    """Signal à 7,68 Méch/s (ou rate) → capture à fs, décalé de f_rel, bruit pour un RSB donné (dans le SSB)."""
+    r = Fraction(fs / rate).limit_denominator(1000)
     x = resample_poly(y, r.numerator, r.denominator)
     x = x * np.exp(2j * np.pi * f_rel * np.arange(len(x)) / fs)
     rng = np.random.default_rng(seed)
     p = np.mean(np.abs(y[np.abs(y) > 0]) ** 2) * 240 / nr.NFFT if np.any(y) else 1.0
-    s = np.sqrt(p / 10 ** (snr_db / 10) * fs / 7.2e6 / 2)
+    s = np.sqrt(p / 10 ** (snr_db / 10) * fs / (240 * rate / nr.NFFT) / 2)
     x = x + s * (rng.standard_normal(len(x)) + 1j * rng.standard_normal(len(x)))
     return x.astype(np.complex64)
 

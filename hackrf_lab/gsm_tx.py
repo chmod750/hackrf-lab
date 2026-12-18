@@ -70,10 +70,21 @@ def l2_fill():
     return bytes([0x03, 0x03, 0x01]) + bytes([0x2B] * 20)      # trame UI vide (bourrage L2)
 
 
-def bcch_carrier(n_frames, bsic=0o27, fn0=1000, si_by_tc=None, ccch=None, sps=R.SPS):
+def cbch_blocks(page88):
+    """Page de diffusion cellulaire (88 octets) → 4 blocs CBCH de 23 octets (en-tête : séquence 0–3, LB au 4e)."""
+    return [bytes([k | (0x10 if k == 3 else 0)]) + page88[22 * k:22 * k + 22] for k in range(4)]
+
+
+def cb_page(text, message_id=50, serial=0x4000 | (5 << 4) | 1, dcs=0x0F):
+    body = R.pack_gsm7(text.ljust(93, "\r"))[:82]
+    return serial.to_bytes(2, "big") + message_id.to_bytes(2, "big") + bytes([dcs, 0x11]) + body
+
+
+def bcch_carrier(n_frames, bsic=0o27, fn0=1000, si_by_tc=None, ccch=None, sps=R.SPS, cbch=None):
     """Bits (et modulation) d'une porteuse de balise sur n_frames trames à partir de fn0.
 
-    si_by_tc : {TC: 23 octets} ; ccch : 23 octets répétés dans tous les blocs CCCH (sinon bourrage)."""
+    si_by_tc : {TC: 23 octets} ; ccch : 23 octets répétés dans tous les blocs CCCH (sinon bourrage) ;
+    cbch : (intervalle, trame de début modulo 51, page de 88 octets) — blocs du CBCH dans les multitrames TB 0–3."""
     tsc = bsic & 7
     si_by_tc = si_by_tc or {}
     bits = []
@@ -92,8 +103,17 @@ def bcch_carrier(n_frames, bsic=0o27, fn0=1000, si_by_tc=None, ccch=None, sps=R.
         else:
             base = next((b for b in R.CCCH_BLOCKS if b <= t3 < b + 4), None)
             ts0 = xcch_bursts(ccch or l2_fill(), tsc)[t3 - base] if base is not None else DUMMY
+        cb_burst = None
+        if cbch is not None:
+            tn, t0, page = cbch
+            tb = (fn // 51) % 8
+            if t0 <= t3 < t0 + 4 and tb < 4:
+                cb_burst = xcch_bursts(cbch_blocks(page)[tb], tsc)[t3 - t0]
+                if tn == 0:
+                    ts0 = cb_burst
         for ts in range(8):
-            burst = ts0 if ts == 0 else DUMMY
+            burst = ts0 if ts == 0 else (cb_burst if cbch is not None and ts == cbch[0] and cb_burst is not None
+                                         else DUMMY)
             guard = 9 if ts in (0, 4) else 8          # 8,25 bits en moyenne : 1250 bits par trame
             bits.append(np.r_[burst, np.zeros(guard, np.uint8)])
     allbits = np.concatenate(bits)

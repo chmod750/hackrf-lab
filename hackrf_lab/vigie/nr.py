@@ -193,3 +193,29 @@ def nr_sync_findings(nr_ssb):
                                     f"{w} : SSB décalés de {gap} ms ou plus par rapport à une autre cellule de la "
                                     "capture (impossible de dire laquelle n'est pas synchronisée)."))
     return out
+
+
+NR_LOW_CLOCK_PPM = 0.3
+
+
+def nr_low_findings(result):
+    """5G sous 3 GHz : partagée avec une porteuse 4G (DSS) ou porteuse 5G à part entière, horloge décalée,
+    cellule interdite."""
+    out = []
+    ref = result.get("ppm")
+    for e in result.get("nr_low") or []:
+        where = f"5G {_mhz(e['ss_ref_mhz'])} MHz ({e.get('band')})"
+        for c in e.get("cells") or []:
+            here = f"{where}, PCI {c['pci']}"
+            if e.get("lte_f_mhz") is None:
+                out.append(_finding("info", "nr_seule", f"{here} : porteuse 5G à part entière (aucune porteuse 4G "
+                                    "reçue autour : pas de partage DSS) ; opérateur non lu (SIB1 5G à 15 kHz non décodé)."))
+            if ref is not None and c.get("ppm") is not None and abs(c["ppm"] - ref) > NR_LOW_CLOCK_PPM:
+                out.append(_finding("faible", "nr_horloge", f"{here} : horloge à {fr(c['ppm'] - ref, '+.2f')} ppm de la "
+                                    "dérive de la radio (cellules d'opérateur synchronisées par GPS)."))
+            if (c.get("mib") or {}).get("cell_barred"):
+                out.append(_finding("info", "nr_barred", f"{here} : cellule interdite aux téléphones (MIB)."))
+        if e.get("operator") and e.get("cells"):
+            out.append(_finding("info", "nr_dss", f"{where} dans la porteuse 4G {_mhz(e['lte_f_mhz'])} MHz de "
+                                f"{e['operator']} (5G partagée, DSS) : {len(e['cells'])} cellule(s)."))
+    return out

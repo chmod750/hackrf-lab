@@ -593,7 +593,7 @@ def _sub(v):
 
 
 def parse_si(data: bytes) -> dict | None:
-    """Message SI 5G (BCCH-DL-SCH, SystemInformation) → résumé des SIB2 à SIB5 (pycrate). None si illisible."""
+    """Message SI 5G (BCCH-DL-SCH, SystemInformation) → résumé des SIB2 à SIB5 et du SIB9 (heure) (pycrate). None si illisible."""
     try:
         from pycrate_asn1dir import RRCNR
         from .lte_rrc import earfcn_dl
@@ -643,6 +643,13 @@ def parse_si(data: bytes) -> dict | None:
                                priority=c.get("cellReselectionPriority"),
                                q_rxlevmin_dbm=2 * c["q-RxLevMin"] if "q-RxLevMin" in c else None))
             out["sib5"] = eu
+        elif name == "sib9":
+            from .lte_rrc import time_info
+            ti = body.get("timeInfo") or {}
+            out["sib9"] = time_info(ti.get("timeInfoUTC"), leap=ti.get("leapSeconds"),
+                                    local_15min=ti.get("localTimeOffset"), dst=ti.get("dayLightSavingTime"))
+            if body.get("referenceTimeInfo-r16"):
+                out["sib9"]["precise_r16"] = True
     return out
 
 

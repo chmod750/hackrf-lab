@@ -14,6 +14,8 @@ vérifiées sur les implémentations libres de référence (libosmocore, gr-gsm)
 """
 from __future__ import annotations
 
+import re as _re
+
 import numpy as np
 from scipy.signal import firwin, lfilter, resample_poly
 
@@ -447,8 +449,35 @@ def decode_carrier(x, fs, f_rel, max_blocks=40):
             if data is not None:
                 out["bcch"].append(dict(fn=None, tc=grp[0], hex=data.hex(), quality=None, combined=len(softs)))
                 got.update(grp)
+    out.update(_read_cbch(w, ref, out["bcch"], first, last))
     out["seconds"] = round(len(w) / FS, 2)
     return out
+
+
+def _read_cbch(w, ref, bcch, first, last):
+    """CBCH annoncé par le SI4, s'il est sur la porteuse de balise (sans saut de fréquence) : blocs lus et pages
+    de diffusion cellulaire décodées."""
+    desc = None
+    for b in bcch:
+        m = parse_l3(bytes.fromhex(b["hex"]))
+        if m.get("type") == "SI4" and m.get("cbch"):
+            desc = m["cbch"]
+            break
+    if desc is None or desc.get("hopping") or cbch_frames(desc) is None:
+        return {}
+    t0 = cbch_frames(desc)
+    shift = int(round(desc["tn"] * TS_BITS * SPS))
+    sub = dict(ref, start=ref["start"] + shift)
+    blocks, read, ok = [], 0, 0
+    for fn in range(max(0, first), last - 3):
+        if fn % 51 != t0 or ((fn // 51) % 8) >= 4:          # blocs TB 0–3 : CBCH de base
+            continue
+        data, _ = read_block(w, sub, fn, desc["tsc"])
+        read += 1
+        ok += data is not None
+        blocks.append(data)
+    pages, null = assemble_cbch(blocks)
+    return dict(cbch_rx=dict(blocks=read, decoded=ok, null=null, pages=[p.hex() for p in pages]))
 
 
 # ------------------------------------------------------------------ contenu des messages (TS 44.018)
@@ -475,6 +504,145 @@ def _rach(b):
                 max_retrans=(1, 2, 4, 7)[b[0] >> 6])
 
 
+# ------------------------------------------------------------------ CBCH (diffusion cellulaire, TS 44.012, 23.041)
+
+def channel_description(b):
+    """Description de canal (TS 44.018 § 10.5.2.5, 3 octets) → type, intervalle, sous-canal, TSC, fréquence."""
+    ct, tn = b[0] >> 3, b[0] & 7
+    out = dict(tn=tn, tsc=b[1] >> 5, hopping=bool((b[1] >> 4) & 1))
+    if ct >> 3 == 1:
+        out.update(kind="SDCCH/8", sub=ct & 7)
+    elif ct >> 2 == 1:
+        out.update(kind="SDCCH/4", sub=ct & 3)
+    elif ct >> 1 == 1:
+        out.update(kind="TCH/H", sub=ct & 1)
+    else:
+        out.update(kind="TCH/F" if ct == 1 else f"type {ct}", sub=0)
+    if out["hopping"]:
+        out.update(maio=((b[1] & 0x0F) << 2) | (b[2] >> 6), hsn=b[2] & 0x3F)
+    else:
+        out["arfcn"] = ((b[1] & 3) << 8) | b[2]
+    return out
+
+
+def _si4_optional(data):
+    """IE facultatifs d'un SI4 (après le RACH, jusqu'à la longueur L2) : description du CBCH (0x64) et son
+    allocation de saut (0x72)."""
+    out = {}
+    end = min(len(data), 1 + (data[0] >> 2))
+    i = 13
+    while i < end:
+        iei = data[i]
+        if iei == 0x64 and i + 4 <= len(data):
+            out["cbch"] = channel_description(data[i + 1:i + 4])
+            i += 4
+        elif iei == 0x72 and i + 2 <= len(data):
+            out.setdefault("cbch", {})["mobile_allocation"] = data[i + 2:i + 2 + data[i + 1]].hex()
+            i += 2 + data[i + 1]
+        else:
+            break
+    return out
+
+
+def cbch_frames(desc):
+    """Trames (modulo 51) du bloc CBCH : sous-canal 2 du SDCCH/4 (configuration combinée, intervalle 0) ou du
+    SDCCH/8 (TS 45.002 § 6.4, tableau 3)."""
+    if desc.get("kind") == "SDCCH/4":
+        return (22, 26, 32, 36)[desc["sub"]]
+    if desc.get("kind") == "SDCCH/8":
+        return 4 * desc["sub"]
+    return None
+
+
+CB_IDS = {50: "information de zone (nom de la cellule)", 4370: "alerte publique : niveau national (présidentiel)",
+          4371: "alerte publique : extrême", 4372: "alerte publique : extrême", 4373: "alerte publique : grave",
+          4374: "alerte publique : grave", 4375: "alerte publique : grave", 4376: "alerte publique : grave",
+          4377: "alerte publique : grave", 4378: "alerte publique : grave", 4379: "alerte enlèvement (AMBER)",
+          4380: "test d'alerte mensuel", 4381: "exercice d'alerte", 4382: "alerte réservée (opérateur)"}
+
+
+def cb_id_name(mid):
+    if mid in CB_IDS:
+        return CB_IDS[mid]
+    if 4383 <= mid <= 4395:
+        return "alerte publique (langue supplémentaire)"
+    if 4352 <= mid <= 4359:
+        return "alerte séisme ou tsunami (ETWS)"
+    return None
+
+
+# alphabet GSM 7 bits (TS 23.038, tableau de base), en UTF-8
+GSM7 = bytes.fromhex(
+    "40c2a324c2a5c3a8c3a9c3b9c3acc3b2c3870ac398c3b80dc385c3a5ce945fcea6ce93ce9bcea9cea0cea8cea3ce98ce"
+    "9e1bc386c3a6c39fc38920212223c2a425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3fc2a1414243"
+    "4445464748494a4b4c4d4e4f505152535455565758595ac384c396c391c39cc2a7c2bf6162636465666768696a6b6c6d"
+    "6e6f707172737475767778797ac3a4c3b6c3b1c3bcc3a0"
+).decode()
+
+
+def _gsm7(data, nchar):
+    """Alphabet GSM 7 bits, caractères tassés (TS 23.038), tableau de base seulement."""
+    bits = int.from_bytes(bytes(data)[::-1], "big")
+    return "".join(GSM7[(bits >> (7 * k)) & 0x7F] for k in range(nchar))
+
+
+def pack_gsm7(text):
+    v = 0
+    for k, ch in enumerate(text):
+        v |= GSM7.index(ch) << (7 * k)
+    n = (7 * len(text) + 7) // 8
+    return v.to_bytes(n, "little")
+
+
+def parse_cb_message(page):
+    """Page de diffusion cellulaire (88 octets : en-tête de 6 et 82 de contenu, TS 23.041 § 9.4.1)."""
+    page = bytes(page)
+    sn = int.from_bytes(page[0:2], "big")
+    mid = int.from_bytes(page[2:4], "big")
+    dcs, pp = page[4], page[5]
+    out = dict(serial=sn, geo_scope=sn >> 14, code=(sn >> 4) & 0x3FF, update=sn & 0xF, message_id=mid,
+               dcs=dcs, page=pp >> 4, pages=pp & 0xF, id_name=cb_id_name(mid))
+    body = page[6:88]
+    group = dcs >> 4
+    if dcs == 0x48 or dcs == 0x11 or (group in (4, 5, 6, 7) and (dcs >> 2) & 3 == 2):     # UCS2
+        raw = body[2:] if dcs == 0x11 else body
+        out["text"] = raw.decode("utf-16-be", "replace").rstrip("\r\x00")
+        out["alphabet"] = "UCS2"
+    elif group in (0, 1, 2, 3) or (group in (4, 5, 6, 7) and (dcs >> 2) & 3 == 0) or group == 0xF:
+        txt = _gsm7(body, 93)
+        if dcs == 0x10:
+            txt = txt[3:]                               # langue en tête du message
+        out["text"] = txt.rstrip("\r\n").rstrip()
+        out["alphabet"] = "GSM 7 bits"
+    else:
+        out["alphabet"] = f"DCS {dcs:#04x} (non lu)"
+    return out
+
+
+def assemble_cbch(blocks):
+    """Blocs CBCH (23 octets : en-tête de bloc puis 22 octets) dans l'ordre de réception → pages de 88 octets.
+    En-tête : numéro de séquence (4 bits, 0–3 ; 0x0F = bloc vide), bit LB de dernier bloc (TS 44.012 § 3.3)."""
+    pages, cur = [], {}
+    null = 0
+    for b in blocks:
+        if b is None:
+            cur = {}
+            continue
+        seq = b[0] & 0x0F
+        if seq == 0x0F:
+            null += 1
+            cur = {}
+            continue
+        if seq == 0:
+            cur = {}
+        if seq in (0, 1, 2, 3):
+            cur[seq] = bytes(b[1:23])
+            if seq == 3 and len(cur) == 4:
+                pages.append(b"".join(cur[k] for k in range(4)))
+                cur = {}
+    return pages, null
+
+
 def _rest_selection(rest):
     """Octets de reste d'un SI3/SI4 : paramètres de sélection facultatifs (CSN.1, bit L/H puis valeurs)."""
     bits = np.unpackbits(np.frombuffer(bytes(rest), np.uint8))
@@ -489,6 +657,63 @@ def _rest_selection(rest):
     to = int("".join(map(str, v[7:10])), 2)
     return dict(cbq=v[0], cell_reselect_offset_db=2 * cro, temporary_offset_db=None if to == 7 else 10 * to,
                 penalty_time_s=20 * int("".join(map(str, v[10:15])), 2) + 20)
+
+
+def _csn(mod, name, data):
+    """Octets de reste (CSN.1) décodés par pycrate → texte de l'arbre (repr), ou None. Les champs sont relevés
+    par leur nom : la forme de la liste de valeurs (get_val) change avec chaque option présente."""
+    try:
+        import importlib
+        o = getattr(importlib.import_module(f"pycrate_csn1dir.{mod}"), name).clone()
+        o.from_bytes(bytes(data))
+        return o.repr()
+    except Exception:
+        return None
+
+
+def _csn_ints(rep, field):
+    return [int(v) for v in _re.findall(rf"<{field} \(CSN1Bit\): (\d+)>", rep or "")]
+
+
+def _si3_rest(rest):
+    """SI3 : indicateurs du reste (TS 44.018 § 10.5.2.34) : GPRS (SI13 diffusé) et SI2quater diffusé."""
+    rep = _csn("si3_rest_octet", "si3_rest_octet", rest)
+    if rep is None:
+        return {}
+    return dict(gprs_ind="<gprs_indicator" in rep, si2quater_ind="<si2quater_indicator" in rep)
+
+
+def _si2quater(rest):
+    """SI2quater (TS 44.018 § 10.5.2.33b) : porteuses 4G (EARFCN, priorité, seuils) et 3G (UARFCN) vers
+    lesquelles la cellule 2G renvoie les téléphones, et priorité de la 2G elle-même. Sans les identifiants
+    des cellules voisines (codes d'embrouillage 3G, PCI 4G)."""
+    rep = _csn("si2quater_rest_octets", "si2quater_rest_octets", rest)
+    if rep is None:
+        return dict(error="SI2quater illisible")
+    from .lte_rrc import earfcn_dl
+    out = dict(index=(_csn_ints(rep, "si2quater_index") or [None])[0], count=(_csn_ints(rep, "si2quater_count") or [None])[0])
+    # chaque groupe « repeated_e_utran_neighbour_cells » : EARFCN (et largeur de mesure), puis priorité et seuils
+    eu = []
+    for grp in rep.split("<repeated_e_utran_neighbour_cells ")[1:]:
+        grp = grp.split("<repeated_e_utran_neighbour_cells ")[0]
+        prio = (_csn_ints(grp, "e_utran_priority") or [None])[0]
+        hi = (_csn_ints(grp, "thresh_e_utran_high") or [None])[0]
+        qrx = (_csn_ints(grp, "e_utran_qrxlevmin") or [None])[0]
+        for n in _csn_ints(grp, "earfcn"):
+            f = earfcn_dl(n) or {}
+            eu.append(dict(earfcn=n, f_mhz=f.get("f_mhz"), band=f.get("band"), priority=prio,
+                           thresh_high_db=None if hi is None else 2 * hi,
+                           q_rxlevmin_dbm=None if qrx is None else -140 + 2 * qrx))
+    out["eutran"] = eu
+    out["utran"] = [dict(uarfcn=u, **{k: v for k, v in (_uarfcn(u) or {}).items()}) for u in _csn_ints(rep, "fdd_arfcn")]
+    out["utran_priority"] = (_csn_ints(rep, "utran_priority") or [None])[0]
+    out["geran_priority"] = (_csn_ints(rep, "geran_priority") or [None])[0]
+    return out
+
+
+def _uarfcn(u):
+    from .lte_rrc import uarfcn_dl
+    return uarfcn_dl(u)
 
 
 def _neighbours(b16):
@@ -578,10 +803,12 @@ def parse_l3(data):
             sel = _rest_selection(data[19:23])
             if sel:
                 out.update(sel)
+            out.update(_si3_rest(data[19:23]))
         elif mt == 0x1C:                                 # SI4
             out["mcc"], out["mnc"], out["lac"] = _lai(data[3:8])
             out.update(_cell_sel(data[8:10]))
             out.update(_rach(data[10:13]))
+            out.update(_si4_optional(data))
         elif mt in (0x1A, 0x02, 0x03):                   # SI2, SI2bis, SI2ter : voisines
             nb = _neighbours(data[3:19])
             out["neighbours"] = nb
@@ -589,6 +816,8 @@ def parse_l3(data):
             if mt == 0x1A:
                 out["ncc_permitted"] = [i for i in range(8) if (data[19] >> i) & 1]
                 out.update(_rach(data[20:23]))
+        elif mt == 0x07:                                 # SI2quater : 4G et 3G annoncées
+            out.update(_si2quater(data[3:23]))
         elif mt == 0x19:                                 # SI1 : canaux de la cellule
             out["cell_channels"] = _neighbours(data[3:19])
             out.update(_rach(data[19:22]))
@@ -615,8 +844,36 @@ def summarize(dec):
             cell["neighbours"] = sorted(set(cell.get("neighbours", [])) | set(m["neighbours"]))
         if m["type"] == "SI2" and "ba_ext" in m:
             cell["ba_ext"] = m["ba_ext"]
+        if m["type"] == "SI3":
+            for k in ("gprs_ind", "si2quater_ind"):
+                if k in m:
+                    cell[k] = m[k]
+        if m["type"] == "SI2quater" and "eutran" in m:
+            q = cell.setdefault("si2quater", dict(eutran=[], utran=[], parts=[]))
+            if m.get("index") not in q["parts"]:
+                q["parts"].append(m.get("index"))
+                q["eutran"] += [e for e in m["eutran"] if e["earfcn"] not in {x["earfcn"] for x in q["eutran"]}]
+                q["utran"] += [u for u in m["utran"] if u["uarfcn"] not in {x["uarfcn"] for x in q["utran"]}]
+            q["count"] = m.get("count")
+            for k in ("geran_priority", "utran_priority"):
+                if m.get(k) is not None:
+                    q[k] = m[k]
         if m["type"] == "SI1" and m.get("cell_channels"):
             cell["cell_channels"] = m["cell_channels"]
+        if m["type"] == "SI4" and m.get("cbch") and "cbch" not in cell:
+            cell["cbch"] = dict(m["cbch"])
+    rx = dec.get("cbch_rx")
+    if rx:
+        cb = cell.setdefault("cbch", {})
+        cb.update(blocks=rx["blocks"], decoded=rx["decoded"], null=rx["null"])
+        msgs, seen = [], set()
+        for h in rx["pages"]:
+            msg = parse_cb_message(bytes.fromhex(h))
+            key = (msg["serial"], msg["message_id"], msg["page"])
+            if key not in seen:
+                seen.add(key)
+                msgs.append(msg)
+        cb["messages"] = msgs
     if "mcc" in cell:
         from .lte_rrc import operator_name
         cell["operator"] = operator_name(cell["mcc"], cell["mnc"])

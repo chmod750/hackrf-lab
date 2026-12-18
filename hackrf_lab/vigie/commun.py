@@ -167,6 +167,23 @@ RULES = {
                           fp="Cellule très lointaine (> 15 km) ; opérateur qui ne synchronise qu'une partie de ses sites."),
     "nr_desynchro": dict(v=1, src="HackRF Lab (synchronisation TDD exigée en 3,5 GHz)",
                          fp="Cellule très lointaine ; détection d'un SSB fantôme."),
+    "gsm_sans_4g": dict(v=1, src="HackRF Lab (SI2quater ; méthode publiée des SMS blasters : garder les téléphones en 2G)",
+                        fp="SI2quater non lu (balise faible, capture courte : jugé seulement si le SI3 dit qu'il n'est "
+                           "pas diffusé) ; aucun cas réel vu, la 2G étant arrêtée sur le lieu des essais."),
+    "gsm_retrogradation": dict(v=1, src="HackRF Lab (pendant 2G de « retrogradation »)",
+                               fp="Aucune connue : les opérateurs mettent la 2G en priorité basse."),
+    "gsm_4g_autres": dict(v=1, src="HackRF Lab", fp="Station en limite de deux régions de fréquences ; 4G de "
+                                                     "l'opérateur reçue ici sur d'autres bandes que celles annoncées."),
+    "umts_absente": dict(v=1, src="HackRF Lab", fp="Porteuse 3G trop faible pour la synchronisation ici (antenne, "
+                                                    "bâtiment) : vue arrêtée alors qu'elle émet."),
+    "umts_retrogradation": dict(v=1, src="HackRF Lab (pendant 3G de « retrogradation »)", fp="Aucune connue."),
+    "umts_horloge": dict(v=1, src="HackRF Lab", fp="Porteuse 3G faible (peu de blocs BCH lus) : mesure moins précise."),
+    "ul_acces": dict(v=1, src="HackRF Lab (voie montante 4G, énergie seulement)",
+                     fp="Téléphone qui se connecte près de l'antenne de réception ; heure de pointe ; seuils non "
+                        "calibrés sur une vraie fausse antenne."),
+    "heure_reseau": dict(v=1, src="HackRF Lab (heure du SIB16 4G et du SIB9 5G, réglée par GPS chez les opérateurs)",
+                         fp="Horloge du PC décalée (toutes les cellules alors décalées ensemble : noté info) ; aucun "
+                            "opérateur français ne diffusait l'heure lors des essais (décembre 2026)."),
     "nr_horloge": dict(v=2, src="HackRF Lab", fp="Raies du HackRF dans le bloc SSB, et HackRF qui chauffe : corrigé "
                                                  "(raies retirées, horloge 4G remesurée après la 5G)."),
 }

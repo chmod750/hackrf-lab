@@ -150,7 +150,7 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 
 ![Ce que le réseau annonce : porteuses déclarées par opérateur (✓ reçue, ✗ non trouvée)](docs/img/cells-annonce.webp)
 
-**Détail 2G.** Dans les bandes 900 et 1800 MHz, les **balises GSM** (2G) sont repérées puis lues sur une capture de 2 s : synchronisation (BSIC, numéro de trame), messages système SI1 à SI4 (**opérateur**, zone **LAC**, identité de cellule, voisines, paramètres de resélection, restrictions d'accès) et appels de recherche (comptés).
+**Détail 2G.** Dans les bandes 900 et 1800 MHz, les **balises GSM** (2G) sont repérées puis lues sur une capture de 2 s : synchronisation (BSIC, numéro de trame), messages système SI1 à SI4 (**opérateur**, zone **LAC**, identité de cellule, voisines, paramètres de resélection, restrictions d'accès), **SI2quater** (porteuses 4G et 3G vers lesquelles la balise renvoie les téléphones, avec leurs priorités : colonne « Retour 4G »), indicateurs GPRS du SI3, et appels de recherche (comptés). Le **CBCH** (diffusion cellulaire) annoncé dans le SI4 est lu quand il est sur la porteuse de balise : nom de zone, alertes publiques.
 
 ![Balises 2G : opérateur, LAC, cellule, BSIC, resélection et paging (balises synthétiques)](docs/img/cells-2g.webp)
 
@@ -158,8 +158,10 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 - **synchronisation** (PSS/SSS) : identifiant physique **PCI** ;
 - **MIB** : largeur de la porteuse (1,4 à 20 MHz), nombre d'antennes (1, 2 ou 4) ;
 - **SIB1** : **opérateur** (**PLMN** = **MCC**, indicatif du pays, + **MNC**, numéro du réseau, par exemple 208-15 ; une antenne partagée en annonce plusieurs), zone **TAC**, identité de la cellule (**ECI** = numéro de station × 256 + numéro de secteur), bande ;
-- **autres SIB** (option « Lire aussi les autres SIB », activée par défaut), avec pycrate : SIB2 (puissance d'émission, **5G NSA**, restrictions d'accès), SIB3 et SIB5 (priorités, **autres porteuses** de l'opérateur), SIB4 (nombre de cellules voisines, sans leurs identifiants), SIB6 et SIB7 (**3G** et **2G** encore annoncées), SIB24 (**5G autonome**), SIB10 à 12 (**alertes** FR-Alert / ETWS). Sans pycrate : liste des SIB et octets bruts ;
+- **autres SIB** (option « Lire aussi les autres SIB », activée par défaut), avec pycrate : SIB2 (puissance d'émission, **5G NSA**, restrictions d'accès), SIB3 et SIB5 (priorités, **autres porteuses** de l'opérateur), SIB4 (nombre de cellules voisines, sans leurs identifiants), SIB6 et SIB7 (**3G** et **2G** encore annoncées), SIB24 (**5G autonome**), SIB10 à 12 (**alertes** FR-Alert / ETWS), SIB16 (**heure du réseau**, comparée à celle du PC). Sans pycrate : liste des SIB et octets bruts ;
 - **appels de recherche** (paging) : comptés, jamais identifiés ;
+- **LTE-M** : annoncé dans le MIB (SIB1 dédié aux objets connectés) ;
+- **voie montante** (téléphones → station) : énergie seulement, sur 0,4 s, par blocs de 180 kHz × 1 ms : part des blocs de données occupés, contrôle aux bords (PUCCH), salves d'accès (PRACH). Vue d'ici, un téléphone proche de l'antenne domine ;
 - **charge** : part des blocs de ressources (RB) du canal de données qui portent du signal, sur 200 ms, avec la pointe et la taille moyenne de la zone de contrôle (CFI). Mesurée sur l'énergie seulement, sans rien décoder ni distinguer aucun téléphone, quand une capture contient toute la porteuse. Les cellules voisines du même opérateur, sur la même fréquence, ajoutent leur énergie : la valeur est un majorant, marqué « ≤ » quand le signal est faible (RSB < 6 dB).
 
 ![Tableau 4G détaillé : PCI, antennes, opérateur, TAC, station, signal, charge, SIB lus (données anonymisées)](docs/img/cells-4g.webp)
@@ -170,6 +172,14 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 - **SIB1** : **opérateur** (PLMN), zone **TAC**, identité de la cellule (**NCI**), étendue de la porteuse, trame TDD, puissance des SSB, seuil d'accès, SIB annoncés. Ses répétitions sont additionnées, ce qui le rend lisible même sous le bruit ;
 - **SIB2 à 5** : priorités de resélection, autres porteuses 5G, porteuses 4G annoncées ;
 - **activité** : **charge** (en vue partielle : seule la largeur captée, environ 17 MHz, est vue) et **appels de recherche** (comptés, jamais identifiés ; en 5G NSA, les téléphones sont appelés par la 4G, seuls ceux en 5G autonome le sont ici).
+
+**5G sous 3 GHz.** Dans les captures des bandes 4G (700 à 2600 MHz), les SSB à 15 kHz (cas A, 4 faisceaux au plus) sont cherchés sur la grille de synchronisation (GSCN) de chaque bande : 5G partagée avec une porteuse 4G (**DSS**, l'opérateur est alors celui de la porteuse 4G) ou porteuse 5G à part entière. PCI, faisceaux, MIB et horloge.
+
+**3G (UMTS).** Chaque porteuse 3G annoncée par la 4G (SIB6) est captée 0,8 s : synchronisation (P-SCH), code d'embrouillage (les 512 essayés sur le pilote CPICH), puis canal de diffusion (BCH, code convolutif, CRC) : MIB (opérateur), SIB3 (accès), SIB19 (priorités vers la 4G). Une porteuse annoncée mais muette a en général été rendue à la 4G.
+
+**Objets connectés.** Les porteuses **NB-IoT** (180 kHz) sont cherchées dans les bandes 700, 800 et 900 MHz (synchronisation NPSS, identifiant de cellule par le NSSS) et situées par rapport à la 4G : dans une porteuse, dans sa bande de garde, ou seules.
+
+**Synchronisation entre stations.** La carte ⏱️ suit, recherche après recherche, la part des paires de cellules alignées : instant de trame en 4G (par opérateur), début de demi-trame des SSB en 5G TDD. Un réseau calé sur le GPS reste aligné à quelques dizaines de µs.
 
 La lecture est détaillée dans [Méthodes de mesure](#méthodes-de-mesure).
 
@@ -455,14 +465,20 @@ hackrf_lab/
   cells.py        recherche des antennes relais : 4G par bande (captures, gain, SIB1 et autres SIB, porteuses annoncées et recherche ciblée, repliements),
                   balises 2G, passe 5G (SSB, SIB1 à 5) ; horloge des cellules
   vigie/          indices de fausse antenne relais (référence = recherches plus anciennes) : commun.py (niveaux, règles,
-                  référence), lte.py, nr.py, gsm.py (signes par génération), profil.py (IMSI catcher / SMS blaster),
-                  analyse.py (une recherche entière)
+                  référence), lte.py, nr.py, gsm.py, umts.py (signes par génération), heure.py (heure du réseau), montante.py
+                  (voie montante 4G), synchro.py (synchronisation au fil des recherches), profil.py (IMSI catcher /
+                  SMS blaster), analyse.py (une recherche entière)
   tetra.py        TETRA : π/4-DQPSK, salves de synchronisation (identité), AACH (usage des créneaux), SYSINFO,
                   type des PDU du canal de contrôle (jamais ouvertes) ; émetteur synthétique pour les tests
   gsm.py          balises GSM (2G) : détection du FCCH
-  gsm_rx.py       balises GSM : GMSK, SCH (BSIC, trame), messages système SI1–4, paging, listes de fréquences ; salves de la voie montante
+  gsm_rx.py       balises GSM : GMSK, SCH (BSIC, trame), messages système SI1–4 et SI2quater, CBCH (diffusion cellulaire),
+                  paging, listes de fréquences ; salves de la voie montante
   gsm_tx.py       émetteur GSM synthétique, pour les tests seulement
-  nr.py           5G NR (n78) : SSB, PSS/SSS (PCI), faisceaux (DMRS), PBCH et DCI (code polaire), MIB
+  nr.py           5G NR (n78, et sous 3 GHz à 15 kHz) : SSB, PSS/SSS (PCI), faisceaux (DMRS), PBCH et DCI (code polaire), MIB
+  umts.py         3G UMTS : P-SCH, code d'embrouillage (CPICH), P-CCPCH, BCH (Viterbi, CRC), MIB et SIB (pycrate)
+  umts_tx.py      émetteur 3G synthétique, pour les tests seulement
+  nbiot.py        NB-IoT : NPSS, NSSS (identifiant de cellule), place par rapport à la 4G
+  lte_ul.py       voie montante 4G : énergie par bloc de 180 kHz × 1 ms (données, contrôle, accès)
   nr_tables.py    tables des codes polaire et LDPC (TS 38.212)
   nr_sib1.py      5G NR : SIB1 puis SIB2 à 5 (CORESET#0, fenêtres SI, PDCCH et DCI SI-RNTI, PDSCH, répétitions, RRC),
                   paging (P-RNTI, PCCH, comptes seulement), charge (vue partielle)

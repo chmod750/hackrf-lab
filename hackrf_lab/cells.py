@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 
 from . import gsm, gsm_rx, lte, lte_rrc, radio as radio_mod
-from . import nr as nr5g, nr_sib1
+from . import lte_ul, nbiot, nr as nr5g, nr_sib1, umts
 
 FS = 20e6
 HALF = FS / 2 - 0.7e6        # demi-largeur explorée par lte.scan dans une capture
@@ -44,6 +44,15 @@ CLOCK_SUSPECT_PPM = 0.1     # deux fois la tolérance de la norme
 DC_SUSPECT_DB = 8.0
 GSM_SECONDS = 2.0          # capture des balises GSM : un cycle complet des 8 messages système (1,9 s)
 GSM_MAX_CARRIERS = 8
+UMTS_SECONDS = 0.8         # capture d'une porteuse 3G : le SIB19 revient toutes les 64 trames (0,64 s)
+UMTS_OFFSET = 3e6          # porteuse 3G à 3 MHz du centre de capture (raie centrale de la radio à l'écart)
+UMTS_MAX_CARRIERS = 6
+NR_LOW = {"B28": "n28", "B20": "n20", "B8": "n8", "B3": "n3", "B1": "n1", "B7": "n7"}   # bande 4G → 5G (DSS)
+NBIOT_BANDS = ("B20", "B8", "B28")   # bandes où les opérateurs placent le NB-IoT (objets connectés)
+NBIOT_SECONDS = 0.045      # NPSS toutes les 10 ms, NSSS toutes les 20 ms : quatre trames
+NR_LOW_SECONDS = 0.06      # SSB toutes les 20 ms : trois salves au moins
+UL_SECONDS = 0.4           # capture d'une voie montante 4G (énergie seulement)
+UL_GROUP_MHZ = 14.0        # porteuses montantes réunies dans une même capture de 20 MHz
 PAGING_FRAMES = 100        # 1 s d'appels de recherche au plus (vraies cellules mesurées : 2 à 47 appels/s)
 
 
@@ -407,6 +416,24 @@ def _lte_scan_job(raw, fc, f_lo, f_hi, tag, guess, wide, gsm_band, t):
         beacons = gsm.detect_fcch(x, FS, fc, f_lo, f_hi, ppm=guess or 0.0)
         for b in beacons:
             b["t"] = t
+    # 5G partagée avec la 4G (DSS) dans les bandes sous 3 GHz : SSB à 15 kHz sur la grille GSCN de la bande
+    nrb = NR_LOW.get(tag)
+    if nrb:
+        lo_b, hi_b = nr5g.LOW_BANDS[nrb][:2]
+        try:
+            found = nr5g.scan(x[:int(FS * NR_LOW_SECONDS)], FS, fc, f_lo=max(f_lo, lo_b * 1e6), f_hi=min(f_hi, hi_b * 1e6),
+                              ppm=guess or 0.0, scs=15e3)
+        except Exception as e:  # une lecture ratée ne doit pas arrêter la recherche
+            found = [dict(error=f"{type(e).__name__}: {e}")]
+        res["nr_low"] = [dict(e, band=nrb, t=t, capture_fc=fc, ppm_guess=guess or 0.0) for e in found
+                         if e.get("cells") or e.get("error")]
+    if tag in NBIOT_BANDS:
+        try:
+            nb = nbiot.scan(x[:int(FS * NBIOT_SECONDS)], FS, fc, f_lo, f_hi, ppm=guess or 0.0)
+        except Exception:  # une lecture ratée ne doit pas arrêter la recherche
+            nb = []
+        res["nbiot"] = [dict(e, f_mhz=float(e["f_mhz"]), band=tag, t=t, off_mhz=round(abs(float(e["f_mhz"]) - fc / 1e6), 2))
+                        for e in nb]
     return res, beacons
 
 
@@ -432,6 +459,8 @@ def _lte_centered_job(raw, f, ppm, si, sensitive, t):
             if si and c.get("sib1") and c.get("_sync"):
                 try:
                     c["si"] = lte.read_si(x[s0:], FS, c)
+                    for s in c["si"]:            # instant de la capture (s, depuis le début de la recherche) :
+                        s["t"] = round(t + s0 / FS, 3)   # l'heure du SIB16 lui est comparée
                 except Exception as e:  # une lecture ratée ne doit pas arrêter la recherche
                     c["si_error"] = f"{type(e).__name__}: {e}"
                 _paging(x[s0:], c)
@@ -479,6 +508,108 @@ def _gsm_job(raw, fc, grp, err, t):
             d["cell_error"] = f"{type(e).__name__}: {e}"
         out.append(d)
     return out
+
+
+def _merge_nr_low(lst, e):
+    """SSB 5G sous 3 GHz vus dans plusieurs captures : une entrée par fréquence, la mieux lue."""
+    if e.get("error"):
+        return
+    old = next((o for o in lst if o["ss_ref_mhz"] == e["ss_ref_mhz"]), None)
+    if old is None:
+        lst.append(e)
+    elif _nr_rank(e) > _nr_rank(old):
+        lst[lst.index(old)] = e
+    lst.sort(key=lambda o: o["ss_ref_mhz"])
+
+
+def _merge_nbiot(lst, e):
+    """Une porteuse NB-IoT par fréquence (à 5 kHz près) ; plusieurs identifiants de cellule possibles (sites
+    entendus dans des captures différentes)."""
+    # repliement : le filtre du HackRF laisse passer un signal fort à une fréquence d'échantillonnage (20 MHz) près ;
+    # même identifiant de cellule à ±FS, on garde la lecture la plus proche du centre de sa capture
+    fs_mhz = FS / 1e6
+    for o in list(lst):
+        if e.get("pci") is not None and e.get("pci") in (o.get("pcis") or []) and \
+                abs(abs(o["f_mhz"] - e["f_mhz"]) - fs_mhz) < 0.01:
+            if e.get("off_mhz", 0) >= o.get("off_mhz", 0):
+                return
+            o["pcis"].remove(e["pci"])
+            if not o["pcis"]:
+                lst.remove(o)
+    old = next((o for o in lst if abs(o["f_mhz"] - e["f_mhz"]) < 0.006), None)
+    if old is None:
+        e = dict(e, pcis=[e["pci"]] if e.get("pci") is not None else [], seen=1)
+        lst.append(e)
+        lst.sort(key=lambda o: o["f_mhz"])
+        return
+    old["seen"] += 1
+    if e.get("pci") is not None and e["pci"] not in old["pcis"]:
+        old["pcis"].append(e["pci"])
+    if e["q"] > old["q"]:
+        old.update({k: v for k, v in e.items() if k not in ("pcis", "seen")})
+
+
+def nbiot_modes(result):
+    """Place de chaque NB-IoT par rapport aux porteuses 4G reçues, et opérateur de la porteuse 4G voisine."""
+    lte_cells = [c for c in result.get("cells", []) if c.get("confirmed") and not c.get("ghost") and c.get("mib")]
+    for e in result.get("nbiot") or []:
+        mode, host = nbiot.mode_of(e["f_mhz"], lte_cells)
+        e["mode"] = mode
+        e["lte_f_mhz"] = round(host["f_dl_hz"] / 1e6, 1) if host else None
+        e["operator"] = _operator(host) if host else None
+    return result
+
+
+def nr_low_operators(result):
+    """Opérateur de chaque SSB 5G sous 3 GHz : celui de la porteuse 4G qui le contient (DSS : même porteuse
+    partagée), et horloge de chaque cellule rapportée à celle de la radio (ppm)."""
+    lte_cells = [c for c in result.get("cells", []) if c.get("confirmed") and not c.get("ghost") and c.get("mib")]
+    for e in result.get("nr_low") or []:
+        f = e["ss_ref_mhz"]
+        host = [c for c in lte_cells if abs(c["f_dl_hz"] / 1e6 - f) < c["mib"]["bw_mhz"] / 2]
+        host.sort(key=lambda c: -(c.get("snr_db") or -99))
+        e["lte_f_mhz"] = round(host[0]["f_dl_hz"] / 1e6, 1) if host else None
+        e["operator"] = _operator(host[0]) if host else None
+        for c in e.get("cells", []):
+            if c.get("cfo_hz") is not None:
+                c["ppm"] = round(c["cfo_hz"] / (f * 1e6) * 1e6 + (e.get("ppm_guess") or 0.0), 3)
+    return result
+
+
+def ul_carrier(c):
+    """Porteuse montante d'une cellule 4G FDD (MHz) : SIB2 si lu, sinon EARFCN montant = descendant + 18 000
+    (TS 36.101) ; largeur dans c["_ul_bw"] (SIB2, sinon celle de la descendante)."""
+    s2 = sib_content(c).get("2") or {}
+    bw = s2.get("ul_bw_mhz") or (c.get("mib") or {}).get("bw_mhz")
+    if not bw:
+        return None
+    f = (s2.get("ul") or {}).get("f_mhz")
+    if f is None:
+        n = (c.get("band") or {}).get("earfcn")
+        u = lte_rrc.earfcn_ul(n + 18000) if n is not None else None
+        f = u and u["f_mhz"]
+    if f is None:
+        return None
+    c["_ul_bw"] = bw
+    return f
+
+
+def _ul_job(raw, fc, carriers):
+    """Voies montantes d'une capture : [(f MHz, largeur MHz)] → mesures d'énergie (lte_ul.measure)."""
+    x = _iq(raw)
+    return [lte_ul.measure(x, FS, f * 1e6 - fc, bw) for f, bw in carriers]
+
+
+def _umts_job(raw, fc, f, ppm, t):
+    """Porteuse 3G d'une capture : cellules (code primaire, Ec/Io, horloge), MIB et SIB lus."""
+    x = _iq(raw)
+    r = umts.scan_carrier(x, FS, f_rel=f - fc, cfo_hz=ppm * 1e-6 * f)
+    for c in r.get("cells", []):
+        c["ppm"] = round(c["cfo_hz"] / f * 1e6, 3)
+        if c["sib"].get("mcc"):
+            c["operator"] = lte_rrc.operator_name(c["sib"]["mcc"], c["sib"]["mnc"])
+    r["t"] = t
+    return r
 
 
 def _measure(x, c, fc, t):
@@ -670,7 +801,7 @@ class CellSurvey:
                       n_cells=len(self.state["cells"]))
 
     def _run(self, bands, lna, vga, amp, seconds, nr, store, keep, note, antenna="", rf_filter="", si=True,
-             targeted=True, gsm_decode=True, kind="hackrf", gain_db=40):
+             targeted=True, gsm_decode=True, kind="hackrf", gain_db=40, umts_read=True, ul_read=True):
         t0 = self._t0 = time.time()
         sel = [b for b in lte_rrc.DL_RANGES if b[2] in bands]
         lte_bands = [b for b in sel if b[2] != "n78"]
@@ -706,6 +837,10 @@ class CellSurvey:
                         ppm = res["ppm"]
                     for c in res["cells"]:
                         self._merge(result, c)
+                    for e in res.get("nr_low") or []:
+                        _merge_nr_low(result.setdefault("nr_low", []), e)
+                    for e in res.get("nbiot") or []:
+                        _merge_nbiot(result.setdefault("nbiot", []), e)
                     if beacons is not None:     # balises GSM (2G) dans la même capture : pour la vigie
                         g = result.setdefault("gsm", dict(bands=[], carriers=[]))
                         if band[2] not in g["bands"]:
@@ -783,6 +918,13 @@ class CellSurvey:
                         found = self._centered_take(result, fut)
                         result["targeted"].append(dict(f_mhz=a["f_mhz"], operators=a["operators"], found=found))
                     self._wait(jobs, took, "porteuses annoncées")
+                # voie montante 4G : énergie par RB et par ms des porteuses montantes (SIB2, ou écart duplex)
+                if ul_read and not self.stop_flag.is_set():
+                    self._ul_pass(result, Path(tmp), gain, amp, pool)
+                # 3G : porteuses annoncées par les SIB6 (UMTS 900 et 2100), une capture de UMTS_SECONDS chacune ;
+                # code primaire, Ec/Io, MIB (opérateur) et SIB3 / SIB19 (priorités vers la 4G)
+                if umts_read and si and not self.stop_flag.is_set():
+                    self._umts_pass(result, Path(tmp), gain, amp, ppm if ppm is not None else hint, pool)
                 # horloge : dérive du HackRF, puis contre-vérification des cellules hors tolérance avec une
                 # capture décalée de 3 MHz (un « fantôme » du récepteur dépend du centre de capture et disparaît)
                 if clock_analysis(result) and not self.stop_flag.is_set():
@@ -856,6 +998,90 @@ class CellSurvey:
             result["captures"].append(dict(fc=fc, band="GSM", seconds=GSM_SECONDS, **info))
             jobs.append((grp, pool.submit(_gsm_job, raw, fc, grp, err, self._t())))
         return jobs
+
+    def _ul_pass(self, result, tmp, gain, amp, pool):
+        """Voies montantes des cellules 4G confirmées, regroupées par captures de 20 MHz ; résultat recopié dans
+        c["ul"] de chaque cellule qui partage la porteuse montante."""
+        ul = {}
+        for c in result["cells"]:
+            if not c.get("confirmed") or c.get("ghost") or (c.get("band") or {}).get("mode") != "FDD":
+                continue
+            u = ul_carrier(c)
+            if u:
+                ul.setdefault(u, []).append(c)
+        if not ul:
+            return
+        fs_ = sorted(ul)
+        groups, cur = [], []
+        for f in fs_:
+            bw = ul[f][0]["_ul_bw"]
+            if cur and (f + bw / 2) - (cur[0] - ul[cur[0]][0]["_ul_bw"] / 2) > UL_GROUP_MHZ:
+                groups.append(cur)
+                cur = []
+            cur.append(f)
+        if cur:
+            groups.append(cur)
+        self.state["steps"] += len(groups)
+        jobs = []
+        for k, grp in enumerate(groups):
+            if self.stop_flag.is_set():
+                break
+            lo = grp[0] - ul[grp[0]][0]["_ul_bw"] / 2
+            hi = grp[-1] + ul[grp[-1]][0]["_ul_bw"] / 2
+            # raie centrale de la radio : constante dans le temps, elle relève le bruit d'un seul RB (mesuré par RB)
+            fc = round((lo + hi) / 2, 1) * 1e6
+            self._emit(step=self.state["steps"] - len(groups) + k,
+                       message=f"4G : voie montante autour de {fc / 1e6:.1f} MHz ({UL_SECONDS:.1f} s)")
+            raw, info = self._capture_auto(tmp / "c.cs8", fc, UL_SECONDS, gain, amp)
+            result["captures"].append(dict(fc=fc, band="UL", seconds=UL_SECONDS, **info))
+            jobs.append((grp, pool.submit(_ul_job, raw, fc, [(f, ul[f][0]["_ul_bw"]) for f in grp])))
+
+        def took(grp, fut):
+            try:
+                res = fut.result()
+            except Exception as e:
+                res = [dict(error=f"{type(e).__name__}: {e}")] * len(grp)
+            for f, r in zip(grp, res):
+                for c in ul[f]:
+                    c["ul"] = dict(r or {}, f_mhz=f)
+        self._wait(jobs, took, "voies montantes 4G")
+        for cs in ul.values():
+            for c in cs:
+                c.pop("_ul_bw", None)
+
+    def _umts_pass(self, result, tmp, gain, amp, ppm, pool):
+        """Porteuses 3G annoncées (SIB6 des cellules 4G lues) : capture décalée de UMTS_OFFSET (raie centrale de la
+        radio hors de la porteuse), puis recherche des cellules et lecture du BCH sur un autre cœur."""
+        ann = {}
+        for o in announced(result)["operators"]:
+            for u in o.get("utra") or []:
+                if u.get("f_mhz"):
+                    a = ann.setdefault(u["f_mhz"], dict(f_mhz=u["f_mhz"], uarfcn=u.get("uarfcn"), band=u.get("band"),
+                                                        operators=[], priority=u.get("priority")))
+                    a["operators"].append(o["operator"])
+        u = result["umts"] = dict(carriers=[])
+        if not ann:
+            return
+        self.state["steps"] += len(ann)
+        jobs = []
+        for k, a in enumerate(sorted(ann.values(), key=lambda a: a["f_mhz"])[:UMTS_MAX_CARRIERS]):
+            if self.stop_flag.is_set():
+                break
+            self._emit(step=self.state["steps"] - len(ann) + k,
+                       message=f"3G annoncée ({', '.join(a['operators'])}) : {a['f_mhz']:.1f} MHz ({UMTS_SECONDS:.1f} s)")
+            fc = a["f_mhz"] * 1e6 + UMTS_OFFSET
+            raw, info = self._capture_auto(tmp / "c.cs8", fc, UMTS_SECONDS, gain, amp)
+            result["captures"].append(dict(fc=fc, band="3G", seconds=UMTS_SECONDS, **info))
+            jobs.append((a, pool.submit(_umts_job, raw, fc, a["f_mhz"] * 1e6, ppm or 0.0, self._t())))
+
+        def took(a, fut):
+            try:
+                r = fut.result()
+            except Exception as e:      # une porteuse illisible ne doit pas arrêter la recherche
+                r = dict(found=False, error=f"{type(e).__name__}: {e}")
+            u["carriers"].append(dict(a, **r))
+            u["carriers"].sort(key=lambda c: c["f_mhz"])
+        self._wait(jobs, took, "lecture des porteuses 3G")
 
     def _gsm_take(self, grp, fut):
         try:
@@ -986,7 +1212,7 @@ class CellSurvey:
                         si_jobs.append((e, c, fc, si, self._t(), pool.submit(
                             _nr_si_job, raw, fc, ss, c["pci"], ppm0, r["sib1"], e.get("period_ms") or 20.0)))
                         continue
-            self._nr_si_store(c, si)
+            self._nr_si_store(c, si, t_cap)
             self._emit(nr_ssb=result["nr_ssb"])
         if si_jobs:
             self._emit(message="5G : décodage des SIB2 à 5")
@@ -1001,13 +1227,15 @@ class CellSurvey:
                     self._nr_clock_point(c, e["ss_ref_mhz"], cc, ppm, fc, second=True, t=t_cap)
             except Exception as ex:
                 si = dict(ok=False, messages=[], why=f"{type(ex).__name__}: {ex}")
-            self._nr_si_store(c, si or si0)
+            self._nr_si_store(c, si or si0, t_cap)
             self._emit(nr_ssb=result["nr_ssb"])
 
     @staticmethod
-    def _nr_si_store(c, si):
+    def _nr_si_store(c, si, t=None):
         if si is None:
             return
+        if t is not None and (si.get("sibs") or {}).get("sib9"):
+            si["sibs"]["sib9"]["t"] = t      # instant de la capture : l'heure du SIB9 lui est comparée
         c["si_read"] = dict(si, messages=[{k: v for k, v in m.items() if k not in ("hex", "content")}
                                           for m in si.get("messages", [])])
         if si.get("sibs"):
@@ -1280,6 +1508,8 @@ def enrich(result):
             if s.get("hex") and (s.get("message") or {}).get("v") != lte_rrc.SI_DECODE_VERSION:
                 s["message"] = lte_rrc.parse_si_full(bytes.fromhex(s["hex"]))
     nr_operators(result)
+    nr_low_operators(result)
+    nbiot_modes(result)
     return result
 
 

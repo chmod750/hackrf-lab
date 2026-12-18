@@ -113,20 +113,36 @@ def gsm_cell_findings(carriers, only=None):
             out.append(_finding("moyen", "gsm_paging_absent",
                                 f"{where} ({op}) : aucun appel de recherche en {_sec(cc.get('seconds'))} s, alors qu'une autre balise "
                                 f"en diffuse {max(rates):.0f} par seconde : pas de réseau derrière la station ?"))
+        out += cbch_findings(c, where, op)
         out += assignment_findings(g, cells_, where, op)
         out += gprs_findings(g, others, where, op)
         out += uplink_findings(g, carriers, where, op)
     return out
 
 
+def cbch_findings(c, where, op):
+    """Messages de diffusion cellulaire : une alerte publique (FR-Alert / EU-Alert, identifiants 4370 à 4395)
+    reçue est signalée telle quelle ; les autres messages (nom de zone…) restent au tableau."""
+    out = []
+    for m in (c.get("cbch") or {}).get("messages") or []:
+        if 4370 <= m["message_id"] <= 4395 or 4352 <= m["message_id"] <= 4359:
+            txt = (m.get("text") or "")[:120]
+            out.append(_finding("info", "gsm_alerte", f"{where} ({op}) : message d'alerte n° {m['message_id']} "
+                                f"({m.get('id_name')}) diffusé : « {txt} »."))
+    return out
+
+
 def gprs_findings(g, others, where, op):
     """Balise sans SI13 (pas de données mobiles GPRS/EDGE) alors que les autres balises de l'opérateur en
     diffusent : une station 2G logicielle montée pour attirer des téléphones s'en passe souvent."""
-    si = set((g.get("cell") or {}).get("si") or [])
-    if len(si) < 3 or "SI13" in si:
+    c = g.get("cell") or {}
+    si = set(c.get("si") or [])
+    # l'indicateur GPRS du SI3 dit si un SI13 est diffusé, même quand on ne l'a pas lu
+    if "SI13" in si or c.get("gprs_ind") or (len(si) < 3 and c.get("gprs_ind") is None):
         return []
-    ref = [o for o in others if len(set(o["cell"].get("si") or [])) >= 3]
-    with13 = [o for o in ref if "SI13" in (o["cell"].get("si") or [])]
+    has13 = lambda o: "SI13" in (o["cell"].get("si") or []) or o["cell"].get("gprs_ind")
+    ref = [o for o in others if len(set(o["cell"].get("si") or [])) >= 3 or o["cell"].get("gprs_ind") is not None]
+    with13 = [o for o in ref if has13(o)]
     if not with13 or len(with13) < len(ref):
         return []
     return [_finding("moyen" if len(with13) >= 2 else "faible", "gsm_sans_gprs",
@@ -254,3 +270,50 @@ def assignment_findings(g, cells_, where, op):
         return [_finding("moyen", "gsm_assignations", f"{head} : balise inhabituellement occupée.")]
     return [_finding("faible", "gsm_assignations",
                      f"{head}, et aucun appel de recherche : pas de réseau derrière la station ?")]
+
+
+def lte_return_findings(carriers, lte_cells):
+    """Ce qu'une balise 2G annonce pour repartir vers la 4G (SI2quater), comparé aux cellules 4G de la même
+    recherche. Une vraie cellule 2G d'opérateur annonce ses porteuses 4G en priorité au-dessus de la 2G ; une
+    fausse station 2G (SMS blaster) veut garder les téléphones et n'en annonce aucune."""
+    from ..lte_rrc import operator_name
+    lte_by_op = {}
+    for c in lte_cells:
+        p = ((c.get("sib1") or {}).get("plmn") or [{}])[0]
+        op = p.get("operator") or (operator_name(p["mcc"], p["mnc"]) if p.get("mcc") else None)
+        if c.get("f_dl_hz"):
+            lte_by_op.setdefault(op, set()).add(round(c["f_dl_hz"] / 1e5) / 10)
+    out = []
+    for g in carriers:
+        c = g.get("cell") or {}
+        op = c.get("operator")
+        if not op:
+            continue
+        where = f"Balise GSM {_mhz(g['f_mhz'])} MHz ({op})"
+        q = c.get("si2quater")
+        own = lte_by_op.get(op) or set()
+        if q is None:
+            if c.get("si2quater_ind") is False and own:
+                out.append(_finding("moyen", "gsm_sans_4g", f"{where} : n'annonce aucune porteuse 4G (pas de SI2quater, "
+                                    f"d'après son SI3), alors que l'opérateur a {len(own)} porteuse(s) 4G reçue(s) ici : "
+                                    "une station 2G qui ne renvoie pas vers la 4G garde les téléphones."))
+            continue
+        eu = q.get("eutran") or []
+        if not eu:
+            if own:
+                out.append(_finding("moyen", "gsm_sans_4g", f"{where} : SI2quater sans porteuse 4G, alors que l'opérateur "
+                                    f"a {len(own)} porteuse(s) 4G reçue(s) ici."))
+            continue
+        gp = q.get("geran_priority")
+        ep = [e["priority"] for e in eu if e.get("priority") is not None]
+        if gp is not None and ep and gp > max(ep):
+            out.append(_finding("moyen", "gsm_retrogradation", f"{where} : priorité de la 2G ({gp}) au-dessus de celle des "
+                                f"porteuses 4G annoncées ({max(ep)} au plus) : les téléphones restent en 2G."))
+        listed = {e["f_mhz"] for e in eu if e.get("f_mhz") is not None}
+        if own and listed and not (own & listed) and len(q.get("parts") or []) >= (q.get("count") or 0) + 1:
+            out.append(_finding("faible", "gsm_4g_autres", f"{where} : les {len(listed)} porteuses 4G annoncées "
+                                "(SI2quater complet) ne sont aucune de celles de l'opérateur reçues ici."))
+        if not any(f["code"] in ("gsm_retrogradation", "gsm_4g_autres") and f["text"].startswith(where) for f in out):
+            out.append(_finding("info", "gsm_sans_4g", f"{where} : renvoie vers {len(eu)} porteuse(s) 4G (SI2quater)"
+                                + (f", en priorité {max(ep)} contre {gp} pour la 2G." if ep and gp is not None else ".")))
+    return out

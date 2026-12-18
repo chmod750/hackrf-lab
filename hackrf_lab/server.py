@@ -735,6 +735,10 @@ async def cells_get(cid: str, compare_to: Optional[str] = None):
     d["summary"] = cells.summary(d)
     d["announced"] = cells.announced(d)
     try:
+        d["sync"] = await run_in_threadpool(lambda: vigie.sync_timeline(d, _cells_before(d.get("created"), 30)))
+    except Exception as e:   # comme la vigie : ne jamais empêcher l'affichage
+        d["sync"] = dict(error=f"{type(e).__name__}: {e}")
+    try:
         d["sites"] = await run_in_threadpool(lambda: cells.sites(d, _cells_before(d.get("created"))))
     except Exception as e:   # comme la vigie : ne jamais empêcher l'affichage
         d["sites"] = dict(error=f"{type(e).__name__}: {e}")

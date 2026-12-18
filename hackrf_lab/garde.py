@@ -460,4 +460,8 @@ class Garde:
                 obs.append((e["t"], e["arfcn"], e["f_mhz"], e["operator"], c.get("lac"), c.get("bsic")))
         obs.sort(key=lambda o: o[0])
         fs += vigie.gsm_history_findings([target], obs)
+        # retour vers la 4G (SI2quater) : comparé aux cellules 4G de la dernière recherche enregistrée
+        last = max(self.load_searches() or [], key=lambda r: r.get("created", 0), default=None)
+        lte = [c for c in (last or {}).get("cells", []) if c.get("confirmed") and not c.get("ghost")]
+        fs += vigie.lte_return_findings([target], lte)
         return fs

@@ -4,9 +4,12 @@ from __future__ import annotations
 from .. import cells as C
 from .commun import HISTORY_WINDOW, LEVELS, Reference, _band, _entries, _f, _finding, _mhz, fr, verdict
 from .lte import check_cell, jamming_findings, lte_sync_findings, tac_alone
-from .nr import nr_clock_findings, nr_findings, nr_history_findings, nr_sync_findings
-from .gsm import _cgi, _gsm_obs, gsm_cell_findings, gsm_history_findings
+from .nr import nr_clock_findings, nr_findings, nr_history_findings, nr_low_findings, nr_sync_findings
+from .gsm import _cgi, _gsm_obs, gsm_cell_findings, gsm_history_findings, lte_return_findings
 from .profil import profile
+from .heure import time_findings
+from .umts import umts_findings
+from .montante import ul_findings
 
 def analyse(result, history_results):
     """Analyse d'une recherche contre les recherches plus anciennes. → dict pour l'interface."""
@@ -83,6 +86,7 @@ def analyse(result, history_results):
                                  f"cellules 4G{chk} (une station GSM tient ±0,05 ppm ; une station logicielle 2G sur SDR, "
                                  "type OpenBTS/Osmocom, dérive bien plus)."))
         glob += gsm_cell_findings(gsm.get("carriers", []))
+        glob += lte_return_findings(gsm.get("carriers", []), cur)
         glob += gsm_history_findings(gsm.get("carriers", []), _gsm_obs(checked))
         # identité déjà vue sur un autre canal dans les recherches précédentes (A4 de SnoopSnitch, dans le temps)
         seen = {}
@@ -104,6 +108,10 @@ def analyse(result, history_results):
     glob += nr_clock_findings(result.get("nr_ssb") or [])
     glob += nr_sync_findings(result.get("nr_ssb") or [])
     glob += nr_history_findings(result, hist)
+    glob += time_findings(result)
+    glob += nr_low_findings(result)
+    glob += umts_findings(result)
+    glob += ul_findings(result, hist)
     glob += jamming_findings(result, hist, any(g["code"].startswith("gsm_") and g["level"] != "info" for g in glob))
     n_flag = {lv: sum(1 for x in cells_out if x["verdict"] == lv) for lv in LEVELS}
     worst = verdict([dict(level=x["verdict"]) for x in cells_out] + glob)

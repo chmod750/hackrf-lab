@@ -3,7 +3,7 @@ from __future__ import annotations
 
 
 # Profil probable de la fausse antenne. Signes propres à un usage ; les autres valent pour les deux.
-SMS_SIGNS = {"gsm_assignations", "brouillage_4g", "gsm_lac_cycle", "gsm_passage"}
+SMS_SIGNS = {"gsm_assignations", "brouillage_4g", "gsm_lac_cycle", "gsm_passage", "gsm_sans_4g", "gsm_retrogradation"}
 IMSI_SIGNS = {"gsm_paging_imsi", "gsm_t3212", "paging_imsi"}
 WEIGHT = {"fort": 3, "moyen": 2, "faible": 1}
 PROFILE_TEXT = {
