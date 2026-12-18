@@ -186,7 +186,7 @@ const Cells = {
     const title = i >= 0 ? `<b>${t.slice(0, i).trim()}</b> ${t.slice(i)}` : `<b>${t}</b>`;
     return `<details class="cl-overview cl-sec" data-sec="${key}"${isOpen ? " open" : ""}><summary>${title}</summary>${html.slice(m[0].length)}</details>`;
   },
-  // Vue d'ensemble : une ligne par cellule, 2G, 4G et 5G dans le même format (détails dans les sections suivantes)
+  // Vue d'ensemble : une ligne par cellule, de la 2G à la 5G et NB-IoT, dans le même format (détails dans les sections suivantes)
   // Charge d'une cellule 4G : part des RB occupés (énergie seulement), mesure au meilleur RSB
   loadOf(c) {
     const ms = c.load || [], key = (m) => [m.snr_db ?? -99, parseInt(String(m.rb_used || "0/1"), 10), m.subframes || 0];

@@ -115,7 +115,7 @@ d'un coup d'œil quelle part de la trame est comprise : 100 % « norme » pour u
 </ol>
 <p>Le PortaPack sait aussi le faire seul : application <i>ADS-B RX</i>.</p>
 
-<h2>11. Atelier : les antennes relais 4G</h2>
+<h2>11. Atelier : les antennes relais (2G à 5G)</h2>
 <p>Chaque antenne relais diffuse en permanence, pour que les téléphones la trouvent, des informations destinées à tous. L'onglet <b>📶 Antennes relais</b> les lit, bande par bande, sans rien émettre.</p>
 <ol>
   <li><b>Synchronisation</b> : toutes les 5 ms, deux symboles au centre de la porteuse. Le <b>PSS</b> (3 séquences de Zadoff-Chu possibles) donne le rythme ; le <b>SSS</b> (168 séquences) donne la trame et, avec le PSS, l'identifiant physique <b>PCI</b> = 3 × N<sub>ID1</sub> + N<sub>ID2</sub> (0 à 503).</li>

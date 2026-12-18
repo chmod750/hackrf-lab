@@ -117,7 +117,7 @@ at a glance how much of the frame is understood: 100 % “standard” for an ADS
 </ol>
 <p>The PortaPack can also do it on its own: <i>ADS-B RX</i> application.</p>
 
-<h2>11. Workshop: 4G cell towers</h2>
+<h2>11. Workshop: cell towers (2G to 5G)</h2>
 <p>Every cell tower constantly broadcasts information meant for everyone, so that phones can find it. The <b>📶 Cell towers</b> tab reads it, band by band, without transmitting anything.</p>
 <ol>
   <li><b>Synchronisation</b>: every 5 ms, two symbols at the centre of the carrier. The <b>PSS</b> (3 possible Zadoff-Chu sequences) gives the timing; the <b>SSS</b> (168 sequences) gives the frame and, with the PSS, the physical identifier <b>PCI</b> = 3 × N<sub>ID1</sub> + N<sub>ID2</sub> (0 to 503).</li>

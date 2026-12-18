@@ -275,7 +275,7 @@
         <label class="check"><input id="cl-umts" type="checkbox" checked> Lire les porteuses 3G annoncées par la 4G (0,8 s de capture chacune)</label>
         <label class="check"><input id="cl-ul" type="checkbox" checked> Mesurer la voie montante 4G (téléphones → station, énergie seulement ; 0,4 s par tranche de 20 MHz)</label>
         <label class="check"><input id="cl-keep" type="checkbox"> Garder les captures IQ (20 Méch/s, 10 Mo par quart de seconde)</label>
-        <div class="hint">Liaison descendante seulement (ce que les antennes émettent). Captures de 20 MHz qui se chevauchent, puis une capture centrée sur chaque porteuse dont le SIB1 n'a pas pu être lu ; le VGA s'ajuste tout seul. En 5G (3,5 GHz), toute la bande est explorée : blocs de synchronisation, puis SIB1 et SIB2 à 5 de chaque cellule. Environ 2 min 30 pour toutes les bandes. Arrête le Live et le balayage.</div>
+        <div class="hint">Réception seulement : rien n'est émis. Captures de 20 MHz qui se chevauchent, puis une capture centrée sur chaque porteuse dont le SIB1 n'a pas pu être lu ; le gain s'ajuste tout seul. Dans ces captures sont aussi cherchées la 5G sous 3 GHz et le NB-IoT. En 5G (3,5 GHz), toute la bande est explorée : blocs de synchronisation, puis SIB1 et SIB2 à 5 de chaque cellule. Environ 2 min 15 pour toutes les bandes. Arrête le Live et le balayage.</div>
       </details>
     </fieldset>
     <fieldset>
