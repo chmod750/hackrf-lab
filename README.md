@@ -140,7 +140,7 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 
 **Recherche.** Cocher les bandes (700, 800, 900, 1800, 2100, 2600 MHz, et 3,5 GHz pour la 5G), indiquer le montage d'antenne utilisé (📡, en haut à droite), puis lancer **▶ Chercher**. L'outil capture chaque bande par tranches de 20 MHz (12 MHz en 5G) pour y détecter les cellules, puis effectue une capture centrée sur chaque porteuse afin de lire ses messages. Le gain s'ajuste automatiquement (VGA du HackRF, gain unique du bladeRF). Une recherche complète dure 1 min 40 à 2 min (dont 25 à 40 s pour la 5G) : les captures sont décodées sur plusieurs cœurs, en priorité basse, pendant que la radio capture les suivantes ; elle est plus longue si le processeur est occupé par d'autres calculs. Les recherches sont enregistrées. Dans le panneau de gauche, les bandes, la note et le bouton **Chercher** viennent en premier ; gains, durée des captures et options de lecture sont rangés sous **Réglages avancés**.
 
-**Vue d'ensemble.** En tête des résultats, la carte 🪪 **Vue d'ensemble** réunit toutes les cellules, 2G, 4G et 5G, dans un même tableau : opérateur, identifiant radio (BSIC ou PCI), zone (LAC ou TAC), identité de la cellule, RSB, écart d'horloge, charge (4G) et verdict de la vigie. Les sections suivantes en donnent le détail : balises 2G, 5G, puis tableau 4G (replié par défaut).
+**Vue d'ensemble.** En tête des résultats, la carte 🪪 **Vue d'ensemble** réunit toutes les cellules, 2G, 3G, 4G, 5G (y compris sous 3 GHz) et NB-IoT, dans un même tableau : opérateur, identifiant radio (BSIC ou PCI), zone (LAC ou TAC), identité de la cellule, RSB, écart d'horloge, charge (4G) et verdict de la vigie. Les sections suivantes en donnent le détail, par génération : balises 2G, 3G, tableau 4G, 5G, puis objets connectés et synchronisation. Les sections ajoutées après la 4G (3G, 5G sous 3 GHz, objets connectés, synchronisation) et le tableau 4G sont repliés par défaut ; leur état est gardé d'un rafraîchissement à l'autre. Les cartes par opérateur comptent aussi sa 3G, sa 5G sous 3 GHz et son NB-IoT.
 
 **Stations de base.** La carte 🗼 **Stations de base 4G** regroupe les cellules 4G par station (eNB, tiré de l'identité de cellule : ECI = station × 256 + secteur) et par opérateur : bandes portées, cellules reçues (fréquence, secteur, PCI, RSB, charge), meilleur RSB, et nombre de recherches plus anciennes (parmi les 300 précédentes, celles qui ont exploré une de ses bandes) où la station a déjà été vue. Une station porte souvent plusieurs bandes et trois secteurs. Idée reprise de NetMonster ; les numéros de station restent dans l'interface et ne sont jamais transmis à l'assistant.
 
@@ -179,7 +179,9 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 
 **Objets connectés.** Les porteuses **NB-IoT** (180 kHz) sont cherchées dans les bandes 700, 800 et 900 MHz (synchronisation NPSS, identifiant de cellule par le NSSS) et situées par rapport à la 4G : dans une porteuse, dans sa bande de garde, ou seules.
 
-**Synchronisation entre stations.** La carte ⏱️ suit, recherche après recherche, la part des paires de cellules alignées : instant de trame en 4G (par opérateur), début de demi-trame des SSB en 5G TDD. Un réseau calé sur le GPS reste aligné à quelques dizaines de µs.
+**Synchronisation entre stations.** La carte ⏱️ suit, recherche après recherche, la part des paires de cellules alignées : instant de trame en 4G (par opérateur), début de demi-trame des SSB en 5G TDD. Un réseau calé sur le GPS reste aligné à quelques dizaines de µs. Lecture des porteuses 3G et mesure de la voie montante : deux cases des **Réglages avancés**, cochées par défaut.
+
+![3G, 5G sous 3 GHz, objets connectés et synchronisation entre stations (données synthétiques)](docs/img/cells-3g-iot.webp)
 
 La lecture est détaillée dans [Méthodes de mesure](#méthodes-de-mesure).
 

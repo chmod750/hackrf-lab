@@ -140,7 +140,7 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
 **Search.** Tick the bands (700, 800, 900, 1800, 2100, 2600 MHz, and 3.5 GHz for 5G), set the antenna setup in use (📡, top right), then start **▶ Search**. The tool captures each band in 20 MHz slices (12 MHz for 5G) to detect cells, then takes a capture centred on each carrier to read its messages. The gain adjusts automatically (HackRF VGA, bladeRF single gain). A full search takes 1 min 40 s to 2 minutes (25 to 40 s of it for 5G): captures are decoded on several CPU cores, at low priority, while the radio records the next ones; it takes longer when the processor is busy with other work. Searches are saved. In the left panel, the bands, the note and the **Search** button come first; gains, capture duration and decoding options are under **Advanced settings**.
 
-**Overview.** At the top of the results, the 🪪 **Overview** card gathers all cells, 2G, 4G and 5G, in one table: operator, radio identifier (BSIC or PCI), area (LAC or TAC), cell identity, SNR, clock offset, load (4G) and watch verdict. The following sections give the details: 2G beacons, 5G, then the 4G table (collapsed by default).
+**Overview.** At the top of the results, the 🪪 **Overview** card gathers all cells, 2G, 3G, 4G, 5G (including below 3 GHz) and NB-IoT, in one table: operator, radio identifier (BSIC or PCI), area (LAC or TAC), cell identity, SNR, clock offset, load (4G) and watch verdict. The following sections give the details, by generation: 2G beacons, 3G, 4G table, 5G, then connected devices and synchronisation. The sections added after 4G (3G, 5G below 3 GHz, connected devices, synchronisation) and the 4G table are collapsed by default; their state is kept from one refresh to the next. The operator cards also count its 3G, its 5G below 3 GHz and its NB-IoT.
 
 **Base stations.** The 🗼 **4G base stations** card groups 4G cells by station (eNB, taken from the cell identity: ECI = station × 256 + sector) and by operator: bands carried, cells received (frequency, sector, PCI, SNR, load), best SNR, and the number of earlier searches (among the previous 300, those that explored one of its bands) in which the station was already seen. A station often carries several bands and three sectors. Idea taken from NetMonster; station numbers stay in the interface and are never sent to the assistant.
 
@@ -179,7 +179,9 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
 **Connected devices.** **NB-IoT** carriers (180 kHz) are searched in the 700, 800 and 900 MHz bands (NPSS synchronisation, cell identity from the NSSS) and placed relative to 4G: inside a carrier, in its guard band, or standalone.
 
-**Synchronisation between stations.** The ⏱️ card follows, search after search, the share of aligned cell pairs: frame timing in 4G (per operator), SSB half-frame start in 5G TDD. A GPS-locked network stays aligned within a few tens of µs.
+**Synchronisation between stations.** The ⏱️ card follows, search after search, the share of aligned cell pairs: frame timing in 4G (per operator), SSB half-frame start in 5G TDD. A GPS-locked network stays aligned within a few tens of µs. Reading the 3G carriers and measuring the uplink: two boxes in the **advanced settings**, ticked by default.
+
+![3G, 5G below 3 GHz, connected devices and synchronisation between stations (synthetic data)](docs/img/cells-3g-iot.webp)
 
 How they are read is described in [Measurement methods](#measurement-methods).
 

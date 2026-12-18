@@ -605,6 +605,8 @@ class CellsParams(BaseModel):
     si: bool = True
     targeted: bool = True
     gsm_decode: bool = True
+    umts: bool = True
+    uplink: bool = True
 
 
 @app.post("/api/cells/start")
@@ -621,7 +623,8 @@ async def cells_start(p: CellsParams):
     try:
         cellsurvey.start(p.bands, p.lna, p.vga, p.amp, p.seconds, store=STORE, keep=p.keep, note=p.note,
                          antenna=p.antenna[:80], rf_filter=p.rf_filter[:80], si=p.si,
-                         targeted=p.targeted, gsm_decode=p.gsm_decode, gain=p.gain)
+                         targeted=p.targeted, gsm_decode=p.gsm_decode, gain=p.gain,
+                         umts=p.umts, uplink=p.uplink)
     except Exception as e:
         _err(e)
     return cellsurvey.status()

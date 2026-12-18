@@ -2,6 +2,13 @@
 // Vérifié par tests/test_i18n.py ; textes manquants : python tests/i18n_extract.py
 window.I18N_EN = {
  "en": {
+  ": {} cellule(s)": ": {} cell(s)",
+  "détails dans les sections suivantes": "details in the following sections",
+  "+ autres": "+ others",
+  "Lire les porteuses 3G annoncées par la 4G (0,8 s de capture chacune)": "Read the 3G carriers announced by 4G (0.8 s capture each)",
+  "Mesurer la voie montante 4G (téléphones → station, énergie seulement ; 0,4 s par tranche de 20 MHz)": "Measure the 4G uplink (phones → station, energy only; 0.4 s per 20 MHz slice)",
+  "· 3G : {} porteuse(s)": "· 3G: {} carrier(s)",
+  "· 5G sous 3 GHz : {}": "· 5G below 3 GHz: {}",
   "(heure locale UTC{}{} h{})": "(local time UTC{}{} h{})",
   "(part alignée, ligne : 90 %)": "(aligned share, line: 90 %)",
   "(prio {})": "(prio {})",
@@ -235,7 +242,6 @@ window.I18N_EN = {
   ": signal de référence {} dBm par sous-porteuse{} ; 5G NSA {}{}{}{}": ": reference signal {} dBm per subcarrier{}; 5G NSA {}{}{}{}",
   ": zone de suivi (groupe de stations où un téléphone en veille peut bouger sans se signaler).": ": tracking area (group of stations within which an idle phone can move without reporting).",
   ": {} balise(s) vue(s), {} connue(s)": ": {} beacon(s) seen, {} known",
-  ": {} cellule(s) — 2G {} · 4G {} · 5G {} ; détails dans les sections suivantes": ": {} cell(s) — 2G {} · 4G {} · 5G {}; details in the following sections",
   ": {} cellule(s) — largeur, antennes, station, signal, SIB lus ; 🔍 pour le SIB1 complet": ": {} cell(s) — width, antennas, station, signal, SIBs read; 🔍 for the full SIB1",
   ": {} tour(s), dernier le {}": ": {} round(s), last on {}",
   ": {} voisine(s) sur la même fréquence listée(s){}": ": {} neighbour(s) on the same frequency listed{}",

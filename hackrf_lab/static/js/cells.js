@@ -68,6 +68,7 @@ const Cells = {
     if (Sweep.running) await Sweep.stop();
     const body = { bands, lna: +$("#cl-lna").value, vga: +$("#cl-vga").value, amp: $("#cl-amp").checked, gain: +$("#cl-gain").value,
       seconds: +$("#cl-sec").value, keep: $("#cl-keep").checked, note: $("#cl-note").value, si: $("#cl-si").checked, targeted: $("#cl-tgt").checked,
+      umts: $("#cl-umts").checked, uplink: $("#cl-ul").checked,
       antenna: Antennas.cur() ? Antennas.byId(Antennas.cur()).name : "",
       rf_filter: Antennas.fmFilter() ? "coupe-bande FM 88–108 MHz" : "" };
     await api("/api/cells/start", { method: "POST", body });
@@ -125,11 +126,12 @@ const Cells = {
     const showAll = $("#cl-unconf").checked;
     // filtre par opérateur : opérateurs des cellules affichées ; la sélection est gardée si l'opérateur est là
     const shown = showAll ? d.cells : d.cells.filter((c) => c.confirmed);
-    const nrOps = (d.nr_ssb || []).filter((e) => e.operator).map((e) => e.operator);
+    const nrOps = (d.nr_ssb || []).concat(d.nr_low || [], d.nbiot || []).filter((e) => e.operator).map((e) => e.operator)
+      .concat(((d.umts || {}).carriers || []).flatMap((c) => (c.cells || []).map((x) => x.operator).filter(Boolean)));
     const opsHere = [...new Set(shown.map((c) => this.opOf(c)).concat(nrOps))].sort((a, b) => (a === this.UNKNOWN) - (b === this.UNKNOWN) || a.localeCompare(b));
     if (this.opFilter && !opsHere.includes(this.opFilter)) this.opFilter = "";
     const sel = $("#cl-op");
-    sel.innerHTML = '<option value="">Tous</option>' + opsHere.map((o) => `<option value="${cellsEsc(o)}">${cellsEsc(o)} (${shown.filter((c) => this.opOf(c) === o).length}${nrOps.includes(o) ? " + 5G" : ""})</option>`).join("");
+    sel.innerHTML = '<option value="">Tous</option>' + opsHere.map((o) => `<option value="${cellsEsc(o)}">${cellsEsc(o)} (${shown.filter((c) => this.opOf(c) === o).length}${nrOps.includes(o) ? " + autres" : ""})</option>`).join("");
     sel.value = this.opFilter;
     const F = this.opFilter, keep = (c) => !F || this.opOf(c) === F;
     const conf = d.cells.filter((c) => c.confirmed && keep(c)), unconf = d.cells.filter((c) => !c.confirmed && keep(c));
@@ -145,16 +147,14 @@ const Cells = {
     if (d.comparison) h += this.compareHtml(d);
     const ops = Object.entries(d.summary || {}).filter(([op]) => !F || op === F);
     if (ops.length) h += `<div class="cl-ops">${ops.map(([op, v]) => `<div class="cl-op${F === op ? " cl-op-on" : ""}" data-op="${cellsEsc(op)}" title="${F === op ? "Retirer le filtre" : "Ne montrer que " + cellsEsc(op)}"><b>${cellsEsc(op)}</b>${(v.plmns || []).length ? ` <span class="tag" title="PLMN = MCC (pays) - MNC (réseau)">${v.plmns.map(cellsEsc).join(" · ")}</span>` : ""}<br>
-      <span class="hint">${v.cells ? `${v.cells} cellule(s) 4G · ${v.carriers.map((f) => frNum(f, 1)).join(" · ")} MHz · ${v.bands.join(", ")}` : "aucune cellule 4G lue"}${(v.nr_ssb || []).length ? ` · 5G : ${v.nr_ssb.length} SSB` : ""}</span></div>`).join("")}</div>`;
+      <span class="hint">${v.cells ? `${v.cells} cellule(s) 4G · ${v.carriers.map((f) => frNum(f, 1)).join(" · ")} MHz · ${v.bands.join(", ")}` : "aucune cellule 4G lue"}${(v.nr_ssb || []).length ? ` · 5G : ${v.nr_ssb.length} SSB` : ""}${(v.nr_low || []).length ? ` · 5G sous 3 GHz : ${v.nr_low.length}` : ""}${(v.umts || []).length ? ` · 3G : ${v.umts.length} porteuse(s)` : ""}${(v.nbiot || []).length ? ` · NB-IoT : ${v.nbiot.length}` : ""}</span></div>`).join("")}</div>`;
     h += this.overviewHtml(d, conf);
     h += this.sitesHtml(d);
     h += this.announcedHtml(d);
-    h += this.gsmHtml(d);
-    h += this.umtsHtml(d);
-    h += this.nrLowHtml(d);
-    h += this.nbiotHtml(d);
-    h += this.syncHtml(d);
-    h += this.nrHtml(d);
+    // détail par génération (2G, 3G, 4G, 5G), puis objets connectés et synchronisation ; les sections ajoutées
+    // depuis la recherche 4G sont repliées (la vue d'ensemble les résume), leur état est gardé d'un rendu à l'autre
+    h += this.fold("gsm", this.gsmHtml(d), true);
+    h += this.fold("umts", this.umtsHtml(d));
     const lteRows = showAll ? conf.concat(unconf) : conf;
     if (lteRows.length || unconf.length) {
       h += `<details class="cl-overview cl-lte"${this.lteOpen ? " open" : ""}><summary><b>📶 4G : détail par cellule</b> <span class="hint">: ${conf.length} cellule(s) — largeur, antennes, station, signal, SIB lus ; 🔍 pour le SIB1 complet</span></summary>`;
@@ -162,7 +162,12 @@ const Cells = {
       if (!showAll && unconf.length) h += `<p class="hint">${unconf.length} détection(s) de synchronisation sans MIB lisible (cellule trop faible ou fausse alarme) : coche « Montrer aussi les détections non confirmées ».</p>`;
       h += this.help() + "</details>";
     }
+    h += this.fold("nr", this.nrHtml(d), true);
+    h += this.fold("nr_low", this.nrLowHtml(d));
+    h += this.fold("iot", this.nbiotHtml(d));
+    h += this.fold("sync", this.syncHtml(d));
     $("#cl-out").innerHTML = h;
+    $$(".cl-sec[data-sec]", $("#cl-out")).forEach((el) => (el.ontoggle = () => (this.secOpen[el.dataset.sec] = el.open)));
     if (typeof Garde !== "undefined") Garde.flag();
     this.bind($("#cl-out"));
     const lte = $(".cl-lte", $("#cl-out"));
@@ -170,6 +175,16 @@ const Cells = {
     $$(".cl-op[data-op]", $("#cl-out")).forEach((el) => (el.onclick = () => this.setOp(this.opFilter === el.dataset.op ? "" : el.dataset.op)));
     const clr = $(".cl-op-clear", $("#cl-out"));
     if (clr) clr.onclick = () => this.setOp("");
+  },
+  // Section repliable : le titre <h3> de tête devient le résumé d'un <details> (ouvert par défaut si open)
+  secOpen: {},
+  fold(key, html, open = false) {
+    if (!html) return "";
+    const m = html.match(/^\s*<h3[^>]*>([\s\S]*?)<\/h3>/);
+    if (!m) return html;
+    const isOpen = this.secOpen[key] ?? open, t = m[1], i = t.indexOf("<span");
+    const title = i >= 0 ? `<b>${t.slice(0, i).trim()}</b> ${t.slice(i)}` : `<b>${t}</b>`;
+    return `<details class="cl-overview cl-sec" data-sec="${key}"${isOpen ? " open" : ""}><summary>${title}</summary>${html.slice(m[0].length)}</details>`;
   },
   // Vue d'ensemble : une ligne par cellule, 2G, 4G et 5G dans le même format (détails dans les sections suivantes)
   // Charge d'une cellule 4G : part des RB occupés (énergie seulement), mesure au meilleur RSB
@@ -230,15 +245,37 @@ const Cells = {
           load: ((c.sib1_read || {}).load || {}).ok ? `<span title="Vue partielle : ${c.sib1_read.load.rb} RB de la porteuse">≈ ${Math.round(c.sib1_read.load.load_pct)} %</span><br><span class="hint">vue partielle</span>` : "" });
       }
     }
+    const dev = (ppm) => ppm != null && d.ppm != null ? ppm - d.ppm : null;
+    for (const car of (d.umts && d.umts.carriers) || []) {
+      const key = `3G ${fr(car.f_mhz.toFixed(1))} MHz`;
+      for (const c of car.cells || []) {
+        const sb = c.sib || {};
+        rows.push({ g: "3G", f: car.f_mhz, op: c.operator || this.UNKNOWN, plmn: sb.mcc ? `${sb.mcc}-${sb.mnc}` : "", id: `code ${c.code}`,
+          zone: "—", cell: "—", snr: null, extra: c.ec_io_db != null ? `Ec/Io ${fr(c.ec_io_db)} dB` : "", clock: dev(c.ppm),
+          vig: vig(glob.filter((f) => f.code.startsWith("umts") && f.text.includes(key))), band: cellsEsc(car.band || "") });
+      }
+    }
+    for (const e of d.nr_low || []) {
+      for (const c of e.cells || []) {
+        rows.push({ g: "5G", f: e.ss_ref_mhz, op: e.operator || this.UNKNOWN, plmn: "", id: `PCI ${c.pci}`, zone: "—", cell: "—",
+          snr: c.snr_db, clock: dev(c.ppm), band: cellsEsc(e.band) + (e.lte_f_mhz != null ? " · DSS" : ""),
+          vig: vig(glob.filter((f) => f.code.startsWith("nr_") && f.text.includes(`(${e.band}), PCI ${c.pci}`))) });
+      }
+    }
+    for (const e of d.nbiot || []) {
+      rows.push({ g: "NB-IoT", f: e.f_mhz, op: e.operator || this.UNKNOWN, plmn: "", id: (e.pcis || []).length ? `PCI ${e.pcis.join(", ")}` : "—",
+        zone: "—", cell: "—", snr: null, clock: null, band: cellsEsc(e.band || ""), vig: "" });
+    }
     const shown = rows.filter((r) => !F || r.op === F).sort((a, b) => a.g.localeCompare(b.g) || a.f - b.f);
     if (!shown.length) return "";
     const n = (g) => shown.filter((r) => r.g === g).length;
-    let h = `<details class="cl-overview" open><summary><b>🪪 Vue d'ensemble</b> <span class="hint">: ${shown.length} cellule(s) — 2G ${n("2G")} · 4G ${n("4G")} · 5G ${n("5G")} ; détails dans les sections suivantes</span></summary>
+    const counts = ["2G", "3G", "4G", "5G", "NB-IoT"].filter((g) => n(g) || g === "4G").map((g) => `${g} ${n(g)}`).join(" · ");
+    let h = `<details class="cl-overview" open><summary><b>🪪 Vue d'ensemble</b> <span class="hint"><span>: ${shown.length} cellule(s)</span> — ${counts} — <span>détails dans les sections suivantes</span></span></summary>
       <table class="lte"><thead><tr><th>Génération</th><th>Fréquence</th><th>Opérateur</th><th>Identifiant radio</th><th>Zone</th><th>Cellule</th><th>RSB</th><th title="Écart à la dérive de la radio ; une station de base tient ±0,05 ppm">Horloge (ppm)</th><th title="Part des blocs de ressources occupés (charge descendante) ; 5G : sur la largeur captée seulement">Charge</th><th>Vigie</th></tr></thead><tbody>`;
     for (const r of shown) {
-      h += `<tr><td><span class="tag">${r.g}</span></td><td>${fr(r.f.toFixed(r.g === "5G" ? 2 : 1))} MHz <span class="hint">${r.band}</span></td>
+      h += `<tr><td><span class="tag">${r.g}</span></td><td>${fr(r.f.toFixed(r.g === "5G" ? 2 : r.g === "NB-IoT" ? 4 : 1))} MHz <span class="hint">${r.band}</span></td>
         <td>${r.op === this.UNKNOWN ? '<span class="hint">non lu</span>' : `<b>${cellsEsc(r.op)}</b>`}${r.plmn ? `<br><span class="hint">${cellsEsc(r.plmn)}</span>` : ""}</td>
-        <td>${cellsEsc(r.id)}</td><td>${cellsEsc(r.zone)}</td><td>${cellsEsc(r.cell)}</td><td>${r.snr != null ? fr(r.snr) + " dB" : "—"}</td><td>${clk(r.clock, r.weak)}</td><td>${r.load || '<span class="hint">—</span>'}</td><td>${r.vig || '<span class="hint">—</span>'}</td></tr>`;
+        <td>${cellsEsc(r.id)}</td><td>${cellsEsc(r.zone)}</td><td>${cellsEsc(r.cell)}</td><td>${r.snr != null ? fr(r.snr) + " dB" : (r.extra ? `<span class="hint">${r.extra}</span>` : "—")}</td><td>${clk(r.clock, r.weak)}</td><td>${r.load || '<span class="hint">—</span>'}</td><td>${r.vig || '<span class="hint">—</span>'}</td></tr>`;
     }
     return h + "</tbody></table></details>";
   },
@@ -461,7 +498,7 @@ const Cells = {
       h += `</tbody></table>`;
     }
     if (ltem.length) {
-      h += `<p>LTE-M annoncé par : ${ltem.map((c) => `${fr((c.f_dl_hz / 1e6).toFixed(1))} MHz PCI ${c.pci}${c.operator ? ` (${cellsEsc(c.operator)})` : ""}`).join(" ; ")}</p>`;
+      h += `<p style="margin:6px 0;font-size:13px">LTE-M annoncé par : ${ltem.map((c) => `${fr((c.f_dl_hz / 1e6).toFixed(1))} MHz PCI ${c.pci}${c.operator ? ` (${cellsEsc(c.operator)})` : ""}`).join(" ; ")}</p>`;
     }
     return h + `<p class="hint">NB-IoT : synchronisation NPSS cherchée tous les 100 kHz (±2,5 / ±7,5 kHz) dans les captures des bandes 800, 900 et 700 MHz ; identifiant de cellule par le NSSS. Les opérateurs le placent dans une porteuse 4G ou dans sa bande de garde : l'opérateur affiché est celui de la porteuse voisine. LTE-M : champ schedulingInfoSIB1-BR du MIB des cellules 4G (un SIB1 dédié aux objets est diffusé).</p>`;
   },

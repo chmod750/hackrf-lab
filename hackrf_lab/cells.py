@@ -772,7 +772,7 @@ class CellSurvey:
         return self.thread is not None and self.thread.is_alive()
 
     def start(self, bands, lna=24, vga=20, amp=False, seconds=0.25, nr=True, store=None, keep=False, note="",
-              antenna="", rf_filter="", si=True, targeted=True, gsm_decode=True, gain=40):
+              antenna="", rf_filter="", si=True, targeted=True, gsm_decode=True, gain=40, umts=True, uplink=True):
         if self.running:
             raise RuntimeError("une recherche est déjà en cours")
         self.stop_flag.clear()
@@ -780,10 +780,10 @@ class CellSurvey:
         self.state = dict(running=True, step=0, steps=0, message="préparation…", cells=[], error=None,
                           params=dict(bands=bands, lna=lna, vga=vga, amp=amp, gain=gain, radio=kind, seconds=seconds,
                                       nr=nr, keep=keep, note=note, antenna=antenna, rf_filter=rf_filter, si=si,
-                                      targeted=targeted, gsm_decode=gsm_decode))
+                                      targeted=targeted, gsm_decode=gsm_decode, umts=umts, uplink=uplink))
         self.thread = threading.Thread(target=self._run, args=(bands, lna, vga, amp, seconds, nr, store, keep, note,
                                                                antenna, rf_filter, si, targeted, gsm_decode, kind,
-                                                               gain),
+                                                               gain, umts, uplink),
                                        daemon=True)
         self.thread.start()
 
@@ -1645,7 +1645,20 @@ def summary(result):
         if e.get("operator"):
             d = ops.setdefault(e["operator"], dict(cells=0, carriers=set(), bands=set(), plmns=set()))
             d.setdefault("nr", []).append(e["ss_ref_mhz"])
+    def get(op):
+        return ops.setdefault(op, dict(cells=0, carriers=set(), bands=set(), plmns=set()))
+    for car in (result.get("umts") or {}).get("carriers") or []:      # 3G : opérateur lu dans le MIB
+        for x in car.get("cells") or []:
+            if x.get("operator"):
+                get(x["operator"]).setdefault("umts", set()).add(car["f_mhz"])
+    for e in result.get("nr_low") or []:                               # 5G sous 3 GHz : opérateur de la 4G hôte
+        if e.get("operator"):
+            get(e["operator"]).setdefault("nr_low", set()).add(e["ss_ref_mhz"])
+    for e in result.get("nbiot") or []:
+        if e.get("operator"):
+            get(e["operator"]).setdefault("nbiot", set()).add(e["f_mhz"])
     return {k: dict(cells=v["cells"], carriers=sorted(v["carriers"]), bands=sorted(b for b in v["bands"] if b),
-                    plmns=sorted(v["plmns"]), nr_ssb=sorted(v.get("nr", [])))
+                    plmns=sorted(v["plmns"]), nr_ssb=sorted(v.get("nr", [])), umts=sorted(v.get("umts", [])),
+                    nr_low=sorted(v.get("nr_low", [])), nbiot=sorted(v.get("nbiot", [])))
             for k, v in sorted(ops.items())}
 
