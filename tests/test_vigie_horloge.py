@@ -4,7 +4,7 @@ from hackrf_lab.vigie import lte as V, profil
 
 
 def _c(dev, snr=12.0, d2=None, chk=None):
-    return {"clock_dev_ppm": dev, "clock_dev_hz": dev * 948.7, "snr_db": snr, "clock_recheck_ppm": d2, "clock_check": chk}
+    return {"clock_dev_ppm": dev, "clock_dev_hz": dev * 1000.0, "snr_db": snr, "clock_recheck_ppm": d2, "clock_check": chk}
 
 
 def test_low_snr_is_weak():
