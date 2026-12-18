@@ -276,7 +276,7 @@ Choisir un **protocole** (profil **Delta Dore X3D** prédéfini, ou **Personnali
 
 ![Onglet Apprendre](docs/img/apprendre.webp)
 
-Guide pédagogique en français ou en anglais selon la langue de l'interface, en 13 sections : échantillons I/Q, gains, lecture d'un spectre et d'une cascade, modulations, travaux pratiques (télécommande 433 MHz, protocole Delta Dore X3D, avions ADS-B, antennes relais 2G, 3G, 4G et 5G, objets connectés), utilisation du PortaPack sur le terrain, pièges de mesure, inventaire, cadre légal.
+Guide pédagogique en français ou en anglais selon la langue de l'interface, en 15 sections : échantillons I/Q, gains, lecture d'un spectre et d'une cascade, modulations, travaux pratiques (télécommande 433 MHz, protocole Delta Dore X3D, avions ADS-B, antennes relais de la 2G à la 5G et objets connectés), fausses antennes relais (tableau des indices et de ce qu'ils trahissent), utilisation du PortaPack sur le terrain, pièges de mesure, inventaire, cadre légal, glossaire. Un sommaire mène à chaque section ; les sections se replient (leur état est gardé dans le navigateur), et les explications les plus techniques sont repliées sous « En détail ». Deux schémas illustrent la chaîne de réception et la grille d'une porteuse 4G. Au survol, un sigle souligné en pointillés affiche sa définition ; un clic ouvre le glossaire.
 
 ## Fausses antennes (IMSI catcher, SMS blaster) : ce qui est détecté, ce qui ne l'est pas
 

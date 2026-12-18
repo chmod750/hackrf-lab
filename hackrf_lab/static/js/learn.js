@@ -18,6 +18,8 @@ qui donne à la fois l'<b>amplitude</b> et la <b>phase</b> du signal. C'est grâ
   <li><b>Pic DC</b> : un trait permanent au centre exact du spectre. C'est un défaut du matériel, pas un signal.
       Astuce : règle-toi un peu à côté du signal qui t'intéresse (le labo le fait automatiquement avec les préréglages).</li>
 </ul>
+<div class="diagram" data-svg="chain"></div>
+<p class="figcap">La chaîne de réception : l'antenne capte, les amplis remontent le signal, le mélangeur le ramène autour de zéro en deux voies (I et Q), les filtres ne gardent que la bande voulue, et le convertisseur (ADC) le numérise.</p>
 
 <h2>2. Les gains : le réglage le plus important</h2>
 <table>
@@ -117,38 +119,327 @@ d'un coup d'œil quelle part de la trame est comprise : 100 % « norme » pour u
 
 <h2>11. Atelier : les antennes relais (2G à 5G)</h2>
 <p>Chaque antenne relais diffuse en permanence, pour que les téléphones la trouvent, des informations destinées à tous. L'onglet <b>📶 Antennes relais</b> les lit, bande par bande, sans rien émettre.</p>
-<ol>
-  <li><b>Synchronisation</b> : toutes les 5 ms, deux symboles au centre de la porteuse. Le <b>PSS</b> (3 séquences de Zadoff-Chu possibles) donne le rythme ; le <b>SSS</b> (168 séquences) donne la trame et, avec le PSS, l'identifiant physique <b>PCI</b> = 3 × N<sub>ID1</sub> + N<sub>ID2</sub> (0 à 503).</li>
-  <li><b>MIB</b> (canal PBCH, toutes les 10 ms) : 24 bits seulement, protégés par un code convolutif et un CRC dont le masque révèle le nombre d'antennes (1, 2 ou 4). On y lit la largeur de la porteuse (1,4 à 20 MHz) et le numéro de trame.</li>
-  <li><b>SIB1</b> (sous-trame 5 des trames paires) : il faut d'abord trouver son annonce dans le canal de contrôle <b>PDCCH</b> (un DCI dont le CRC est brouillé par l'identifiant SI-RNTI), puis décoder les données (QPSK, <b>turbo-code</b>, quatre versions de redondance en 80 ms, cumulées si besoin). On y trouve l'<b>opérateur</b> (MCC-MNC : 208-01 Orange, 208-10 SFR, 208-15 Free, 208-20 Bouygues), le code de zone <b>TAC</b> et l'identité unique de la cellule (<b>ECI</b> = n° de station × 256 + n° de secteur).</li>
-  <li><b>Autres SIB</b> (messages SI, aux fenêtres planifiées dans le SIB1) : le réseau y explique aux téléphones comment se comporter en veille. SIB2 : puissance des signaux de référence, porteuse montante, et un drapeau qui autorise l'icône <b>5G</b> (5G NSA, accrochée à la 4G) ; SIB3 et SIB5 : les <b>priorités</b> de chaque porteuse (0–7 : en veille, le téléphone se cale sur la plus haute assez forte, souvent 2600 MHz, et se replie sur 700–800 MHz qui portent plus loin) et la liste des <b>autres porteuses</b> de l'opérateur ; SIB6 et SIB7 : la 3G et la 2G encore utilisables ; SIB12 : les alertes FR-Alert. Une porteuse annoncée mais introuvable n'est en général pas émise par les sites que tu reçois.</li>
-  <li><b>Fausses antennes (IMSI catchers, SMS blasters)</b> : un émetteur se fait passer pour une antenne de l'opérateur, plus forte que les vraies, pour que les téléphones s'y accrochent. Un <b>IMSI catcher</b> relève leur identité (IMSI), voire les fait passer en 2G, mal chiffrée ; un <b>SMS blaster</b>, station 2G souvent dans un véhicule, envoie un SMS d'hameçonnage à tous les téléphones proches puis les relâche, en brouillant souvent la 4G pour les pousser vers la 2G. Il se trahit souvent dans ce qu'il diffuse : zone (TAC) nouvelle pour forcer le réenregistrement, priorité maximale, une seule antenne (station logicielle sur SDR), configuration minimale, PLMN de test. La <b>🛡️ Vigie</b> compare chaque recherche à tes recherches précédentes et relève ces signes, ainsi que les balises GSM (2G) nouvelles. Ce ne sont que des indices : une nouvelle vraie antenne en produit aussi. Indice qui ne dépend ni de l'historique ni de l'identité annoncée : l'<b>horloge</b>. Les vraies stations sont calées sur le GPS (±0,05 ppm) et dérivent toutes ensemble avec ton HackRF ; une station logicielle s'en écarte souvent d'un ppm ou plus. Une cellule qui s'écarte est revérifiée avec une capture décalée : si elle disparaît, c'est un « fantôme » créé par le HackRF lui-même. Autres indices de ce genre : une raie au centre de la porteuse (la norme y laisse un trou), des réglages identiques aux exemples fournis avec les logiciels de station de base, et l'absence d'appels de recherche (paging) — une vraie cellule en diffuse des dizaines par seconde, une fausse n'a pas de réseau derrière elle. Une fausse antenne soignée qui copie une vraie cellule se voit encore : deux émetteurs de même identité (PCI) sur la même fréquence, ou une zone que personne d'autre ne partage. Comme il ne tourne souvent que quelques minutes, la <b>Veille</b> relance la recherche à intervalle régulier et note les cellules qui apparaissent puis disparaissent. Quelques signes orientent vers l'un ou l'autre usage — des téléphones qui s'inscrivent à la chaîne sur une balise 2G, ou la 4G brouillée, pour le SMS blaster ; une fausse cellule 4G/5G ou des appels par IMSI pour l'IMSI catcher — et la vigie en tire un <b>profil probable</b>. Pour les fausses stations 2G de passage, la <b>📡 Garde 2G</b> surveille les balises GSM toutes les 10 à 60 s : une balise nouvelle est lue en détail (y compris le nombre de téléphones qui s'y présentent, compté sur la voie montante sans rien décoder), puis son passage est résumé : un niveau qui monte puis redescend trahit un émetteur qui se déplace. Autres indices : une balise sans données mobiles (GPRS), une zone qui change sans cesse, un canal pris à un autre opérateur, et en 4G/5G une station qui n'est pas synchronisée avec les autres (les vraies sont calées sur le GPS).</li>
-  <li><b>2G (GSM)</b> : chaque balise émet, sur son canal de 200 kHz, un ton pur (FCCH) puis une salve de synchronisation (SCH : code de la station BSIC et numéro de trame) ; ses messages système (SI1 à SI4) donnent l'opérateur, la zone (LAC), les voisines et les règles de resélection ; le SI2quater dit vers quelles porteuses 4G et 3G renvoyer les téléphones, et le SI4 où trouver le <b>CBCH</b>, canal de diffusion cellulaire (nom de zone, alertes publiques). Modulation GMSK : 1 bit par symbole, démodulée avec un égaliseur qui défait les échos.</li>
-  <li><b>5G (3,5 GHz)</b> : la station n'émet pas de signal de synchronisation permanent mais des <b>blocs SSB</b> (PSS, SSS, PBCH sur 4 symboles et 240 sous-porteuses), brefs, toutes les 20 ms, un par <b>faisceau</b> orienté dans une direction. On y lit le PCI (1008 valeurs), le numéro du faisceau (caché dans ses signaux de référence) et le MIB, protégé par un <b>code polaire</b>. Le MIB indique où chercher le <b>SIB1</b> : une annonce dans le PDCCH (encore un code polaire, dont le contrôle est masqué par l'identifiant SI-RNTI), puis le message lui-même dans le PDSCH, protégé par un <b>code LDPC</b> (l'autre code correcteur de la 5G). Le SIB1 est répété toutes les 20 ms environ, sous des formes différentes : en additionnant ces répétitions, on le lit même quand chacune est trop faible. Le SIB1 indique ensuite quand sont diffusés les <b>SIB2 à 5</b> (fenêtre revenant toutes les 320 ou 640 ms, par exemple) : priorités de resélection, autres porteuses 5G, porteuses 4G vers lesquelles basculer. Enfin, la fréquence exacte des SSB révèle l'<b>horloge</b> de la station : une vraie est calée sur le GPS, une station logicielle bon marché dérive. Les cellules d'un même opérateur émettent leurs SSB au même instant : si aucune ne domine, leurs identités se brouillent.</li>
-  <li><b>5G sous 3 GHz</b> : en 700, 800, 1800 ou 2100 MHz, la 5G utilise des SSB plus lents (sous-porteuses de 15 kHz au lieu de 30) et 4 faisceaux au plus. Soit elle <b>partage une porteuse 4G</b> (DSS : la station répartit, milliseconde par milliseconde, les ressources entre 4G et 5G), soit elle a sa propre porteuse. Les SSB ne peuvent tomber que sur une grille de fréquences (GSCN) : l'outil les y cherche dans les captures des bandes 4G.</li>
-  <li><b>3G (UMTS)</b> : pas de sous-porteuses, mais un seul signal de 5 MHz où toutes les cellules parlent en même temps, chacune « peinte » par son <b>code d'embrouillage</b> (512 possibles). On trouve d'abord le rythme (P-SCH, 256 chips au début de chaque intervalle de 667 µs), puis le code en essayant les 512 sur le pilote (CPICH). Le canal de diffusion (BCH) est ensuite extrait avec un code d'étalement (OVSF) et décodé (code convolutif, CRC) : MIB (opérateur), SIB3 (accès), SIB19 (priorités vers la 4G). Rapport Ec/Io : part de l'énergie reçue portée par le pilote de la cellule. En France, la 3G s'éteint peu à peu : une porteuse encore annoncée par la 4G est souvent déjà rendue à la 4G.</li>
-  <li><b>Objets connectés</b> : le <b>NB-IoT</b> tient dans 180 kHz (un seul bloc de ressources 4G), placé dans une porteuse 4G, dans sa bande de garde, ou seul. Synchronisation NPSS (la même pour toutes les cellules, toutes les 10 ms) puis NSSS (identifiant de cellule, toutes les 20 ms). Le <b>LTE-M</b> utilise, lui, une porteuse 4G ordinaire : la cellule l'annonce dans son MIB.</li>
-  <li><b>Heure, voie montante, synchronisation</b> : le SIB16 (4G) ou le SIB9 (5G) peut donner l'heure UTC aux téléphones (beaucoup de réseaux ne le diffusent pas). La <b>voie montante</b> (téléphones → station) est mesurée en énergie seulement : quels blocs de 180 kHz × 1 ms portent du signal, sans rien décoder. Les stations d'un opérateur calées sur le GPS commencent leurs trames au même instant, à quelques µs près : la carte ⏱️ suit cet alignement d'une recherche à l'autre.</li>
-  <li><b>Diversité d'émission</b> : avec 2 ou 4 antennes, la station envoie chaque paire de symboles deux fois, sous deux formes (code d'Alamouti en fréquence, SFBC). Le récepteur recombine les deux d'après le canal de chaque antenne, estimé sur ses signaux de référence (CRS).</li>
-  <li><b>Bonus</b> : les stations sont calées à 0,05 ppm sur un raster de 100 kHz. L'écart mesuré donne donc l'<b>erreur d'horloge de ton HackRF</b>.</li>
-</ol>
-<p><b>Antenne</b> (mesuré le 02/12, ANT500 contre antenne 4G LTE, filtre FM branché) : sous 1 GHz, les deux se valent (±1 dB) ; à 1800–2100 MHz, l'antenne 4G LTE gagne 2 à 4 dB ; à 2600 MHz, l'ANT500 perd 9,5 dB et 2 cellules sur 3. Pour une recherche complète : antenne 4G LTE, avec ou sans le filtre FM. Indique le montage branché en haut à droite : l'outil te prévient s'il ne convient pas, et « Comparer avec » départage deux montages. Si deux secteurs du même site arrivent à niveau égal, leurs SIB1 se superposent : déplace l'antenne de quelques mètres. ⚠️ Le TAC et l'ECI situent précisément les antennes sur les cartes publiques : ne les publie pas.</p>
 
-<h2>12. Le cadre légal (France)</h2>
+<h3>Dans l'onglet</h3>
+<ol>
+  <li>Coche les bandes, indique le montage d'antenne (📡, en haut à droite) et lance <b>▶ Chercher</b> : environ 2 minutes pour toutes les bandes.</li>
+  <li>La <b>🪪 vue d'ensemble</b> donne une ligne par cellule, toutes générations confondues : opérateur, identifiant radio, zone, signal, horloge. Un clic sur la carte d'un opérateur filtre toute la page.</li>
+  <li>Les sections suivantes, rangées par génération, donnent le détail ; dans le tableau 4G, 🔍 ouvre les messages décodés d'une cellule.</li>
+  <li>La <b>🛡️ vigie</b>, en tête des résultats, résume les indices de fausse antenne (section 12).</li>
+</ol>
+<div class="callout"><b>Antenne</b> (mesuré le 02/12, ANT500 contre antenne 4G LTE, filtre FM branché) : sous 1 GHz, les deux se valent (±1 dB) ; à 1800–2100 MHz, l'antenne 4G LTE gagne 2 à 4 dB ; à 2600 MHz, l'ANT500 perd 9,5 dB et 2 cellules sur 3. Pour une recherche complète : antenne 4G LTE, avec ou sans le filtre FM. Indique le montage branché : l'outil te prévient s'il ne convient pas, et « Comparer avec » départage deux montages. Si deux secteurs du même site arrivent à niveau égal, leurs SIB1 se superposent : déplace l'antenne de quelques mètres.<br>
+⚠️ Le TAC et l'ECI situent précisément les antennes sur les cartes publiques : ne les publie pas.</div>
+
+<h3>4G : ce que diffuse chaque cellule</h3>
+<p>Une porteuse 4G découpe le temps en trames de 10 ms (10 sous-trames de 1 ms) et la fréquence en sous-porteuses de 15 kHz. Chaque information a sa place fixe dans cette grille :</p>
+<div class="diagram" data-svg="grid"></div>
+<ol>
+  <li><b>Synchronisation</b> (PSS et SSS, toutes les 5 ms, au centre de la porteuse) : le rythme, la trame et l'identifiant physique <b>PCI</b> (0 à 503).</li>
+  <li><b>MIB</b> (toutes les 10 ms, au centre) : largeur de la porteuse (1,4 à 20 MHz), nombre d'antennes (1, 2 ou 4), numéro de trame.</li>
+  <li><b>SIB1</b> (sous-trame 5 des trames paires) : l'<b>opérateur</b> (MCC-MNC : 208-01 Orange, 208-10 SFR, 208-15 Free, 208-20 Bouygues), le code de zone <b>TAC</b> et l'identité unique de la cellule (<b>ECI</b> = n° de station × 256 + n° de secteur).</li>
+  <li><b>Autres SIB</b> : comment se comporter en veille. SIB2 : puissance des signaux de référence, porteuse montante, et un drapeau qui autorise l'icône <b>5G</b> (5G NSA, accrochée à la 4G) ; SIB3 et SIB5 : les <b>priorités</b> de chaque porteuse (0–7 : en veille, le téléphone se cale sur la plus haute assez forte, souvent 2600 MHz, et se replie sur 700–800 MHz qui portent plus loin) et la liste des <b>autres porteuses</b> de l'opérateur ; SIB6 et SIB7 : la 3G et la 2G encore utilisables ; SIB12 : les alertes FR-Alert ; SIB16 : l'heure. Une porteuse annoncée mais introuvable n'est en général pas émise par les sites que tu reçois.</li>
+</ol>
+<details class="more"><summary>En détail : séquences, codes correcteurs, diversité, horloge</summary>
+<ul>
+  <li><b>PSS</b> : 3 séquences de Zadoff-Chu possibles ; <b>SSS</b> : 168 séquences. PCI = 3 × N<sub>ID1</sub> + N<sub>ID2</sub>.</li>
+  <li><b>MIB</b> (canal PBCH) : 24 bits seulement, protégés par un code convolutif et un CRC dont le masque révèle le nombre d'antennes.</li>
+  <li><b>SIB1</b> : il faut d'abord trouver son annonce dans le canal de contrôle <b>PDCCH</b> (un DCI dont le CRC est brouillé par l'identifiant SI-RNTI), puis décoder les données (QPSK, <b>turbo-code</b>, quatre versions de redondance en 80 ms, cumulées si besoin). Les autres SIB arrivent dans des messages SI, aux fenêtres planifiées dans le SIB1.</li>
+  <li><b>Diversité d'émission</b> : avec 2 ou 4 antennes, la station envoie chaque paire de symboles deux fois, sous deux formes (code d'Alamouti en fréquence, SFBC). Le récepteur recombine les deux d'après le canal de chaque antenne, estimé sur ses signaux de référence (CRS).</li>
+  <li><b>Bonus</b> : les stations sont calées à 0,05 ppm sur un raster de 100 kHz. L'écart mesuré donne donc l'<b>erreur d'horloge de ton HackRF</b>, enregistrée comme calibration.</li>
+</ul></details>
+
+<h3>2G (GSM)</h3>
+<p>Chaque <b>balise</b> occupe un canal de 200 kHz. Ses messages système (SI1 à SI4) donnent l'opérateur, la zone (LAC), les voisines et les règles de resélection ; le SI2quater dit vers quelles porteuses 4G et 3G renvoyer les téléphones (colonne « Retour 4G ») ; le SI4 indique où trouver le <b>CBCH</b>, canal de diffusion cellulaire (nom de zone, alertes publiques).</p>
+<details class="more"><summary>En détail : FCCH, SCH, GMSK</summary>
+<p>La balise émet un ton pur (FCCH, à +67,7 kHz) puis une salve de synchronisation (SCH : code de la station BSIC et numéro de trame). Modulation GMSK : 1 bit par symbole, démodulée avec un égaliseur qui défait les échos ; blocs protégés par un code convolutif, entrelacés, et contrôlés par un code de Fire.</p></details>
+
+<h3>3G (UMTS)</h3>
+<p>Pas de sous-porteuses : un seul signal de 5 MHz où toutes les cellules parlent en même temps, chacune « peinte » par son <b>code d'embrouillage</b> (512 possibles). L'outil lit les porteuses 3G que la 4G annonce : opérateur, accès, priorités vers la 4G, et le rapport <b>Ec/Io</b>. En France, la 3G s'éteint peu à peu : une porteuse encore annoncée par la 4G est souvent déjà rendue à la 4G.</p>
+<details class="more"><summary>En détail : P-SCH, CPICH, BCH</summary>
+<p>On trouve d'abord le rythme (P-SCH, 256 chips au début de chaque intervalle de 667 µs), puis le code en essayant les 512 sur le pilote (CPICH). Le canal de diffusion (BCH) est ensuite extrait avec un code d'étalement (OVSF) et décodé (code convolutif, CRC) : MIB (opérateur), SIB3 (accès), SIB19 (priorités vers la 4G). Ec/Io : part de l'énergie reçue portée par le pilote de la cellule.</p></details>
+
+<h3>5G à 3,5 GHz</h3>
+<p>La station n'émet pas de signal de synchronisation permanent mais des <b>blocs SSB</b> brefs, toutes les 20 ms, un par <b>faisceau</b> orienté dans une direction. On y lit le PCI (1008 valeurs), le numéro du faisceau et le MIB ; le <b>SIB1</b> donne ensuite l'opérateur, la zone et l'identité de la cellule (NCI), et les <b>SIB2 à 5</b> les priorités et les porteuses 4G vers lesquelles basculer. La fréquence exacte des SSB révèle l'<b>horloge</b> de la station : une vraie est calée sur le GPS, une station logicielle bon marché dérive.</p>
+<details class="more"><summary>En détail : codes polaires, LDPC, répétitions</summary>
+<p>Un SSB : PSS, SSS et PBCH sur 4 symboles et 240 sous-porteuses ; le numéro du faisceau est caché dans ses signaux de référence, et le MIB protégé par un <b>code polaire</b>. Le MIB indique où chercher le SIB1 : une annonce dans le PDCCH (encore un code polaire, dont le contrôle est masqué par l'identifiant SI-RNTI), puis le message lui-même dans le PDSCH, protégé par un <b>code LDPC</b> (l'autre code correcteur de la 5G). Le SIB1 est répété toutes les 20 ms environ, sous des formes différentes : en additionnant ces répétitions, on le lit même quand chacune est trop faible. Les SIB2 à 5 arrivent dans une fenêtre revenant toutes les 320 ou 640 ms, par exemple. Les cellules d'un même opérateur émettent leurs SSB au même instant : si aucune ne domine, leurs identités se brouillent.</p></details>
+
+<h3>5G sous 3 GHz</h3>
+<p>En 700, 800, 1800 ou 2100 MHz, la 5G utilise des SSB plus lents (sous-porteuses de 15 kHz au lieu de 30) et 4 faisceaux au plus. Soit elle <b>partage une porteuse 4G</b> (DSS : la station répartit, milliseconde par milliseconde, les ressources entre 4G et 5G), soit elle a sa propre porteuse. Les SSB ne peuvent tomber que sur une grille de fréquences (GSCN) : l'outil les y cherche dans les captures des bandes 4G.</p>
+
+<h3>Objets connectés : NB-IoT et LTE-M</h3>
+<p>Le <b>NB-IoT</b> tient dans 180 kHz (un seul bloc de ressources 4G), placé dans une porteuse 4G, dans sa bande de garde, ou seul. Synchronisation NPSS (la même pour toutes les cellules, toutes les 10 ms) puis NSSS (identifiant de cellule, toutes les 20 ms). Le <b>LTE-M</b> utilise, lui, une porteuse 4G ordinaire : la cellule l'annonce dans son MIB.</p>
+
+<h3>Heure, voie montante, synchronisation</h3>
+<p>Le SIB16 (4G) ou le SIB9 (5G) peut donner l'heure UTC aux téléphones (beaucoup de réseaux ne le diffusent pas). La <b>voie montante</b> (téléphones → station) est mesurée en énergie seulement : quels blocs de 180 kHz × 1 ms portent du signal, sans rien décoder. Les stations d'un opérateur calées sur le GPS commencent leurs trames au même instant, à quelques µs près : la carte ⏱️ suit cet alignement d'une recherche à l'autre.</p>
+
+<h2>12. Fausses antennes relais : IMSI catcher et SMS blaster</h2>
+<p>Une fausse antenne se fait passer pour une antenne de l'opérateur, plus forte que les vraies, pour que les téléphones s'y accrochent. Deux usages :</p>
+<ul>
+  <li><b>IMSI catcher</b> : relever l'identité permanente des téléphones (IMSI), voire les faire passer en 2G, mal chiffrée. En 2G, 4G ou 5G ; il peut rester longtemps au même endroit.</li>
+  <li><b>SMS blaster</b> : station 2G, souvent dans un véhicule, qui envoie un SMS d'hameçonnage à tous les téléphones proches puis les relâche, en brouillant souvent la 4G pour les pousser vers la 2G.</li>
+</ul>
+<p>Elle se trahit souvent dans ce qu'elle diffuse à tous. Les principaux indices que relève la <b>🛡️ vigie</b> :</p>
+<table>
+<tr><th>Indice</th><th>Ce qu'il trahit</th><th>Oriente vers</th></tr>
+<tr><td>Horloge décalée des autres cellules (plus de 0,1 ppm), heure diffusée fausse, cellule désynchronisée</td><td>station sans GPS (logicielle, oscillateur ordinaire)</td><td>les deux ; en 4G/5G : IMSI catcher</td></tr>
+<tr><td>Raie au centre de la porteuse, que la norme laisse vide</td><td>radio logicielle qui laisse fuir son oscillateur</td><td>les deux</td></tr>
+<tr><td>PLMN de test (001-01), réglages identiques aux exemples de srsRAN ou OpenAirInterface</td><td>logiciel de station laissé par défaut</td><td>les deux</td></tr>
+<tr><td>Une seule antenne d'émission quand les cellules de l'opérateur en ont 2 ou 4</td><td>matériel bon marché</td><td>les deux</td></tr>
+<tr><td>Aucun appel de recherche (paging), alors qu'une vraie cellule en diffuse des dizaines par seconde</td><td>pas de vrai réseau derrière</td><td>les deux</td></tr>
+<tr><td>Zone (TAC ou LAC) nouvelle, ou que personne d'autre ne partage</td><td>forcer les téléphones à se réinscrire, et donc à donner leur identité</td><td>les deux</td></tr>
+<tr><td>Même PCI deux fois sur la même fréquence</td><td>copie d'une vraie cellule</td><td>IMSI catcher</td></tr>
+<tr><td>Priorité maximale, ou 2G/3G placée au-dessus de la 4G</td><td>attirer les téléphones, ou les retenir en 2G</td><td>les deux</td></tr>
+<tr><td>Appels par IMSI, réinscription périodique très fréquente</td><td>collecte des identités</td><td>IMSI catcher</td></tr>
+<tr><td>Balise 2G nouvelle, sur le canal d'un autre opérateur, ou sans données mobiles (GPRS)</td><td>fausse station 2G réduite au minimum</td><td>les deux</td></tr>
+<tr><td>Canaux attribués à la chaîne sur une balise 2G, salves d'accès nombreuses sur sa voie montante</td><td>téléphones qui s'inscrivent en masse</td><td>SMS blaster</td></tr>
+<tr><td>4G brouillée : cellules habituelles absentes, niveau reçu monté</td><td>pousser les téléphones vers la 2G</td><td>SMS blaster</td></tr>
+<tr><td>Balise dont le niveau monte puis redescend, zone qui change sans cesse</td><td>émetteur qui se déplace</td><td>SMS blaster</td></tr>
+</table>
+<p>Trois outils de l'onglet travaillent ensemble :</p>
+<ul>
+  <li>la <b>🛡️ vigie</b> juge chaque recherche, la compare aux précédentes et en tire un <b>profil probable</b> ; les indices du seul matériel (horloge, raie, réglages d'exemple) ne suffisent pas à eux seuls ;</li>
+  <li>la <b>🛡️ veille</b> relance la recherche à intervalle régulier et note les cellules qui apparaissent puis disparaissent : une fausse antenne ne tourne souvent que quelques minutes ;</li>
+  <li>la <b>📡 garde 2G</b> surveille les balises GSM toutes les 10 à 60 s ; une balise nouvelle est lue en détail, puis son passage est résumé.</li>
+</ul>
+<div class="callout">Ce ne sont que des <b>indices</b> : une nouvelle vraie antenne, des travaux ou une cellule lointaine en produisent aussi. Une cellule dont l'horloge s'écarte est revérifiée avec une capture décalée : si elle disparaît, c'est un « fantôme » créé par le HackRF lui-même. Et ce que la fausse antenne fait à <b>un seul</b> téléphone (demande d'identité, renvoi vers la 2G) reste invisible à l'écoute : seul un outil côté téléphone le voit.</div>
+
+<h2>13. Le cadre légal (France)</h2>
 <div class="callout">
 <b>Recevoir</b> est généralement libre, mais le contenu des communications privées est protégé par le secret des correspondances : tu n'as pas le droit de divulguer ni d'exploiter ce que tu as entendu (Code des postes et communications électroniques, Code pénal art. 226-15).<br>
 <b>Émettre</b> exige une autorisation : licence de radioamateur, ou bandes libres (ISM) en respectant les puissances. Rejouer le signal d'une télécommande, d'une voiture, d'un portail qui ne t'appartient pas, ou perturber une fréquence, est interdit. Ce labo est volontairement <b>réception uniquement</b>. Pour la téléphonie mobile, il ne lit que les canaux de diffusion destinés à tous (synchronisation, MIB, SIB), jamais le trafic des abonnés (chiffré de toute façon).
 Pour émettre, fais-le seulement sur ton propre matériel, à très faible puissance, idéalement avec un atténuateur ou une charge fictive.</div>
 
-<h2>13. Pour aller plus loin</h2>
+<h2>14. Pour aller plus loin</h2>
 <ul>
   <li>Les fichiers <code>.cs8</code> se lisent dans GNU Radio, Inspectrum, URH (Universal Radio Hacker) et SDR++.</li>
   <li><a href="https://hackrf.readthedocs.io" target="_blank" rel="noopener">Documentation HackRF</a> · <a href="https://github.com/portapack-mayhem/mayhem-firmware/wiki" target="_blank" rel="noopener">Wiki Mayhem</a></li>
 </ul>
+
+<h2>15. Glossaire</h2>
+<p>Dans le guide, un sigle souligné en pointillés affiche sa définition au survol ; un clic mène ici.</p>
+<dl class="gloss">
+<dt>I/Q</dt><dd>Les deux nombres que la radio fournit à chaque instant (en phase et en quadrature) : ensemble, l'amplitude et la phase du signal.</dd>
+<dt>dBFS</dt><dd>Décibels par rapport à la pleine échelle du convertisseur : 0 dBFS est le maximum.</dd>
+<dt>FFT</dt><dd>Transformée de Fourier rapide : le calcul qui passe des échantillons au spectre.</dd>
+<dt>ppm</dt><dd>Partie par million. Un écart d'horloge de 1 ppm décale de 1 kHz un signal à 1 GHz.</dd>
+<dt>RSB</dt><dd>Rapport signal sur bruit, en dB : de combien le signal dépasse le bruit de fond.</dd>
+<dt>OOK</dt><dd>Modulation tout ou rien : la porteuse s'allume (1) et s'éteint (0).</dd>
+<dt>FSK</dt><dd>Modulation par saut de fréquence : une fréquence pour 0, une autre pour 1.</dd>
+<dt>CRC</dt><dd>Somme de contrôle à la fin d'un message : un seul bit faux et le récepteur le voit.</dd>
+<dt>Porteuse</dt><dd>Bande de fréquences qu'occupe une cellule (de 200 kHz en 2G à 100 MHz en 5G).</dd>
+<dt>Cellule</dt><dd>Une zone servie par une antenne et une porteuse ; une station en a souvent trois (secteurs) par bande.</dd>
+<dt>PCI</dt><dd>Identifiant physique d'une cellule 4G (0 à 503) ou 5G (0 à 1007), tiré de la synchronisation. Il se répète d'un quartier à l'autre.</dd>
+<dt>PSS</dt><dd>Premier signal de synchronisation 4G/5G : il donne le rythme.</dd>
+<dt>SSS</dt><dd>Second signal de synchronisation : avec le PSS, il donne la trame et le PCI.</dd>
+<dt>MIB</dt><dd>Master Information Block : le tout premier message d'une cellule (largeur, antennes, numéro de trame).</dd>
+<dt>SIB</dt><dd>System Information Block : messages diffusés à tous (SIB1 : identité ; SIB2 et suivants : réglages, voisines, priorités, alertes, heure).</dd>
+<dt>PLMN</dt><dd>Identifiant d'un réseau mobile : MCC (pays, 208 pour la France) + MNC (opérateur).</dd>
+<dt>MCC</dt><dd>Mobile Country Code : indicatif du pays dans le PLMN.</dd>
+<dt>MNC</dt><dd>Mobile Network Code : numéro de l'opérateur dans le PLMN.</dd>
+<dt>TAC</dt><dd>Code de zone en 4G et 5G. Un téléphone qui change de zone se réinscrit.</dd>
+<dt>LAC</dt><dd>Code de zone en 2G et 3G.</dd>
+<dt>ECI</dt><dd>Identité unique d'une cellule 4G : n° de station × 256 + n° de secteur.</dd>
+<dt>NCI</dt><dd>Identité unique d'une cellule 5G.</dd>
+<dt>BSIC</dt><dd>Code d'une station 2G, lu dans sa salve de synchronisation.</dd>
+<dt>Balise</dt><dd>En 2G, la porteuse qui diffuse en continu la synchronisation et les messages système d'une cellule.</dd>
+<dt>CBCH</dt><dd>Canal de diffusion cellulaire 2G : nom de zone, alertes publiques.</dd>
+<dt>SSB</dt><dd>Bloc de synchronisation 5G (PSS, SSS et MIB), émis brièvement dans chaque faisceau.</dd>
+<dt>GSCN</dt><dd>Grille de fréquences où peuvent tomber les SSB 5G.</dd>
+<dt>DSS</dt><dd>Partage dynamique : 4G et 5G se répartissent la même porteuse, milliseconde par milliseconde.</dd>
+<dt>NSA</dt><dd>5G non autonome : le téléphone reste accroché à la 4G et utilise la 5G en plus.</dd>
+<dt>UMTS</dt><dd>La 3G.</dd>
+<dt>CPICH</dt><dd>Pilote d'une cellule 3G, émis en continu avec son code d'embrouillage.</dd>
+<dt>Ec/Io</dt><dd>En 3G, part de l'énergie reçue portée par le pilote d'une cellule.</dd>
+<dt>NB-IoT</dt><dd>4G réduite à 180 kHz pour les objets connectés (compteurs, capteurs).</dd>
+<dt>LTE-M</dt><dd>Mode « objets connectés » d'une porteuse 4G ordinaire.</dd>
+<dt>Paging</dt><dd>Appel de recherche : le réseau appelle un téléphone en veille (appel, SMS). Le labo ne fait que les compter.</dd>
+<dt>IMSI</dt><dd>Identité permanente de l'abonné, inscrite dans la carte SIM.</dd>
+<dt>CRS</dt><dd>Signaux de référence 4G, répartis dans toute la porteuse : ils servent à estimer le canal et à mesurer l'horloge.</dd>
+<dt>PDCCH</dt><dd>Canal de contrôle, au début de chaque sous-trame : il annonce où trouver les données.</dd>
+<dt>Voie montante</dt><dd>Sens téléphone → station (la voie descendante : station → téléphones).</dd>
+</dl>
 `;
 // en anglais : guide de learn-en.js, laissé tel quel par la traduction automatique de la page
 $("#learn").innerHTML = I18N.lang === "en" && window.LEARN_EN ? LEARN_EN : LEARN_FR;
 if (I18N.lang === "en") $("#learn").setAttribute("data-i18n-skip", "");
+
+// Mise en forme du guide : schémas, sections repliables, sommaire, sigles expliqués au survol.
+const LearnUI = {
+  T: {
+    fr: { toc: "Sommaire", open: "Tout déplier", close: "Tout replier", gloss: "voir le glossaire",
+          chain: ["Antenne", "Amplis", "RF, LNA", "Mélangeur", "I/Q", "Oscillateur local", "à la fréquence centrale",
+                  "Filtres", "+ VGA", "ADC", "8 bits", "USB → PC", "I + jQ"],
+          grid: ["Fréquence", "Temps → (une trame de 10 ms, sous-trames 0 à 9)", "6 blocs centraux (1,08 MHz)",
+                 "Contrôle (PDCCH)", "Synchronisation (PSS, SSS)", "MIB (PBCH)", "SIB1 (trames paires)",
+                 "Données (PDSCH)", "Signaux de référence (CRS)", "schéma, pas à l'échelle"] },
+    en: { toc: "Contents", open: "Expand all", close: "Collapse all", gloss: "see the glossary",
+          chain: ["Antenna", "Amplifiers", "RF, LNA", "Mixer", "I/Q", "Local oscillator", "at the centre frequency",
+                  "Filters", "+ VGA", "ADC", "8 bits", "USB → PC", "I + jQ"],
+          grid: ["Frequency", "Time → (one 10 ms frame, subframes 0 to 9)", "6 central blocks (1.08 MHz)",
+                 "Control (PDCCH)", "Synchronisation (PSS, SSS)", "MIB (PBCH)", "SIB1 (even frames)",
+                 "Data (PDSCH)", "Reference signals (CRS)", "diagram, not to scale"] },
+  },
+  KEY: "learn-open",
+
+  svgChain(L) {
+    const box = (x, w, a, b, hl) => `<rect x="${x}" y="40" width="${w}" height="56" rx="6" style="fill:var(--panel2);stroke:${hl ? "var(--accent)" : "var(--line)"}"/>`
+      + `<text x="${x + w / 2}" y="${b ? 64 : 72}" text-anchor="middle" style="fill:var(--text)" font-size="13" font-weight="600">${a}</text>`
+      + (b ? `<text x="${x + w / 2}" y="82" text-anchor="middle" style="fill:var(--muted)" font-size="11">${b}</text>` : "");
+    const ar = (x1, y1, x2, y2) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" style="stroke:var(--muted)" stroke-width="1.5" marker-end="url(#lar)"/>`;
+    return `<svg viewBox="0 0 760 175" role="img" aria-label="${L[0]} → ${L[1]} → ${L[3]} → ${L[7]} → ${L[9]} → ${L[11]}">
+<defs><marker id="lar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--muted)"/></marker></defs>
+<path d="M30,40 L30,96 M14,40 L30,64 L46,40" style="stroke:var(--accent);fill:none" stroke-width="2"/>
+<text x="30" y="116" text-anchor="middle" style="fill:var(--text)" font-size="12">${L[0]}</text>
+${ar(50, 68, 78, 68)}${box(80, 110, L[1], L[2])}${ar(190, 68, 218, 68)}${box(220, 110, L[3], L[4], true)}
+<rect x="210" y="128" width="130" height="40" rx="6" style="fill:var(--panel);stroke:var(--line)"/>
+<text x="275" y="144" text-anchor="middle" style="fill:var(--text)" font-size="11">${L[5]}</text>
+<text x="275" y="159" text-anchor="middle" style="fill:var(--muted)" font-size="10">${L[6]}</text>
+${ar(275, 128, 275, 98)}
+${ar(330, 56, 388, 56)}${ar(330, 82, 388, 82)}
+<text x="358" y="50" text-anchor="middle" style="fill:var(--accent2)" font-size="12" font-weight="600">I</text>
+<text x="358" y="98" text-anchor="middle" style="fill:var(--accent2)" font-size="12" font-weight="600">Q</text>
+${box(390, 100, L[7], L[8])}${ar(490, 68, 518, 68)}${box(520, 90, L[9], L[10])}${ar(610, 68, 638, 68)}${box(640, 112, L[11], L[12], true)}
+</svg>`;
+  },
+
+  svgGrid(L) {
+    const X0 = 50, W = 58, Y0 = 20, H = 200, sym = W / 14, c0 = 100, c1 = 140;
+    let s = `<svg viewBox="0 0 760 330" role="img" aria-label="${L[1]}">`;
+    s += `<rect x="${X0}" y="${Y0}" width="${W * 10}" height="${H}" style="fill:var(--panel2)"/>`;
+    for (let sf = 0; sf < 10; sf++) {
+      const x = X0 + sf * W;
+      s += `<rect x="${x}" y="${Y0}" width="${3 * sym}" height="${H}" style="fill:var(--accent2)" opacity=".55"/>`;
+      for (const k of [0, 4, 7, 11]) for (let y = Y0 + 8 + (k % 2) * 10; y < Y0 + H; y += 20)
+        s += `<circle cx="${(x + (k + 0.5) * sym).toFixed(1)}" cy="${y}" r="1.4" style="fill:var(--muted)"/>`;
+      s += `<text x="${x + W / 2}" y="${Y0 + H + 16}" text-anchor="middle" style="fill:var(--muted)" font-size="11">${sf}</text>`;
+    }
+    for (const sf of [0, 5]) {
+      const x = X0 + sf * W;
+      s += `<rect x="${(x + 5 * sym).toFixed(1)}" y="${c0}" width="${(2 * sym).toFixed(1)}" height="${c1 - c0}" style="fill:var(--warn)"/>`;
+    }
+    s += `<rect x="${(X0 + 7 * sym).toFixed(1)}" y="${c0}" width="${(4 * sym).toFixed(1)}" height="${c1 - c0}" style="fill:var(--accent)"/>`;
+    s += `<rect x="${(X0 + 5 * W + 3 * sym).toFixed(1)}" y="${Y0 + 150}" width="${(11 * sym).toFixed(1)}" height="40" fill="#c58cff"/>`;
+    for (let sf = 1; sf < 10; sf++) s += `<line x1="${X0 + sf * W}" y1="${Y0}" x2="${X0 + sf * W}" y2="${Y0 + H}" style="stroke:var(--bg)" stroke-width="1.5"/>`;
+    s += `<line x1="${X0 - 4}" y1="${c0}" x2="${X0 + W * 10 + 4}" y2="${c0}" style="stroke:var(--text)" stroke-dasharray="3 3" opacity=".5"/>`;
+    s += `<line x1="${X0 - 4}" y1="${c1}" x2="${X0 + W * 10 + 4}" y2="${c1}" style="stroke:var(--text)" stroke-dasharray="3 3" opacity=".5"/>`;
+    s += `<text x="${X0 + W * 10 + 8}" y="${(c0 + c1) / 2 - 4}" style="fill:var(--muted)" font-size="10">${L[2].replace(/ \(/, "</text><text x=\"" + (X0 + W * 10 + 8) + "\" y=\"" + ((c0 + c1) / 2 + 10) + "\" style=\"fill:var(--muted)\" font-size=\"10\">(")}</text>`;
+    s += `<text x="20" y="${Y0 + H / 2}" text-anchor="middle" transform="rotate(-90 20 ${Y0 + H / 2})" style="fill:var(--muted)" font-size="12">${L[0]} →</text>`;
+    s += `<text x="${X0 + W * 5}" y="${Y0 + H + 34}" text-anchor="middle" style="fill:var(--muted)" font-size="12">${L[1]}</text>`;
+    const leg = [["fill:var(--accent2);opacity:.55", L[3]], ["fill:var(--warn)", L[4]], ["fill:var(--accent)", L[5]],
+                 ["fill:#c58cff", L[6]], ["fill:var(--panel2);stroke:var(--line)", L[7]], ["dot", L[8]]];
+    leg.forEach(([st, t], i) => {
+      const x = X0 + (i % 3) * 205, y = Y0 + H + 54 + Math.floor(i / 3) * 22;
+      s += st === "dot" ? `<circle cx="${x + 6}" cy="${y - 4}" r="2.2" style="fill:var(--muted)"/>`
+                        : `<rect x="${x}" y="${y - 10}" width="12" height="12" style="${st}"/>`;
+      s += `<text x="${x + 18}" y="${y}" style="fill:var(--text)" font-size="12">${t}</text>`;
+    });
+    s += `<text x="${X0 + W * 10}" y="${Y0 + H + 98}" text-anchor="end" style="fill:var(--muted)" font-size="10" font-style="italic">${L[9]}</text>`;
+    return s + "</svg>";
+  },
+
+  build(root) {
+    const T = this.T[I18N.lang === "en" ? "en" : "fr"];
+    root.querySelectorAll(".diagram[data-svg]").forEach((d) => {
+      d.innerHTML = d.dataset.svg === "chain" ? this.svgChain(T.chain) : this.svgGrid(T.grid);
+    });
+    // sections : chaque h2 et ce qui le suit jusqu'au h2 suivant, dans un <details>
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(this.KEY)); } catch (e) { /* rien */ }
+    const secs = [];
+    for (const h of [...root.querySelectorAll(":scope > h2")]) {
+      const id = "learn-" + (secs.length + 1);
+      const det = document.createElement("details");
+      det.className = "lsec"; det.id = id;
+      det.open = saved ? saved.includes(id) : secs.length === 0;
+      const sum = document.createElement("summary");
+      const body = document.createElement("div");
+      h.before(det);
+      sum.appendChild(h);
+      let n = det.nextSibling;
+      while (n && !(n.nodeType === 1 && n.tagName === "H2")) { const nx = n.nextSibling; body.appendChild(n); n = nx; }
+      det.append(sum, body);
+      det.addEventListener("toggle", () => this.save(root));
+      secs.push({ id, title: h.textContent });
+    }
+    // sommaire
+    const toc = document.createElement("nav");
+    toc.className = "toc";
+    toc.innerHTML = `<div class="toc-head"><b>${T.toc}</b><span><button type="button" data-all="1">${T.open}</button>`
+      + `<button type="button" data-all="0">${T.close}</button></span></div><ol>`
+      + secs.map((s) => `<li><a href="#${s.id}">${cellsEsc(s.title.replace(/^\d+\.\s*/, ""))}</a></li>`).join("") + "</ol>";
+    root.querySelector(".lsec").before(toc);
+    toc.addEventListener("click", (e) => {
+      const a = e.target.closest("a"), b = e.target.closest("button");
+      if (b) { root.querySelectorAll("details.lsec").forEach((d) => { d.open = b.dataset.all === "1"; }); return; }
+      if (a) { e.preventDefault(); this.go(root, a.getAttribute("href").slice(1)); }
+    });
+    this.abbr(root, T);
+  },
+
+  go(root, id, target) {
+    const d = root.querySelector("#" + id);
+    if (!d) return;
+    d.open = true;
+    (target || d).scrollIntoView({ behavior: "smooth", block: "start" });
+  },
+
+  save(root) {
+    const ids = [...root.querySelectorAll("details.lsec")].filter((d) => d.open).map((d) => d.id);
+    try { localStorage.setItem(this.KEY, JSON.stringify(ids)); } catch (e) { /* rien */ }
+  },
+
+  // sigles du glossaire : bulle au survol, à la 1re apparition de chaque section ; un clic mène au glossaire
+  abbr(root, T) {
+    const dl = root.querySelector("dl.gloss");
+    if (!dl) return;
+    const defs = new Map();
+    dl.querySelectorAll("dt").forEach((dt, i) => {
+      dt.id = "gloss-" + i;
+      const dd = dt.nextElementSibling;
+      if (/^[A-Z][A-Za-z/-]*[A-Z]$|^ppm$|^I\/Q$|^Ec\/Io$/.test(dt.textContent)) defs.set(dt.textContent, { id: dt.id, def: dd.textContent });
+    });
+    const keys = [...defs.keys()].sort((a, b) => b.length - a.length).map((k) => k.replace(/[/-]/g, "\\$&"));
+    const re = new RegExp(`(?<![\\w/-])(${keys.join("|")})(?![\\w/-])`, "g");
+    const gsec = dl.closest("details.lsec");
+    root.querySelectorAll("details.lsec").forEach((sec) => {
+      if (sec === gsec) return;
+      const seen = new Set();
+      const walker = document.createTreeWalker(sec.querySelector(":scope > div"), NodeFilter.SHOW_TEXT, {
+        acceptNode: (t) => t.parentElement.closest("code, a, abbr, svg, h3, sub, summary") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+      });
+      const nodes = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+      for (const t of nodes) {
+        re.lastIndex = 0;
+        const txt = t.nodeValue;
+        let m, last = 0, frag = null;
+        while ((m = re.exec(txt))) {
+          if (seen.has(m[1])) continue;
+          seen.add(m[1]);
+          frag = frag || document.createDocumentFragment();
+          frag.append(txt.slice(last, m.index));
+          const ab = document.createElement("abbr");
+          const d = defs.get(m[1]);
+          ab.title = d.def + " (" + T.gloss + ")";
+          ab.textContent = m[1];
+          ab.dataset.gloss = d.id;
+          frag.append(ab);
+          last = m.index + m[1].length;
+        }
+        if (frag) { frag.append(txt.slice(last)); t.replaceWith(frag); }
+      }
+    });
+    root.addEventListener("click", (e) => {
+      const ab = e.target.closest("abbr[data-gloss]");
+      if (!ab) return;
+      const dt = root.querySelector("#" + ab.dataset.gloss);
+      this.go(root, dt.closest("details.lsec").id, dt);
+      dt.classList.add("flash");
+      setTimeout(() => dt.classList.remove("flash"), 1600);
+    });
+  },
+};
+LearnUI.build($("#learn"));
 
 // ------------------------------------------------------------------ démarrage
 Antennas.init();

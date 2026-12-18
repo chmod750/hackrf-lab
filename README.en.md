@@ -276,7 +276,7 @@ Choose a **protocol** (the predefined **Delta Dore X3D** profile, or **Custom**:
 
 ![Learn tab](docs/img/apprendre.webp)
 
-A guide in 13 sections, in French or English depending on the interface language: I/Q samples, gains, reading a spectrum and a waterfall, modulations, hands-on exercises (433 MHz remote control, Delta Dore X3D protocol, ADS-B aircraft, 2G, 3G, 4G and 5G cell towers, connected devices), using the PortaPack in the field, measurement pitfalls, surveys, legal framework.
+A guide in 15 sections, in French or English depending on the interface language: I/Q samples, gains, reading a spectrum and a waterfall, modulations, hands-on exercises (433 MHz remote control, Delta Dore X3D protocol, ADS-B aircraft, 2G to 5G cell towers and connected devices), fake cell towers (table of indicators and what they betray), using the PortaPack in the field, measurement pitfalls, surveys, legal framework, glossary. A table of contents leads to each section; sections fold (their state is kept in the browser), and the most technical explanations are folded under “In detail”. Two diagrams show the receive chain and the grid of a 4G carrier. On hover, an abbreviation underlined with dots shows its definition; a click opens the glossary.
 
 ## Fake cell towers (IMSI catcher, SMS blaster): what is detected, what is not
 
