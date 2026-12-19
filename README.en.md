@@ -143,7 +143,7 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
 **Overview.** At the top of the results, the 🪪 **Overview** card gathers all cells, 2G, 3G, 4G, 5G (including below 3 GHz) and NB-IoT, in one table: operator, radio identifier (BSIC or PCI), area (LAC or TAC), cell identity, SNR, clock offset, load (4G) and watch verdict. The following sections give the details, by generation: 2G beacons, 3G, 4G table, 5G, then connected devices and synchronisation. The sections added after 4G (3G, 5G below 3 GHz, connected devices, synchronisation) and the 4G table are collapsed by default; their state is kept from one refresh to the next. The operator cards also count its 3G, its 5G below 3 GHz and its NB-IoT.
 
-**Base stations.** The 🗼 **4G base stations** card groups 4G cells by station (eNB, taken from the cell identity: ECI = station × 256 + sector) and by operator: bands carried, cells received (frequency, sector, PCI, SNR, load), best SNR, and the number of earlier searches (among the previous 300, those that explored one of its bands) in which the station was already seen. A station often carries several bands and three sectors. Idea taken from NetMonster; station numbers stay in the interface and are never sent to the assistant.
+**Base stations.** The 🗼 **4G base stations** card groups 4G cells by station (eNB, taken from the cell identity: ECI = station × 256 + sector) and by operator: bands carried, cells received (frequency, sector, PCI, SNR, load), best SNR, and the number of earlier searches (among the previous 300, those that explored one of its bands) in which the station was already seen. A station often carries several bands and three sectors. Idea taken from NetMonster; station numbers stay in the interface and are never sent to the assistant. Grouping is done in 4G only, where the standard splits the cell identity in a fixed way: in 5G, the part of the identity (NCI) reserved for the station (22 to 32 bits) is chosen by each operator and not broadcast; in 3G, the identity gives the controller (RNC), which drives many sites; in 2G, it has no standard structure.
 
 ![Watch, operator cards and overview of a search (anonymised data: a 001-01 test station is flagged)](docs/img/cells-overview.webp)
 
@@ -182,7 +182,7 @@ If the SIB1 remains unreadable, the operator is inferred from the frequency bloc
 
 **5G below 3 GHz.** In the 4G band captures (700 to 2600 MHz), 15 kHz SSBs (case A, at most 4 beams) are searched on each band's synchronisation raster (GSCN): 5G sharing a 4G carrier (**DSS**) or a standalone 5G carrier. PCI, beams, MIB and clock; the SIB1 of these cells is not read. The operator is, from most to least reliable: the one whose 3.5 GHz 5G cells list this carrier (SIB4); the one owning the 4G carrier that contains it (DSS); the one announcing a 4G carrier there (SIB5) that is not received, probably switched to 5G.
 
-**3G (UMTS).** Each 3G carrier announced by 4G (SIB6) is captured for 0.8 s: synchronisation (P-SCH), scrambling code (all 512 tried on the CPICH pilot), then broadcast channel (BCH, convolutional code, CRC): MIB (operator), SIB3 (access), SIB19 (priorities towards 4G). An announced but silent carrier has usually been handed back to 4G.
+**3G (UMTS).** Each 3G carrier announced by 4G (SIB6) is captured for 0.8 s: synchronisation (P-SCH), scrambling code (all 512 tried on the CPICH pilot), then broadcast channel (BCH, convolutional code, CRC): MIB (operator), SIB3 (cell identity: RNC controller number and cell number; access), SIB19 (priorities towards 4G). An announced but silent carrier has usually been handed back to 4G.
 
 **Connected devices.** **NB-IoT** carriers (180 kHz) are searched in the 700, 800 and 900 MHz bands (NPSS synchronisation, cell identity from the NSSS) and placed relative to 4G: inside a carrier, in its guard band, or standalone.
 
@@ -210,7 +210,7 @@ If the SIB1 remains unreadable, the operator is inferred from the frequency bloc
 
 ![What changed: intermittent cells, watch signs and load (anonymised data)](docs/img/veille.webp)
 
-> ⚠️ The TAC and ECI (in 2G: the LAC and cell identity; in 5G: the TAC and NCI) make it possible to locate the towers precisely on public maps, and therefore approximately the reception site: these results must not be published. For the same reason, the Claude assistant never receives the PCI, TAC or ECI.
+> ⚠️ The TAC and ECI (in 2G: the LAC and cell identity; in 3G: the RNC and C-ID; in 5G: the TAC and NCI) make it possible to locate the towers precisely on public maps, and therefore approximately the reception site: these results must not be published. For the same reason, the Claude assistant never receives the PCI, TAC or ECI.
 
 ### Captures & analysis: analysing a recording
 

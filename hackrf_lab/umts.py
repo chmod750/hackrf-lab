@@ -459,8 +459,10 @@ def _sib_name(t):
 
 
 def summarize_sibs(done):
-    """SIB réassemblés → résumé : opérateur (MIB), SIB annoncés, cellule interdite (SIB3), priorités vers la 4G et
-    la 2G (SIB19). Ni zone (LAC du SIB1), ni identité de cellule (SIB3) : elles situeraient la station."""
+    """SIB réassemblés → résumé : opérateur (MIB), SIB annoncés, identité de cellule et cellule interdite (SIB3),
+    priorités vers la 4G et la 2G (SIB19). L'identité (28 bits) = n° de contrôleur RNC (12 bits) × 65536 + n° de
+    cellule (C-ID, 16 bits) : le RNC pilote de nombreux sites, la norme ne donne pas la station. Affichée dans
+    l'interface comme l'ECI en 4G (jamais transmise à l'assistant) ; la zone (LAC du SIB1) n'est pas lue."""
     R = _asn()
     out = dict(read=sorted(_sib_name(t) for t in done))
     if R is None:
@@ -484,6 +486,9 @@ def summarize_sibs(done):
             out["read"] = sorted(set(out["read"]) - {"extensionType"} | {"SIB19"})
     s3 = _decode_ie(R, "systemInformationBlockType3", done["systemInformationBlockType3"]) if "systemInformationBlockType3" in done else None
     if s3:
+        ci = s3.get("cellIdentity")
+        if isinstance(ci, tuple) and ci[1] == 28:
+            out["cell_identity"], out["rnc"], out["c_id"] = ci[0], ci[0] >> 16, ci[0] & 0xFFFF
         car = s3.get("cellAccessRestriction") or {}
         out["cell_barred"] = (car.get("cellBarred") or ("notBarred",))[0] == "barred"
         out["reserved_operator"] = str(car.get("cellReservedForOperatorUse")) == "reserved"

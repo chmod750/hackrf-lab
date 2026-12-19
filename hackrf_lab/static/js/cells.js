@@ -251,7 +251,7 @@ const Cells = {
       for (const c of car.cells || []) {
         const sb = c.sib || {};
         rows.push({ g: "3G", f: car.f_mhz, op: c.operator || this.UNKNOWN, plmn: sb.mcc ? `${sb.mcc}-${sb.mnc}` : "", id: `code ${c.code}`,
-          zone: "—", cell: "—", snr: null, extra: c.ec_io_db != null ? `Ec/Io ${fr(c.ec_io_db)} dB` : "", clock: dev(c.ppm),
+          zone: "—", cell: sb.rnc != null ? `RNC ${sb.rnc} · C-ID ${sb.c_id}` : "—", snr: null, extra: c.ec_io_db != null ? `Ec/Io ${fr(c.ec_io_db)} dB` : "", clock: dev(c.ppm),
           vig: vig(glob.filter((f) => f.code.startsWith("umts") && f.text.includes(key))), band: cellsEsc(car.band || "") });
       }
     }
@@ -299,7 +299,8 @@ const Cells = {
         <td>${s.best_snr_db != null ? fr(s.best_snr_db) + " dB" : "—"}</td>
         <td>${s.of ? `${s.seen} / ${s.of}` : '<span class="hint">—</span>'}</td></tr>`;
     }
-    h += `</tbody></table><p class="hint">Une station porte souvent plusieurs bandes et trois secteurs (directions) ; seules les cellules reçues ici apparaissent. L'opérateur numérote les secteurs à sa façon (souvent un chiffre par direction et un par bande).${S.unassigned ? ` ${S.unassigned} cellule(s) confirmée(s) sans SIB1 lu ne sont rattachées à aucune station.` : ""} Ces numéros situent les antennes : ne pas les publier.</p></details>`;
+    h += `</tbody></table><p class="hint">Une station porte souvent plusieurs bandes et trois secteurs (directions) ; seules les cellules reçues ici apparaissent. L'opérateur numérote les secteurs à sa façon (souvent un chiffre par direction et un par bande).${S.unassigned ? ` ${S.unassigned} cellule(s) confirmée(s) sans SIB1 lu ne sont rattachées à aucune station.` : ""} Ces numéros situent les antennes : ne pas les publier.</p>
+      <p class="hint">Regroupement en 4G seulement : la norme y découpe l'identité de cellule en n° de station × 256 + n° de secteur. En 5G, la part réservée à la station (22 à 32 bits) est choisie par chaque opérateur et n'est pas diffusée ; en 3G, l'identité donne le contrôleur (RNC), qui pilote de nombreux sites, pas la station ; en 2G, elle n'a pas de structure normalisée.</p></details>`;
     return h;
   },
   // Comparaison cellule par cellule avec une autre recherche (référence = A, recherche affichée = B)
@@ -541,7 +542,7 @@ const Cells = {
     const rows = u.carriers.filter((c) => !F || (c.operators || []).includes(F) || (c.cells || []).some((x) => x.operator === F));
     if (!rows.length) return "";
     let h = `<h3 style="margin-top:12px">📻 3G (UMTS) <span class="hint">(${rows.length} porteuse(s) annoncée(s))</span></h3>
-      <table class="lte"><thead><tr><th>Fréquence</th><th title="Opérateurs dont les cellules 4G annoncent cette porteuse (SIB6)">Annoncée par</th><th>Opérateur lu</th><th title="Code d'embrouillage primaire (0–511)">Code</th><th title="Énergie du pilote (CPICH) rapportée à la puissance reçue">Ec/Io</th><th>SIB lus</th><th title="SIB19 : priorités de resélection (0–7, la plus haute est préférée)">Priorités</th><th>Horloge</th></tr></thead><tbody>`;
+      <table class="lte"><thead><tr><th>Fréquence</th><th title="Opérateurs dont les cellules 4G annoncent cette porteuse (SIB6)">Annoncée par</th><th>Opérateur lu</th><th title="Code d'embrouillage primaire (0–511) ; dessous, l'identité de la cellule (SIB3) : n° du contrôleur RNC, qui pilote de nombreux sites, et n° de cellule (C-ID)">Code</th><th title="Énergie du pilote (CPICH) rapportée à la puissance reçue">Ec/Io</th><th>SIB lus</th><th title="SIB19 : priorités de resélection (0–7, la plus haute est préférée)">Priorités</th><th>Horloge</th></tr></thead><tbody>`;
     for (const c of rows) {
       const cells = c.found ? c.cells || [] : [];
       const ann = cellsEsc((c.operators || []).join(", ")) + (c.priority != null ? ` <span class="hint">prio ${c.priority}</span>` : "");
@@ -556,12 +557,12 @@ const Cells = {
         const pr = s.priority != null ? `3G ${s.priority}${eu.length ? ` · 4G ${eu.map((e) => `${e.priority}`).join("/")} <span class="hint">(${eu.map((e) => fr(e.f_mhz ?? e.earfcn) + (e.f_mhz != null ? " MHz" : "")).join(", ")})</span>` : ""}${s.gsm_priority != null ? ` · 2G ${s.gsm_priority}` : ""}` : '<span class="hint">—</span>';
         const dev = d.ppm != null && x.ppm != null ? x.ppm - d.ppm : null;
         h += `<tr><td>${fcell}</td><td>${ann}</td><td>${op}${s.cell_barred ? '<br><span class="tag warnc">interdite</span>' : ""}</td>
-          <td>${x.code}</td><td>${fr(x.ec_io_db)} dB</td>
+          <td>${x.code}${s.rnc != null ? `<br><span class="hint">RNC ${s.rnc} · C-ID ${s.c_id}</span>` : ""}</td><td>${fr(x.ec_io_db)} dB</td>
           <td>${(s.read || []).map(cellsEsc).join(", ") || "—"}<br><span class="hint">BCH ${x.tti_ok}/${x.tti_total}</span></td>
           <td>${pr}</td><td>${dev != null ? `${dev > 0 ? "+" : ""}${fr(dev.toFixed(2))} ppm` : "—"}</td></tr>`;
       }
     }
-    return h + `</tbody></table><p class="hint">Chaque porteuse 3G annoncée par une cellule 4G (SIB6) est captée ${fr(0.8)} s : synchronisation (P-SCH), code d'embrouillage (512 essayés sur le pilote), puis canal de diffusion (BCH) : MIB (opérateur), SIB3 (accès) et SIB19 (priorités vers la 4G). Une porteuse annoncée mais absente a généralement été rendue à la 4G. Horloge : écart à la dérive de la radio mesurée sur la 4G.</p>`;
+    return h + `</tbody></table><p class="hint">Chaque porteuse 3G annoncée par une cellule 4G (SIB6) est captée ${fr(0.8)} s : synchronisation (P-SCH), code d'embrouillage (512 essayés sur le pilote), puis canal de diffusion (BCH) : MIB (opérateur), SIB3 (identité de cellule, accès) et SIB19 (priorités vers la 4G). Une porteuse annoncée mais absente a généralement été rendue à la 4G. Horloge : écart à la dérive de la radio mesurée sur la 4G.</p>`;
   },
   // SI2quater d'une balise 2G : porteuses 4G (et 3G) annoncées pour repartir de la 2G
   // CBCH : canal de diffusion cellulaire annoncé dans le SI4 (nom de zone, alertes publiques)

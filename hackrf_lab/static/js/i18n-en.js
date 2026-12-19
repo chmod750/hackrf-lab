@@ -34,7 +34,7 @@ window.I18N_EN = {
   "Au fil des recherches": "Over the searches",
   "Cellule(s)": "Cell(s)",
   "Cette recherche": "This search",
-  "Chaque porteuse 3G annoncée par une cellule 4G (SIB6) est captée {} s : synchronisation (P-SCH), code d'embrouillage (512 essayés sur le pilote), puis canal de diffusion (BCH) : MIB (opérateur), SIB3 (accès) et SIB19 (priorités vers la 4G). Une porteuse annoncée mais absente a généralement été rendue à la 4G. Horloge : écart à la dérive de la radio mesurée sur la 4G.": "Each 3G carrier announced by a 4G cell (SIB6) is captured for {} s: synchronisation (P-SCH), scrambling code (512 tried on the pilot), then broadcast channel (BCH): MIB (operator), SIB3 (access) and SIB19 (priorities towards 4G). An announced but absent carrier has usually been handed back to 4G. Clock: offset from the radio drift measured on 4G.",
+  "Chaque porteuse 3G annoncée par une cellule 4G (SIB6) est captée {} s : synchronisation (P-SCH), code d'embrouillage (512 essayés sur le pilote), puis canal de diffusion (BCH) : MIB (opérateur), SIB3 (identité de cellule, accès) et SIB19 (priorités vers la 4G). Une porteuse annoncée mais absente a généralement été rendue à la 4G. Horloge : écart à la dérive de la radio mesurée sur la 4G.": "Each 3G carrier announced by a 4G cell (SIB6) is captured for {} s: synchronisation (P-SCH), scrambling code (512 tried on the pilot), then broadcast channel (BCH): MIB (operator), SIB3 (cell identity, access) and SIB19 (priorities towards 4G). An announced but absent carrier has usually been handed back to 4G. Clock: offset from the radio drift measured on 4G.",
   "Code d'embrouillage primaire (0–511)": "Primary scrambling code (0–511)",
   "Corrélation du NPSS (0 à 1), moyenne sur les trames": "NPSS correlation (0 to 1), averaged over the frames",
   "DCS {} (non lu)": "DCS {} (not read)",
@@ -2332,6 +2332,8 @@ window.I18N_EN = {
   "5G à part entière": "standalone 5G carrier",
   "5G : SIB2 changé": "5G: SIB2 changed",
   "5G : zone jamais vue": "5G: area never seen",
+  "Code d'embrouillage primaire (0–511) ; dessous, l'identité de la cellule (SIB3) : n° du contrôleur RNC, qui pilote de nombreux sites, et n° de cellule (C-ID)": "Primary scrambling code (0–511); below it, the cell identity (SIB3): number of the RNC controller, which drives many sites, and cell number (C-ID)",
+  "Regroupement en 4G seulement : la norme y découpe l'identité de cellule en n° de station × 256 + n° de secteur. En 5G, la part réservée à la station (22 à 32 bits) est choisie par chaque opérateur et n'est pas diffusée ; en 3G, l'identité donne le contrôleur (RNC), qui pilote de nombreux sites, pas la station ; en 2G, elle n'a pas de structure normalisée.": "Grouping in 4G only: there the standard splits the cell identity into station no. × 256 + sector no. In 5G, the part reserved for the station (22 to 32 bits) is chosen by each operator and not broadcast; in 3G, the identity gives the controller (RNC), which drives many sites, not the station; in 2G, it has no standard structure.",
   "vérifié sur toutes les trames intactes": "checked on all intact frames"
  },
  "same": [

@@ -32,6 +32,21 @@ def mib(mcc="001", mnc="01", sib19=True):
     return m.to_uper()
 
 
+def sib3(cell_identity=0x0ABC1234, barred=False):
+    """SIB3 (UPER) : identité de cellule (28 bits), sélection de cellule, accès."""
+    import pycrate_asn1dir.RRC3G as R
+    t = R.InformationElements.SysInfoType3
+    t.set_val({"sib4indicator": False, "cellIdentity": (cell_identity, 28),
+               "cellSelectReselectInfo": {"cellSelectQualityMeasure": ("cpich-Ec-N0", {}),
+                                          "modeSpecificInfo": ("fdd", {"q-QualMin": -18, "q-RxlevMin": -58}),
+                                          "q-Hyst-l-S": 2, "t-Reselection-S": 1, "maxAllowedUL-TX-Power": 24},
+               "cellAccessRestriction": {"cellBarred": ("barred", {"intraFreqCellReselectionInd": "allowed",
+                                                                   "t-Barred": "s10"}) if barred else ("notBarred", 0),
+                                         "cellReservedForOperatorUse": "notReserved",
+                                         "cellReservationExtension": "notReserved"}})
+    return t.to_uper()
+
+
 def sib19(prio_3g=2, eutra=((1300, 7), (6300, 5)), gsm_prio=None):
     import pycrate_asn1dir.RRC3G as R
     v = {"utra-PriorityInfoList": {"utra-ServingCell": {"priority": prio_3g, "s-PrioritySearch1": 0,

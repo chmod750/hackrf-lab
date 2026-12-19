@@ -143,7 +143,7 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 
 **Vue d'ensemble.** En tête des résultats, la carte 🪪 **Vue d'ensemble** réunit toutes les cellules, 2G, 3G, 4G, 5G (y compris sous 3 GHz) et NB-IoT, dans un même tableau : opérateur, identifiant radio (BSIC ou PCI), zone (LAC ou TAC), identité de la cellule, RSB, écart d'horloge, charge (4G) et verdict de la vigie. Les sections suivantes en donnent le détail, par génération : balises 2G, 3G, tableau 4G, 5G, puis objets connectés et synchronisation. Les sections ajoutées après la 4G (3G, 5G sous 3 GHz, objets connectés, synchronisation) et le tableau 4G sont repliés par défaut ; leur état est gardé d'un rafraîchissement à l'autre. Les cartes par opérateur comptent aussi sa 3G, sa 5G sous 3 GHz et son NB-IoT.
 
-**Stations de base.** La carte 🗼 **Stations de base 4G** regroupe les cellules 4G par station (eNB, tiré de l'identité de cellule : ECI = station × 256 + secteur) et par opérateur : bandes portées, cellules reçues (fréquence, secteur, PCI, RSB, charge), meilleur RSB, et nombre de recherches plus anciennes (parmi les 300 précédentes, celles qui ont exploré une de ses bandes) où la station a déjà été vue. Une station porte souvent plusieurs bandes et trois secteurs. Idée reprise de NetMonster ; les numéros de station restent dans l'interface et ne sont jamais transmis à l'assistant.
+**Stations de base.** La carte 🗼 **Stations de base 4G** regroupe les cellules 4G par station (eNB, tiré de l'identité de cellule : ECI = station × 256 + secteur) et par opérateur : bandes portées, cellules reçues (fréquence, secteur, PCI, RSB, charge), meilleur RSB, et nombre de recherches plus anciennes (parmi les 300 précédentes, celles qui ont exploré une de ses bandes) où la station a déjà été vue. Une station porte souvent plusieurs bandes et trois secteurs. Idée reprise de NetMonster ; les numéros de station restent dans l'interface et ne sont jamais transmis à l'assistant. Le regroupement ne se fait qu'en 4G, où la norme découpe l'identité de cellule de façon fixe : en 5G, la part de l'identité (NCI) réservée à la station (22 à 32 bits) est choisie par chaque opérateur et n'est pas diffusée ; en 3G, l'identité donne le contrôleur (RNC), qui pilote de nombreux sites ; en 2G, elle n'a pas de structure normalisée.
 
 ![Vigie, cartes par opérateur et vue d'ensemble d'une recherche (données anonymisées : une station de test 001-01 y est signalée)](docs/img/cells-overview.webp)
 
@@ -182,7 +182,7 @@ Si le SIB1 reste illisible, l'opérateur est déduit du bloc de fréquences que 
 
 **5G sous 3 GHz.** Dans les captures des bandes 4G (700 à 2600 MHz), les SSB à 15 kHz (cas A, 4 faisceaux au plus) sont cherchés sur la grille de synchronisation (GSCN) de chaque bande : 5G partagée avec une porteuse 4G (**DSS**) ou porteuse 5G à part entière. PCI, faisceaux, MIB et horloge ; le SIB1 de ces cellules n'est pas lu. L'opérateur est, par ordre de fiabilité : celui dont les cellules 5G à 3,5 GHz listent cette porteuse (SIB4) ; celui de la porteuse 4G qui la contient (DSS) ; celui qui annonce à cet endroit une porteuse 4G (SIB5) qu'on ne reçoit pas, sans doute passée en 5G.
 
-**3G (UMTS).** Chaque porteuse 3G annoncée par la 4G (SIB6) est captée 0,8 s : synchronisation (P-SCH), code d'embrouillage (les 512 essayés sur le pilote CPICH), puis canal de diffusion (BCH, code convolutif, CRC) : MIB (opérateur), SIB3 (accès), SIB19 (priorités vers la 4G). Une porteuse annoncée mais muette a en général été rendue à la 4G.
+**3G (UMTS).** Chaque porteuse 3G annoncée par la 4G (SIB6) est captée 0,8 s : synchronisation (P-SCH), code d'embrouillage (les 512 essayés sur le pilote CPICH), puis canal de diffusion (BCH, code convolutif, CRC) : MIB (opérateur), SIB3 (identité de cellule : n° du contrôleur RNC et n° de cellule ; accès), SIB19 (priorités vers la 4G). Une porteuse annoncée mais muette a en général été rendue à la 4G.
 
 **Objets connectés.** Les porteuses **NB-IoT** (180 kHz) sont cherchées dans les bandes 700, 800 et 900 MHz (synchronisation NPSS, identifiant de cellule par le NSSS) et situées par rapport à la 4G : dans une porteuse, dans sa bande de garde, ou seules.
 
@@ -210,7 +210,7 @@ Si le SIB1 reste illisible, l'opérateur est déduit du bloc de fréquences que 
 
 ![Ce qui a changé : cellules intermittentes, signes de la vigie et charge (données anonymisées)](docs/img/veille.webp)
 
-> ⚠️ Le TAC et l'ECI (en 2G : le LAC et l'identité de cellule ; en 5G : le TAC et le NCI) permettent de localiser précisément les antennes sur les cartes publiques, et donc approximativement le lieu de réception : ces résultats ne doivent pas être publiés. Pour la même raison, l'assistant Claude ne reçoit ni le PCI, ni le TAC, ni l'ECI.
+> ⚠️ Le TAC et l'ECI (en 2G : le LAC et l'identité de cellule ; en 3G : le RNC et le C-ID ; en 5G : le TAC et le NCI) permettent de localiser précisément les antennes sur les cartes publiques, et donc approximativement le lieu de réception : ces résultats ne doivent pas être publiés. Pour la même raison, l'assistant Claude ne reçoit ni le PCI, ni le TAC, ni l'ECI.
 
 ### Captures et analyse : étude d'un enregistrement
 

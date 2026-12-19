@@ -30,6 +30,7 @@ def test_bch_round_trip_with_noise():
 
 def _capture(**kw):
     blocks = [T.bch_block(i, [("masterInformationBlock", T.mib()), ("extensionType", T.sib19(**kw))]) for i in range(2)]
+    blocks.append(T.bch_block(2, [("systemInformationBlockType3", T.sib3(0x0ABC1234))]))
     ch = T.carrier(77, 12, blocks)
     return T.to_capture(ch, 10e6, f_off=-2e6 + 1800, snr_db=3, clock_ppm=-2.5, seed=1)
 
@@ -42,6 +43,9 @@ def test_end_to_end_synthetic_carrier():
     s = c["sib"]
     assert (s["mcc"], s["mnc"]) == ("001", "01") and "SIB19" in s["read"] and s["announced"] == ["SIB3", "SIB19"]
     assert s["priority"] == 2 and [(e["earfcn"], e["priority"]) for e in s["eutra"]] == [(1300, 7), (6300, 5)]
+    # identité de cellule du SIB3 : RNC (12 bits) × 65536 + C-ID (16 bits)
+    assert "SIB3" in s["read"] and (s["cell_identity"], s["rnc"], s["c_id"]) == (0x0ABC1234, 0xABC, 0x1234)
+    assert s["cell_barred"] is False
 
 
 def test_nothing_in_noise():
