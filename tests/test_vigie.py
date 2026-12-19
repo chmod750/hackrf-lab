@@ -353,6 +353,25 @@ def test_paging_rules():
     assert vigie.paging_findings(c, others[:1]) == []          # pas assez de cellules pour comparer
 
 
+def test_paging_absent_same_operator_and_history():
+    """Chaque opérateur règle ses occasions d'appel : une cellule de l'opérateur A, peu appelé (2 par seconde),
+    n'est pas comparée à la médiane d'un opérateur B très appelé ; « aucun appel » doit être improbable par hasard."""
+    c = _cell(1830.0, 77, mnc="15", snr=12.0)
+    c["paging"] = dict(records=0, s_tmsi=0, imsi=0, seconds=1.0)
+    op = cells.operator_of(c)
+    others = ([dict(records=n, seconds=1.0, operator=op) for n in (2, 2, 4)]
+              + [dict(records=n, seconds=1.0, operator="autre") for n in (15, 28, 36, 39)])
+    assert vigie.paging_findings(c, others) == []               # 2 attendus : zéro arrive une fois sur huit
+    busy = [dict(o, records=o["records"] * 4) if o["operator"] == op else o for o in others]
+    f = vigie.paging_findings(c, busy)
+    assert [x["level"] for x in f] == ["moyen"] and "les autres cellules de l'opérateur" in f[0]["text"]
+    f = vigie.paging_findings(c, busy, past=[7, 10, 0, 5])     # la même cellule était appelée avant
+    assert [x["level"] for x in f] == ["faible"] and "dans 3 recherche(s) précédente(s)" in f[0]["text"]
+    mid = [dict(o, records=3) if o["operator"] == op else o for o in others]
+    assert [x["level"] for x in vigie.paging_findings(c, mid)] == ["faible"]   # 3 attendus : < 5 %
+    assert [x["level"] for x in vigie.paging_findings(c, mid, past=[4, 6])] == ["info"]
+
+
 def test_gsm_beacon_clock():
     fc, f_rf = 942.5e6, 943.0e6
     for ppm_true in (0.0, -3.0, 1.37):
@@ -730,3 +749,17 @@ def test_gsm_beacon_without_gprs():
     assert len(fs) == 1 and fs[0]["level"] == "moyen" and "947" in fs[0]["text"]
     cs[1]["cell"]["si"] = ["SI1", "SI2", "SI3", "SI4"]          # l'opérateur n'en diffuse pas partout : rien
     assert not [f for f in vigie.gsm_cell_findings(cs) if f["code"] == "gsm_sans_gprs"]
+
+
+def test_chaque_signe_a_un_nom():
+    """Chaque code de signe émis par la vigie a un nom lisible (affiché à la place du code dans le journal)."""
+    import ast
+    codes = set()
+    for p in (Path(__file__).resolve().parent.parent / "hackrf_lab").rglob("*.py"):
+        for n in ast.walk(ast.parse(p.read_text())):
+            if (isinstance(n, ast.Call) and getattr(n.func, "id", None) == "_finding" and len(n.args) >= 2
+                    and isinstance(n.args[1], ast.Constant)):
+                codes.add(n.args[1].value)
+    assert len(codes) > 80
+    assert sorted(codes - set(vigie.SIGN_NAMES)) == []
+    assert vigie.sign_name("horloge") == "horloge décalée" and vigie.sign_name("inconnu") == "inconnu"

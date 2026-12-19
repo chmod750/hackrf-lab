@@ -872,7 +872,7 @@ const Veille = {
     }
     if (d.signs.length) {
       h += `<h4>🛡️ Signes de la vigie (${d.signs.length})</h4><table><thead><tr><th>Niveau</th><th>Signe</th><th>Recherches</th><th>Détail</th></tr></thead><tbody>`;
-      for (const s of d.signs) h += `<tr><td><span class="tag lv-${s.level}">${s.level}</span></td><td>${cellsEsc(s.code)}${s.where ? `<br><span class="hint">${cellsEsc(s.where)}</span>` : ""}</td>
+      for (const s of d.signs) h += `<tr><td><span class="tag lv-${s.level}">${s.level}</span></td><td>${cellsEsc(s.name || s.code)}${s.where ? `<br><span class="hint">${cellsEsc(s.where)}</span>` : ""}</td>
         <td class="num">${s.n}/${d.n_searches}${s.persistent ? "" : ' <span class="hint">(isolé)</span>'}</td><td class="hint">${cellsEsc(L(s.text))}</td></tr>`;
       h += `</tbody></table><p class="hint">Un signe vu dans une seule recherche est souvent une mesure perturbée ; un signe qui revient mérite d'ouvrir les recherches concernées.</p>`;
     } else h += `<p class="ok">Aucun signe de la vigie sur la période.</p>`;
@@ -919,8 +919,8 @@ const Veille = {
         h += `<tr><td>${tm(r.t)}</td><td colspan="5" class="hint">${cellsEsc(r.status)} : ${cellsEsc(r.reason || "")}</td>${bin(r)}</tr>`;
         continue;
       }
-      const signs = r.flagged.map((c) => `${fr(c.f_mhz.toFixed(1))} ${cellsEsc(c.operator)} <span class="lv-${c.verdict}">${c.verdict}</span> <span class="hint">(${c.signs.map(cellsEsc).join(", ")})</span>`)
-        .concat(r.global_findings.map((g) => `<span class="lv-${g.level}">${g.level}</span> <span class="hint">${cellsEsc(g.code)}</span>`)).join("<br>");
+      const signs = r.flagged.map((c) => `${fr(c.f_mhz.toFixed(1))} ${cellsEsc(c.operator)} <span class="lv-${c.verdict}">${c.verdict}</span> <span class="hint">(${(c.sign_names || c.signs).map(cellsEsc).join(", ")})</span>`)
+        .concat(r.global_findings.map((g) => `<span class="lv-${g.level}">${g.level}</span> <span class="hint">${cellsEsc(g.name || g.code)}</span>`)).join("<br>");
       const gone = r.exists === false;
       h += `<tr${gone ? ' title="Recherche supprimée depuis"' : ` class="vl-row" data-id="${cellsEsc(r.id)}" title="Ouvrir cette recherche"`}><td>${tm(r.t)}${r.stopped ? ' <span class="hint">(interrompue)</span>' : ""}${gone ? ' <span class="hint">(recherche supprimée)</span>' : ""}</td><td>${lv(r.verdict)}${r.profile ? `<br><span class="hint">${L(Cells.PROFILE[r.profile])}</span>` : ""}</td>
         <td class="num">${r.n_cells ?? "—"}</td><td>${signs || "—"}</td><td class="num">${cl(r.appeared)}</td><td class="num">${cl(r.gone)}</td>${bin(r)}</tr>`;

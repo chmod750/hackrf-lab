@@ -60,8 +60,9 @@ def time_findings(result):
             out.append(_finding(lvl, "heure_reseau", f"{what} : heure diffusée décalée de {_dur(d)} {why}. Une station "
                                 "d'opérateur est réglée par GPS ; une station logicielle prend l'heure de son PC."))
         elif abs(d) > TIME_OK_S:
-            out.append(_finding("faible", "heure_reseau", f"{what} : heure diffusée à {fr(d, '+.1f')} s de l'horloge "
-                                "du PC" + (" (les autres cellules sont à l'heure)." if ok else ".")))
+            out.append(_finding("faible", "heure_reseau", f"{what} : heure diffusée à {fr(d, '+.1f')} s de l'horloge du "
+                                "PC (les autres cellules sont à l'heure)." if ok else
+                                f"{what} : heure diffusée à {fr(d, '+.1f')} s de l'horloge du PC."))
         else:
             out.append(_finding("info", "heure_reseau", f"{what} : heure diffusée juste ({fr(d, '+.1f')} s par "
                                 "rapport au PC)."))

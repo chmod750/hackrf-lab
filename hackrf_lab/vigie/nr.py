@@ -198,12 +198,6 @@ def nr_sync_findings(nr_ssb):
 NR_LOW_CLOCK_PPM = 0.3
 
 
-def _de(op):
-    """« de Free », « d'Orange »."""
-    op = op or "?"
-    return ("d'" if op[:1].lower() in "aeiouyéèh" else "de ") + op
-
-
 def nr_low_findings(result):
     """5G sous 3 GHz : partagée avec une porteuse 4G (DSS) ou porteuse 5G à part entière, horloge décalée,
     cellule interdite."""
@@ -214,8 +208,8 @@ def nr_low_findings(result):
         for c in e.get("cells") or []:
             here = f"{where}, PCI {c['pci']}"
             if e.get("lte_f_mhz") is None and e.get("listed_by_nr"):
-                out.append(_finding("info", "nr_seule", f"{here} : porteuse 5G {_de(e.get('operator'))}, listée par ses "
-                                    "cellules 5G à 3,5 GHz (SIB4)" + (f" ; sa porteuse 4G {_mhz(e['announced_f_mhz'])} MHz, "
+                out.append(_finding("info", "nr_seule", f"{here}, {e.get('operator') or '?'} : porteuse 5G listée par les "
+                                    "cellules 5G à 3,5 GHz de l'opérateur (SIB4)" + (f" ; sa porteuse 4G {_mhz(e['announced_f_mhz'])} MHz, "
                                     "annoncée (SIB5) mais absente, est sans doute passée en 5G."
                                     if e.get("announced_f_mhz") is not None else ".")))
             elif e.get("lte_f_mhz") is None and e.get("announced_f_mhz") is not None:

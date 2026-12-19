@@ -64,7 +64,8 @@ def downgrade_findings(sc, geran_seen):
     return out
 
 
-def check_cell(c, ref: Reference, history: Reference, n_hist_searches: int, ref_paging=None, past_clock=None):
+def check_cell(c, ref: Reference, history: Reference, n_hist_searches: int, ref_paging=None, past_clock=None,
+               past_paging=None):
     """Signes pour une cellule. ref : référence complète (historique + reste de la recherche, sans
     cette cellule) ; history : recherches plus anciennes seulement (pour « nouvelle cellule »)."""
     out = []
@@ -81,7 +82,7 @@ def check_cell(c, ref: Reference, history: Reference, n_hist_searches: int, ref_
     out += clock_findings(c, past_clock)
     out += dc_findings(c)
     out += signature_findings(c)
-    out += paging_findings(c, ref_paging)
+    out += paging_findings(c, ref_paging, past_paging)
     out += twin_findings(c)
 
     # --- identité du réseau
@@ -303,10 +304,18 @@ def signature_findings(c):
     return out
 
 
-def paging_findings(c, others):
+PAGING_EXPECT_MOYEN = 4.6   # appels attendus pendant la lecture : n'en voir aucun par hasard < 1 % (loi de Poisson)
+PAGING_EXPECT_FAIBLE = 3.0  # < 5 %
+PAGING_PAST_OK = 2          # recherches précédentes où la même cellule diffusait des appels : réseau bien présent
+
+
+def paging_findings(c, others, past=None):
     """Appels de recherche : une vraie cellule en diffuse sans cesse (le réseau cherche les téléphones de la
     zone) ; une fausse antenne n'a pas de réseau derrière elle. Un appel par IMSI (au lieu de l'identité
-    temporaire) est rare sur un vrai réseau. Comparaison avec les autres cellules de la même recherche."""
+    temporaire) est rare sur un vrai réseau. Comparaison avec les autres cellules du même opérateur dans la
+    même recherche (chaque opérateur règle ses occasions d'appel), sinon avec toutes ; « aucun appel » n'est un
+    signe que s'il est improbable par hasard (nombre attendu ≥ 3) ; un niveau de moins si la même cellule
+    diffusait des appels dans les recherches précédentes (past : nombres d'appels lus, par recherche)."""
     pg = c.get("paging")
     if not pg:
         return []
@@ -315,14 +324,28 @@ def paging_findings(c, others):
         out.append(_finding("moyen" if pg["imsi"] >= 3 else "faible", "paging_imsi",
                             f"{pg['imsi']} appel(s) de recherche par IMSI (identité permanente) : les réseaux appellent "
                             "presque toujours par identité temporaire (S-TMSI)."))
-    rates = sorted(o["records"] / o["seconds"] for o in (others or []) if o["seconds"])
+    others = [o for o in (others or []) if o.get("seconds")]
+    op = C.operator_of(c)
+    same = [o for o in others if op != C.UNKNOWN_OP and o.get("operator") == op]
+    pool, who = (same, "les autres cellules de l'opérateur") if len(same) >= 2 else (others, "les autres cellules")
+    rates = sorted(o["records"] / o["seconds"] for o in pool)
     snr = c.get("snr_db") if c.get("snr_db") is not None else -99
-    if pg["records"] == 0 and pg["seconds"] >= 0.5 and snr >= 5 and len(rates) >= 2 and rates[len(rates) // 2] >= 2:
+    if pg["records"] == 0 and pg["seconds"] >= 0.5 and snr >= 5 and len(rates) >= 2:
         med = rates[len(rates) // 2]
-        out.append(_finding("moyen", "paging_absent",
-                            f"Aucun appel de recherche en {pg['seconds']:.1f} s, alors que les autres cellules en diffusent "
-                            f"{med:.0f} par seconde (médiane) : une fausse antenne n'a pas de réseau derrière elle "
-                            "pour appeler les téléphones.".replace(".", ",", 1)))
+        expect = med * pg["seconds"]
+        if expect < PAGING_EXPECT_FAIBLE:
+            return out
+        lvl = "moyen" if expect >= PAGING_EXPECT_MOYEN else "faible"
+        seen = sum(1 for n in (past or []) if n)
+        base = (f"Aucun appel de recherche en {fr(pg['seconds'], '.1f')} s, alors que {who} en diffusent "
+                f"{fr(med, '.0f')} par seconde (médiane, soit {fr(expect, '.0f')} attendus)")
+        if seen >= PAGING_PAST_OK:
+            lvl = "faible" if lvl == "moyen" else "info"
+            text = (f"{base}, mais la même cellule diffusait des appels dans {seen} recherche(s) précédente(s) : sans "
+                    "doute un moment creux plutôt qu'une antenne sans réseau.")
+        else:
+            text = f"{base} : une fausse antenne n'a pas de réseau derrière elle pour appeler les téléphones."
+        out.append(_finding(lvl, "paging_absent", text))
     return out
 
 

@@ -103,6 +103,21 @@ const I18N = (() => {
     if (r == null && /\n/.test(m[2])) r = pieces(m[2].split(/(\n+)/), depth);
     // morceaux joints par le code (« a · b », « a ; b », « a — b »)
     if (r == null) { const p = body.split(/( · | ; | — )/); if (p.length > 1) r = pieces(p, depth); }
+    // plusieurs phrases : chacune à part (avant les virgules, qui couperaient une phrase en morceaux mal traduits)
+    if (r == null) {
+      const p = body.split(/(?<=[.!?…]) (?=[A-ZÀ-Ý«])/);
+      if (p.length > 1) {
+        // le plus long groupe de phrases qui se traduit (un gabarit peut couvrir deux phrases)
+        const out = [];
+        for (let i = 0; i < p.length;) {
+          let j = p.length, t = null;
+          for (; j > i; j--) { const x = p.slice(i, j).join(" "); if (j - i < p.length) { t = core(x, depth + 1); if (t !== x) break; } t = null; }
+          if (t == null) { out.push(p[i]); i++; } else { out.push(t); i = j; }
+        }
+        const t = out.join(" ");
+        if (t !== body) r = t;
+      }
+    }
     // identifiant hexadécimal en tête (« 0x0402 Température », « be f0 = commande… », « 97 78 : proche de… »)
     if (r == null) {
       const p = /^((?:0x[0-9A-Fa-f]+|[0-9a-f]{2}(?: [0-9a-f]{2})+)(?: [=:])? )([\s\S]*[A-Za-zÀ-ÿ][\s\S]*)$/.exec(body);
@@ -127,21 +142,6 @@ const I18N = (() => {
     // « (…) » entier, ou terminé par « (…) »
     if (r == null && /^\(.*\)$/.test(body) && lastParen(" " + body)) { const t = core(body.slice(1, -1), depth + 1); if (t !== body.slice(1, -1)) r = "(" + t + ")"; }
     if (r == null) { const p = lastParen(body); if (p) { const h = core(p[0], depth + 1), q = core(p[1], depth + 1); if (h !== p[0] || q !== p[1]) r = h.replace(/\s+$/, "") + " " + q; } }
-    // plusieurs phrases : chacune à part
-    if (r == null) {
-      const p = body.split(/(?<=[.!?…]) (?=[A-ZÀ-Ý«])/);
-      if (p.length > 1) {
-        // le plus long groupe de phrases qui se traduit (un gabarit peut couvrir deux phrases)
-        const out = [];
-        for (let i = 0; i < p.length;) {
-          let j = p.length, t = null;
-          for (; j > i; j--) { const x = p.slice(i, j).join(" "); if (j - i < p.length) { t = core(x, depth + 1); if (t !== x) break; } t = null; }
-          if (t == null) { out.push(p[i]); i++; } else { out.push(t); i = j; }
-        }
-        const t = out.join(" ");
-        if (t !== body) r = t;
-      }
-    }
     // valeur chiffrée en tête (« 775,5 MHz opérateur non lu », « 15 trames »)
     if (r == null) { const p = /^([-+−]?\d[\d.,]*(?:\s?(?:[kMG]Hz|dBm?|ppm|ms|s|%|o))?\s+)([^\d\s][\s\S]*)$/.exec(body); if (p) { const t = core(p[2], depth + 1); if (t !== p[2]) r = p[1] + t; } }
     // « a → b » (« Rapport d'attributs → Température = 21,34 °C ») : après les virgules, qui gardent « appareil → contrôleur »

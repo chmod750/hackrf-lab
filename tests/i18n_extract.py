@@ -257,9 +257,9 @@ def extract():
     for p in sorted((STATIC / "js").glob("*.js")):
         if p.name not in JS_SKIP:
             add(from_js(p), p.name)
-    for p in sorted((ROOT / "hackrf_lab").glob("*.py")):
+    for p in sorted((ROOT / "hackrf_lab").rglob("*.py")):
         if p.name not in PY_SKIP:
-            add(from_py(p), p.name)
+            add(from_py(p), str(p.relative_to(ROOT / "hackrf_lab")))
     return found
 
 

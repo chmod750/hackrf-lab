@@ -115,6 +115,61 @@ class Reference:
 
 # Fiche des règles (à la manière de Rayhunter) : version (à augmenter quand la règle change de sens),
 # origine, fausses alertes connues. Affichée au survol de chaque signe.
+# Nom lisible de chaque signe, affiché à la place du code (identifiant interne) dans le journal et « Ce qui a changé ».
+SIGN_NAMES = {
+    # 4G
+    "barred": "cellule interdite", "bw": "porteuse plus étroite", "dc": "raie au centre de la porteuse",
+    "eci_change": "identité de cellule changée", "eci_clone": "identité de cellule copiée",
+    "fantome": "fantôme du récepteur", "fort_signal": "nouvelle et forte",
+    "freq_autre": "fréquence d'un autre opérateur", "freq_inconnue": "porteuse inconnue",
+    "heure_reseau": "heure diffusée", "horloge": "horloge décalée", "lte_desynchro": "station 4G désynchronisée",
+    "nouvelle": "cellule nouvelle", "paging_absent": "aucun appel de recherche", "paging_imsi": "appels par IMSI",
+    "pci_jumeau": "PCI en double", "plmn_etranger": "réseau étranger", "plmn_inconnu": "réseau inconnu",
+    "plmn_test": "réseau de test", "ports": "une seule antenne", "priorite": "priorité inhabituelle",
+    "qrxlevmin": "seuil d'accès bas", "retrogradation": "renvoi vers la 2G ou la 3G", "rs_faible": "puissance annoncée très basse",
+    "sib7": "2G annoncée", "sib_incomplet": "SIB1 incomplet", "sib_minimal": "configuration minimale",
+    "signature": "réglages d'exemple (srsRAN, OAI)", "signature_nsa": "sans indicateur 5G NSA",
+    "signature_volte": "sans exemptions VoLTE/SMS", "station_inconnue": "station de base inventée",
+    "tac": "zone jamais vue", "tac_isole": "zone isolée", "ul_acces": "accès nombreux sur la voie montante",
+    "brouillage_4g": "brouillage de la 4G",
+    # 2G
+    "gsm_4g_autres": "2G : porteuses 4G annoncées absentes", "gsm_acces": "2G : salves d'accès nombreuses",
+    "gsm_alerte": "2G : message d'alerte", "gsm_assignations": "2G : inscriptions à la chaîne",
+    "gsm_aucune": "2G : aucune balise", "gsm_barred": "2G : cellule interdite",
+    "gsm_canal_autre": "2G : canal d'un autre opérateur", "gsm_canal_hors_plage": "2G : canal hors de la plage de l'opérateur",
+    "gsm_clone": "2G : identité copiée", "gsm_connue": "2G : balise connue", "gsm_cro": "2G : décalage de resélection",
+    "gsm_groupes": "2G : groupes d'appel nombreux", "gsm_horloge": "2G : horloge décalée",
+    "gsm_lac_change": "2G : zone changée", "gsm_lac_cycle": "2G : zone qui change sans cesse", "gsm_lac_isole": "2G : zone isolée",
+    "gsm_non_verifie": "2G non vérifiée", "gsm_nouvelle": "2G : balise nouvelle",
+    "gsm_paging_absent": "2G : aucun appel de recherche", "gsm_paging_imsi": "2G : appels par IMSI",
+    "gsm_passage": "2G : balise de passage", "gsm_plmn_etranger": "2G : réseau étranger",
+    "gsm_plmn_inconnu": "2G : réseau inconnu", "gsm_plmn_test": "2G : réseau de test",
+    "gsm_premiere": "2G : référence en cours", "gsm_retrogradation": "2G : priorité au-dessus de la 4G",
+    "gsm_sans_4g": "2G : aucune porteuse 4G annoncée", "gsm_sans_gprs": "2G : sans données mobiles",
+    "gsm_sans_voisines": "2G : sans voisines", "gsm_t3212": "2G : réinscription très fréquente",
+    "gsm_voisine_ignoree": "2G : voisines sans retour",
+    # 3G
+    "umts_absente": "3G : porteuse annoncée absente", "umts_barred": "3G : cellule interdite",
+    "umts_horloge": "3G : horloge décalée", "umts_lue": "3G : cellule lue", "umts_plmn_autre": "3G : autre opérateur",
+    "umts_plmn_inconnu": "3G : réseau inconnu", "umts_plmn_test": "3G : réseau de test",
+    "umts_retrogradation": "3G : priorité au-dessus de la 4G",
+    # 5G
+    "nr_autre_bloc": "5G : opérateur dans le bloc d'un autre", "nr_barred": "5G : cellule interdite",
+    "nr_desynchro": "5G : station désynchronisée", "nr_dss": "5G partagée avec la 4G", "nr_horloge": "5G : horloge décalée",
+    "nr_hors_bloc": "5G : SSB hors des blocs attribués", "nr_minimale": "5G : configuration minimale",
+    "nr_nci": "5G : identité de cellule changée", "nr_nouvelle": "5G : cellule nouvelle",
+    "nr_plmn_etranger": "5G : réseau étranger", "nr_plmn_inconnu": "5G : réseau inconnu", "nr_plmn_test": "5G : réseau de test",
+    "nr_porteuse_hors_bloc": "5G : porteuse hors du bloc de l'opérateur", "nr_reservee": "5G : cellule réservée",
+    "nr_sans_4g": "5G : aucune porteuse 4G annoncée", "nr_seule": "5G à part entière", "nr_sib2_change": "5G : SIB2 changé",
+    "nr_tac": "5G : zone jamais vue",
+}
+
+
+def sign_name(code):
+    """Nom lisible d'un signe de la vigie (le code reste l'identifiant interne)."""
+    return SIGN_NAMES.get(code, code)
+
+
 RULES = {
     "retrogradation": dict(v=2, src="Rayhunter « LTE SIB6/7 Downgrade » v2 (indice T7 de « Why We Cannot Win »)",
                            fp="Aucune vue dans les recherches réelles : la 2G et la 3G y sont annoncées en priorité 2 à 3, "

@@ -50,4 +50,4 @@ def test_operator_from_nr_sib4_and_announced_carriers():
     assert (e1["operator"], e1.get("listed_by_nr")) == ("Opérateur B", True)
     assert (e2["operator"], e2["announced_f_mhz"]) == ("Opérateur C", 2150.0)
     txt = " ".join(f["text"] for f in vigie.nr_low_findings(r))
-    assert "listée par ses cellules 5G" in txt and "annonce (SIB5) mais qui n'est pas reçue" in txt
+    assert "listée par les cellules 5G" in txt and "annonce (SIB5) mais qui n'est pas reçue" in txt

@@ -30,13 +30,17 @@ def analyse(result, history_results):
     for c in cur:
         others = [(result["id"], result.get("created", 0), o) for o in cur if o is not c]
         ref = Reference(h_entries + others, hist)
-        others_pg = [o["paging"] for o in cur if o is not c and o.get("paging") and o["paging"]["seconds"] >= 0.3]
+        others_pg = [dict(o["paging"], operator=C.operator_of(o)) for o in cur
+                     if o is not c and o.get("paging") and o["paging"]["seconds"] >= 0.3]
         # même cellule dans les recherches plus anciennes : même fréquence, même groupe de PCI (N_ID1 : une cellule
         # faible est parfois lue avec un N_ID2 voisin)
         past = [(t, o.get("clock_dev_ppm"), o.get("snr_db")) for _, t, o in h_entries
                 if abs(o["f_dl_hz"] - c["f_dl_hz"]) < 5e4 and o.get("pci") is not None and c.get("pci") is not None
                 and o["pci"] // 3 == c["pci"] // 3]
-        fs = check_cell(c, ref, history, len(hist), others_pg, past)
+        same_cell = [o for _, _, o in h_entries if abs(o["f_dl_hz"] - c["f_dl_hz"]) < 5e4 and o.get("pci") is not None
+                     and c.get("pci") is not None and o["pci"] // 3 == c["pci"] // 3]
+        past_pg = [o["paging"]["records"] for o in same_cell if o.get("paging") and o["paging"].get("seconds")]
+        fs = check_cell(c, ref, history, len(hist), others_pg, past, past_pg)
         if not any(f["code"] == "tac" for f in fs):     # sans historique de la zone, ou zone déjà vue avant
             fs += tac_alone(c, cur)
         fs += sync.get(id(c), [])

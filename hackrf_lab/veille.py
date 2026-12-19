@@ -183,7 +183,7 @@ def digest(results, hours=24.0, now=None, analyses=None):
             if f["level"] == "info":
                 continue
             key = (f["code"], where or f["text"][:60])
-            s = signs.setdefault(key, dict(code=f["code"], where=where, level=f["level"], n=0, text=f["text"],
+            s = signs.setdefault(key, dict(code=f["code"], name=vigie.sign_name(f["code"]), where=where, level=f["level"], n=0, text=f["text"],
                                            first=_created(r), last=_created(r)))
             s["n"] += 1
             s["last"] = _created(r)
@@ -330,9 +330,14 @@ class Veille:
         out = []
         for ln in reversed(lines):
             try:
-                out.append(json.loads(ln))
+                e = json.loads(ln)
             except ValueError:
-                pass
+                continue
+            for c in e.get("flagged") or []:      # noms lisibles des signes, aussi pour les tours anciens
+                c["sign_names"] = [vigie.sign_name(x) for x in c.get("signs") or []]
+            for g in e.get("global_findings") or []:
+                g["name"] = vigie.sign_name(g.get("code"))
+            out.append(e)
         return out
 
     def delete(self, times=None):

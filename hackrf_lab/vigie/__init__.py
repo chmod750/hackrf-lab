@@ -27,6 +27,8 @@ montante 4G),
 from __future__ import annotations
 
 from .commun import (  # noqa: F401
+    SIGN_NAMES,
+    sign_name,
     LEVELS,
     TEST_PLMNS,
     TEST_MCC,
