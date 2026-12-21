@@ -2,6 +2,20 @@
 // Vérifié par tests/test_i18n.py ; textes manquants : python tests/i18n_extract.py
 window.I18N_EN = {
  "en": {
+  "SIB1 non lu": "SIB1 not read",
+  "Détail de la cellule (SIB1 non lu) : horloge au fil des recherches": "Cell detail (SIB1 not read): clock across searches",
+  "Horloge au fil des recherches": "Clock across searches",
+  "Horloge de la cellule au fil des recherches": "Cell clock across searches",
+  "pas encore d'autre mesure de cette cellule (il faut au moins deux recherches)": "no other measurement of this cell yet (at least two searches needed)",
+  "lue PCI {}": "read as PCI {}",
+  "2e capture : {}": "2nd capture: {}",
+  "RSB {} dB": "SNR {} dB",
+  "{} mesures depuis le {} : de {} à {} ppm, médiane {}": "{} measurements since {}: from {} to {} ppm, median {}",
+  "instable d'une recherche à l'autre : mesure peu sûre plutôt qu'une horloge décalée": "unstable from one search to the next: unreliable measurement rather than an offset clock",
+  "écart stable et hors tolérance à chaque recherche": "stable offset, out of tolerance in every search",
+  "✓ toujours dans la tolérance (±0,05 ppm)": "✓ always within tolerance (±0.05 ppm)",
+  "mesures dispersées autour de la tolérance": "measurements scattered around the tolerance",
+  "Bande grise : ±0,05 ppm (norme) ; rond creux : signal faible (RSB < 3 dB), mesure peu fiable ; gros point : cette recherche. Même cellule = même fréquence et même groupe de PCI.": "Grey band: ±0.05 ppm (standard); hollow dot: weak signal (SNR < 3 dB), unreliable measurement; large dot: this search. Same cell = same frequency and same PCI group.",
   "aucune ; listée par la 5G 3,5 GHz (SIB4)": "none; listed by the 3.5 GHz 5G (SIB4)",
   "{} MHz annoncée (SIB5), absente : sans doute passée en 5G": "{} MHz announced (SIB5), absent: probably switched to 5G",
   ": {} cellule(s)": ": {} cell(s)",

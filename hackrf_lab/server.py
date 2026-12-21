@@ -731,10 +731,15 @@ async def cells_get(cid: str, compare_to: Optional[str] = None):
     for c in d.get("cells", []):
         if cells.sib_content(c).get("2"):
             c["sig"] = [dict(name=k, same=a, n=b) for k, (a, b) in vigie.signature_match(c).items()]
+    hist = await run_in_threadpool(lambda: _cells_before(d.get("created"), vigie.HISTORY_WINDOW + 1))
     try:
-        d["vigie"] = await run_in_threadpool(lambda: vigie.analyse(d, _cells_before(d.get("created"), vigie.HISTORY_WINDOW + 1)))
+        d["vigie"] = await run_in_threadpool(lambda: vigie.analyse(d, hist))
     except Exception as e:   # la vigie ne doit jamais empêcher d'afficher une recherche
         d["vigie"] = dict(error=f"{type(e).__name__}: {e}")
+    try:     # horloge de chaque cellule au fil des recherches (détail 🔍)
+        await run_in_threadpool(lambda: vigie.clock_history(d, hist))
+    except Exception:
+        pass
     d["summary"] = cells.summary(d)
     d["announced"] = cells.announced(d)
     try:

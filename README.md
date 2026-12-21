@@ -155,7 +155,7 @@ L'exercice recommandé pour une première prise en main est le décodage d'une t
 
 ![Balises 2G : opérateur, LAC, cellule, BSIC, resélection et paging (balises synthétiques)](docs/img/cells-2g.webp)
 
-**Détail 4G.** Le tableau 4G est trié par fréquence ; le bouton 🔍 affiche le détail d'une cellule (messages décodés, horloge de l'émetteur, sous-porteuse centrale, signature logicielle, charge, paging). Informations lues pour chaque cellule (diffusées par l'antenne à tous les téléphones) :
+**Détail 4G.** Le tableau 4G est trié par fréquence ; le bouton 🔍 affiche le détail d'une cellule (messages décodés, horloge de l'émetteur, sous-porteuse centrale, signature logicielle, charge, paging). L'horloge y est aussi suivie **au fil des recherches** : un petit graphique reprend l'écart mesuré pour la même cellule (même fréquence, même groupe de PCI) à chaque recherche enregistrée, avec la bande de tolérance de ±0,05 ppm, et dit si l'écart est stable ou s'il change d'une fois à l'autre (signe d'une mesure peu fiable). Une cellule dont le SIB1 n'a jamais été lu a aussi son 🔍 dès qu'elle a été mesurée deux fois. Informations lues pour chaque cellule (diffusées par l'antenne à tous les téléphones) :
 - **synchronisation** (PSS/SSS) : identifiant physique **PCI** ;
 - **MIB** : largeur de la porteuse (1,4 à 20 MHz), nombre d'antennes (1, 2 ou 4) ;
 - **SIB1** : **opérateur** (**PLMN** = **MCC**, indicatif du pays, + **MNC**, numéro du réseau, par exemple 208-15 ; une antenne partagée en annonce plusieurs), zone **TAC**, identité de la cellule (**ECI** = numéro de station × 256 + numéro de secteur), bande ;

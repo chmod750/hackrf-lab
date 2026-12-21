@@ -109,6 +109,8 @@ from .profil import (  # noqa: F401
 )
 from .analyse import (  # noqa: F401
     analyse,
+    clock_history,
+    same_cell,
 )
 from .heure import (  # noqa: F401
     broadcast_times,

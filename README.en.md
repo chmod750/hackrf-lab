@@ -155,7 +155,7 @@ The recommended first exercise is decoding a 433 MHz remote control (described i
 
 ![2G beacons: operator, LAC, cell, BSIC, reselection and paging (synthetic beacons)](docs/img/cells-2g.webp)
 
-**4G details.** The 4G table is sorted by frequency; the 🔍 button displays a cell's details (decoded messages, transmitter clock, centre subcarrier, software signature, load, paging). Information read for each cell (broadcast by the tower to every phone):
+**4G details.** The 4G table is sorted by frequency; the 🔍 button displays a cell's details (decoded messages, transmitter clock, centre subcarrier, software signature, load, paging). The clock is also tracked **across searches**: a small chart shows the offset measured for the same cell (same frequency, same PCI group) in every saved search, with the ±0.05 ppm tolerance band, and says whether the offset is stable or changes from one search to the next (a sign of an unreliable measurement). A cell whose SIB1 was never read also gets its 🔍 once it has been measured twice. Information read for each cell (broadcast by the tower to every phone):
 - **synchronisation** (PSS/SSS): physical identifier **PCI**;
 - **MIB**: carrier bandwidth (1.4 to 20 MHz), number of antennas (1, 2 or 4);
 - **SIB1**: **operator** (**PLMN** = **MCC**, country code, + **MNC**, network number, for example 208-15; a shared tower announces several), tracking area **TAC**, cell identity (**ECI** = base station number × 256 + sector number), band;

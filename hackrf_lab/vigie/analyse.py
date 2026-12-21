@@ -11,6 +11,45 @@ from .heure import time_findings
 from .umts import umts_findings
 from .montante import ul_findings
 
+def same_cell(o, c):
+    """Même cellule 4G dans une autre recherche : même fréquence, même groupe de PCI (N_ID1 : une cellule faible est
+    parfois lue avec un N_ID2 voisin)."""
+    return (abs(o["f_dl_hz"] - c["f_dl_hz"]) < 5e4 and o.get("pci") is not None and c.get("pci") is not None
+            and o["pci"] // 3 == c["pci"] // 3)
+
+
+def _clock_point(t, o, current=False):
+    return dict(t=t, ppm=o.get("clock_dev_ppm"), snr_db=o.get("snr_db"), check=o.get("clock_check"),
+                recheck_ppm=o.get("clock_recheck_ppm"), pci=o.get("pci"), current=current)
+
+
+def clock_history(result, history_results, n=HISTORY_WINDOW):
+    """Horloge de chaque cellule 4G confirmée au fil des recherches (plus anciennes d'abord, celle-ci en dernier).
+    Ajoute c["clock_hist"] = [{t, ppm, snr_db, check, recheck_ppm, pci, current}] aux cellules mesurées au moins
+    une fois ; une recherche sans mesure pour la cellule n'y figure pas."""
+    C.enrich(result)
+    hist = sorted((r for r in history_results if r.get("created", 0) < result.get("created", 0) and r["id"] != result["id"]),
+                  key=lambda r: r.get("created", 0))[-n:]
+    h_entries = _entries(hist)
+    for c in result.get("cells", []):
+        if not c.get("confirmed") or c.get("ghost"):
+            continue
+        pts, seen = [], set()
+        for rid, t, o in h_entries:      # une mesure par recherche (la plus forte si deux lectures de la cellule)
+            if same_cell(o, c) and o.get("clock_dev_ppm") is not None:
+                if rid in seen:
+                    if (o.get("snr_db") or -99) > (pts[-1]["snr_db"] or -99):
+                        pts[-1] = _clock_point(t, o)
+                    continue
+                seen.add(rid)
+                pts.append(_clock_point(t, o))
+        if c.get("clock_dev_ppm") is not None:
+            pts.append(_clock_point(result.get("created", 0), c, True))
+        if pts:
+            c["clock_hist"] = pts
+    return result
+
+
 def analyse(result, history_results):
     """Analyse d'une recherche contre les recherches plus anciennes. → dict pour l'interface."""
     C.enrich(result)
@@ -32,14 +71,9 @@ def analyse(result, history_results):
         ref = Reference(h_entries + others, hist)
         others_pg = [dict(o["paging"], operator=C.operator_of(o)) for o in cur
                      if o is not c and o.get("paging") and o["paging"]["seconds"] >= 0.3]
-        # même cellule dans les recherches plus anciennes : même fréquence, même groupe de PCI (N_ID1 : une cellule
-        # faible est parfois lue avec un N_ID2 voisin)
-        past = [(t, o.get("clock_dev_ppm"), o.get("snr_db")) for _, t, o in h_entries
-                if abs(o["f_dl_hz"] - c["f_dl_hz"]) < 5e4 and o.get("pci") is not None and c.get("pci") is not None
-                and o["pci"] // 3 == c["pci"] // 3]
-        same_cell = [o for _, _, o in h_entries if abs(o["f_dl_hz"] - c["f_dl_hz"]) < 5e4 and o.get("pci") is not None
-                     and c.get("pci") is not None and o["pci"] // 3 == c["pci"] // 3]
-        past_pg = [o["paging"]["records"] for o in same_cell if o.get("paging") and o["paging"].get("seconds")]
+        past = [(t, o.get("clock_dev_ppm"), o.get("snr_db")) for _, t, o in h_entries if same_cell(o, c)]
+        prev = [o for _, _, o in h_entries if same_cell(o, c)]
+        past_pg = [o["paging"]["records"] for o in prev if o.get("paging") and o["paging"].get("seconds")]
         fs = check_cell(c, ref, history, len(hist), others_pg, past, past_pg)
         if not any(f["code"] == "tac" for f in fs):     # sans historique de la zone, ou zone déjà vue avant
             fs += tac_alone(c, cur)

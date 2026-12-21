@@ -34,3 +34,30 @@ def test_profile_needs_more_than_one_hardware_sign():
     two = [{"findings": [{"level": "fort", "code": "horloge", "text": ""}, {"level": "fort", "code": "dc", "text": ""}]}]
     assert profil.profile(two, [], "fort")["kind"] == "imsi_catcher"
     assert vigie.verdict([{"level": "fort"}]) == "fort"
+
+
+def _search(i, t, cells):
+    return {"id": f"r{i}", "created": t, "cells": [dict(confirmed=True, **c) for c in cells]}
+
+
+def test_clock_history_same_cell_only():
+    f0, f1 = 1815.0e6, 2140.0e6        # fréquences de test (pas celles du lieu)
+    old = [_search(0, 100, [dict(f_dl_hz=f0, pci=31, clock_dev_ppm=0.01, snr_db=9.0),
+                            dict(f_dl_hz=f0, pci=31, clock_dev_ppm=0.30, snr_db=1.0),    # 2e lecture, plus faible
+                            dict(f_dl_hz=f1, pci=31, clock_dev_ppm=0.5, snr_db=9.0)]),   # autre fréquence
+           _search(1, 200, [dict(f_dl_hz=f0 + 2e4, pci=32, clock_dev_ppm=-0.02, snr_db=2.0),  # même groupe de PCI
+                            dict(f_dl_hz=f0, pci=40, clock_dev_ppm=0.9, snr_db=9.0)]),       # autre groupe
+           _search(2, 250, [dict(f_dl_hz=f0, pci=31, snr_db=9.0)])]                           # sans mesure
+    cur = _search(3, 300, [dict(f_dl_hz=f0, pci=31, clock_dev_ppm=0.015, snr_db=8.0, clock_check="confirmée")])
+    later = _search(4, 400, [dict(f_dl_hz=f0, pci=31, clock_dev_ppm=0.7, snr_db=8.0)])          # plus récente : ignorée
+    vigie.clock_history(cur, old + [cur, later])
+    h = cur["cells"][0]["clock_hist"]
+    assert [p["t"] for p in h] == [100, 200, 300]
+    assert [p["ppm"] for p in h] == [0.01, -0.02, 0.015]
+    assert h[1]["pci"] == 32 and h[-1]["current"] and h[-1]["check"] == "confirmée" and not h[0]["current"]
+
+
+def test_clock_history_absent_without_measurement():
+    cur = _search(0, 100, [dict(f_dl_hz=1815e6, pci=31, snr_db=8.0)])
+    vigie.clock_history(cur, [cur])
+    assert "clock_hist" not in cur["cells"][0]

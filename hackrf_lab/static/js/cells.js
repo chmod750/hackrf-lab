@@ -376,7 +376,7 @@ const Cells = {
         <td style="white-space:nowrap">${c.rsrp_dbfs != null ? `${fr(c.rsrp_dbfs)} dBFS<br><span class="hint">RSB ${fr(c.snr_db)} dB</span>` : "—"}</td>
         <td>${c.confirmed ? this.loadHtml(c) : "—"}</td>
         <td>${st}</td>
-        <td>${c.sib1 ? `<button data-cl="${i}" title="Détail du SIB1">🔍</button>` : ""}</td></tr>
+        <td>${c.sib1 ? `<button data-cl="${i}" title="Détail du SIB1">🔍</button>` : (c.clock_hist || []).length >= 2 ? `<button data-cl="${i}" title="Détail de la cellule (SIB1 non lu) : horloge au fil des recherches">🔍</button>` : ""}</td></tr>
         <tr class="cl-detail" data-cld="${i}" hidden><td colspan="11">${this.detail(c)}</td></tr>`;
     });
     return t + "</tbody></table>";
@@ -392,10 +392,11 @@ const Cells = {
       ["Zone (TAC)", s.tac != null ? `${s.tac} (0x${s.tac.toString(16)})` : "—"],
       ["Identité de cellule (ECI, 28 bits)", s.cell_identity != null ? `${s.cell_identity} = station ${s.enb_id} × 256 + secteur ${s.local_cell_id}` : "—"],
       ["Bande annoncée", s.freq_band ? `B${s.freq_band}` : "—"],
-      ["Accès", `${s.barred ? "interdite (barred)" : "autorisée"}${s.csg ? ", groupe fermé (CSG)" : ""} ; niveau minimal ${s.q_rxlevmin_dbm} dBm${s.p_max_dbm != null ? ` ; puissance max. des téléphones ${s.p_max_dbm} dBm` : ""}`],
+      ["Accès", !c.sib1 ? '<span class="hint">SIB1 non lu</span>' : `${s.barred ? "interdite (barred)" : "autorisée"}${s.csg ? ", groupe fermé (CSG)" : ""} ; niveau minimal ${s.q_rxlevmin_dbm} dBm${s.p_max_dbm != null ? ` ; puissance max. des téléphones ${s.p_max_dbm} dBm` : ""}`],
       ["Autres SIB", sched || "—"],
       ["Réglages mesurés", `écart de fréquence ${frNum(c.cfo_hz)} Hz (${frNum(c.ppm)} ppm), qualité PSS ${c.pss_score}, SSS ${c.sss_conf}`],
       ["Horloge de l'émetteur", this.clockHtml(c)],
+      ["Horloge au fil des recherches", this.clockHistHtml(c)],
       ["Centre de la porteuse", (c.dc || []).length ? (c.dc || []).map((m) => `${m.excess_db > 0 ? "+" : ""}${String(m.excess_db).replace(".", I18N.dec)} dB au-dessus du bruit (capture à ${(m.fc / 1e6).toFixed(1).replace(".", I18N.dec)} MHz)`).join(" · ")
         + ` <span class="hint">— la norme laisse cette sous-porteuse vide ; une raie (≥ +8 dB) trahit la fuite d'oscillateur d'une radio logicielle</span>` : '<span class="hint">non mesuré (porteuse au centre ou au bord de toutes les captures)</span>'],
       ["Signature logicielle", (c.sig || []).length ? c.sig.map((x) => `${cellsEsc(x.name)} : ${x.same}/${x.n} réglages identiques`).join(" · ")
@@ -430,6 +431,37 @@ const Cells = {
       "absente": "absente de la 2e capture décalée : fantôme du récepteur", "sans mesure": "2e capture sans mesure" }[c.clock_check];
     return `${fr(c.clock_dev_ppm, 4)} ppm (${fr(c.clock_dev_hz, 0)} Hz) par rapport à la dérive de la radio · ${st}${chk ? " · " + chk : ""}
       <span class="hint">(${(c.clock || []).length} mesure(s))</span>`;
+  },
+  // Horloge de la même cellule (même fréquence, même groupe de PCI) dans les recherches précédentes et celle-ci
+  clockHistHtml(c) {
+    const pts = (c.clock_hist || []).filter((p) => p.ppm != null);
+    if (pts.length < 2) return '<span class="hint">pas encore d\'autre mesure de cette cellule (il faut au moins deux recherches)</span>';
+    const fr = (v, d) => (v > 0 ? "+" : "") + v.toFixed(d).replace(".", I18N.dec);
+    const day = (t) => new Date(t * 1000).toLocaleDateString(I18N.locale, { day: "2-digit", month: "2-digit" });
+    const when = (t) => new Date(t * 1000).toLocaleString(I18N.locale, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    const vals = pts.map((p) => p.ppm), lo = Math.min(...vals), hi = Math.max(...vals);
+    const sorted = [...vals].sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)];
+    const W = 320, H = 70, n = pts.length, top = Math.max(0.1, Math.abs(lo), Math.abs(hi)) * 1.1;
+    const x = (i) => (n > 1 ? (i * (W - 10)) / (n - 1) + 5 : W / 2), y = (v) => H / 2 - (v / top) * (H / 2 - 4);
+    const weak = (p) => p.snr_db != null && p.snr_db < 3;
+    let svg = `<svg width="${W}" height="${H}" style="vertical-align:middle" role="img" aria-label="Horloge de la cellule au fil des recherches">`
+      + `<rect x="0" y="${y(0.05).toFixed(1)}" width="${W}" height="${(y(-0.05) - y(0.05)).toFixed(1)}" fill="currentColor" fill-opacity=".08"/>`
+      + `<line x1="0" x2="${W}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="currentColor" stroke-opacity=".3" stroke-dasharray="3 3"/>`
+      + `<polyline fill="none" stroke="currentColor" stroke-opacity=".5" stroke-width="1.2" points="${pts.map((p, i) => `${x(i).toFixed(1)},${y(p.ppm).toFixed(1)}`).join(" ")}"/>`;
+    pts.forEach((p, i) => {
+      const out = Math.abs(p.ppm) > 0.05, col = out ? "#d9534f" : "currentColor";
+      const tip = [when(p.t), `${fr(p.ppm, 3)} ppm`, p.snr_db != null ? `RSB ${p.snr_db.toFixed(1).replace(".", I18N.dec)} dB` : null,
+        p.pci != null && p.pci !== c.pci ? `lue PCI ${p.pci}` : null, p.check ? `2e capture : ${p.check}` : null, p.current ? "cette recherche" : null].filter(Boolean).join(" · ");
+      svg += `<circle cx="${x(i).toFixed(1)}" cy="${y(p.ppm).toFixed(1)}" r="${p.current ? 3.6 : 2.6}" fill="${weak(p) ? "none" : col}" stroke="${col}" stroke-width="1.2"><title>${cellsEsc(tip)}</title></circle>`;
+    });
+    svg += `<text x="2" y="10" font-size="9" fill="currentColor" fill-opacity=".6">${fr(top, 2)}</text><text x="2" y="${H - 2}" font-size="9" fill="currentColor" fill-opacity=".6">${fr(-top, 2)} ppm</text></svg>`;
+    const spread = hi - lo;
+    const verdict = spread > 0.3 ? '<span class="lv-moyen">instable d\'une recherche à l\'autre : mesure peu sûre plutôt qu\'une horloge décalée</span>'
+      : vals.every((v) => Math.abs(v) > 0.1 && v * vals[0] > 0) ? '<span class="lv-moyen">écart stable et hors tolérance à chaque recherche</span>'
+      : vals.every((v) => Math.abs(v) <= 0.05) ? '<span class="ok">✓ toujours dans la tolérance (±0,05 ppm)</span>'
+      : '<span class="hint">mesures dispersées autour de la tolérance</span>';
+    return `${svg}<br><span>${n} mesures depuis le ${day(pts[0].t)} : de ${fr(lo, 3)} à ${fr(hi, 3)} ppm, médiane ${fr(med, 3)}</span> · ${verdict}
+      <br><span class="hint">Bande grise : ±0,05 ppm (norme) ; rond creux : signal faible (RSB < 3 dB), mesure peu fiable ; gros point : cette recherche. Même cellule = même fréquence et même groupe de PCI.</span>`;
   },
   // Balises 2G (GSM) : détectées en 1re passe, lues (SCH, messages système, paging) sur une capture de 2 s
   gsmHtml(d) {
